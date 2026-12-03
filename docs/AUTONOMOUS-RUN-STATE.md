@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-  - Phase: H01 done. Next: H02.
+  - Phase: H02 done. Next: H03.
 - Acceptance gate: `make check` green (1066 tests).
- - Next action: H02 app backup (orchestrator only).
-- Last completed card: H01 (commit `0329b2c`)
+ - Next action: H03 decode verification (orchestrator only).
+- Last completed card: H02 (commit `4fbe167`)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -36,7 +36,7 @@ Update after every atomic task.
 | T43 backup/restore/undo UI | done | 2b9b515 | run log f968779 |
 | T44 demo/screenshots/help | done | c3947e6 | run log 22a7467 |
 | H01 inventory | done | 0329b2c | orchestrator only; bench facts in RESOLUTION_NOTES.md |
-| H02 app backup | todo | — | verify against 213-record manifest |
+| H02 app backup | done | 4fbe167 | 212 verified records; matches pre-impl except no-reply drum edit buffer |
 | H03 decode verification | todo | — | |
 | H04 effect sweep | todo | — | writes edit buffer |
 | H05 first gated writes | todo | — | after H02 |
@@ -77,10 +77,11 @@ Update after every atomic task.
 
 - Pre-implementation backup:
   `~/git-repos/tg500ed-backups/2026-12-03-pre-implementation/`
-- Manifest records: 213 (verify again in H02)
-- Run backup: not taken
-- Port: not probed
-- Bulk protect: unknown
+- Manifest records: 213 (212 checksum-valid; edit-drum no reply)
+- Run backup: `/home/lentferj/git-repos/tg500ed/backups/2026-12-03-autonomous/`
+- Run backup records: 212 (all checksum-valid; SHA-256 matches pre-implementation)
+- Port: ESI M4U XT MIDI 4
+- Bulk protect: on (H01)
 
 ## Review ledger
 
