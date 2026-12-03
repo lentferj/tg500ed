@@ -5,9 +5,9 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T26b verified; tests/test_initial.py green (9 tests); make check green. Next: T27.
+- Phase: T27 done; make check green. Next: T28.
 - Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
-- Next action: T27 import/export/send/store.
+- Next action: T28 sysex library commands.
 - Last completed card: T26b (commit `d22faa1`)
 
 ## Cards
@@ -15,7 +15,7 @@ Update after every atomic task.
 | Card | Status | Commit | Notes |
 |---|---|---|---|
 | T26b initialize records | done | d22faa1 | real chart values, kit= support, cli.py 100% coverage; run log 632e8a5 |
-| T27 import/export/send/store | todo | — | |
+| T27 import/export/send/store | done | d6d9aa2 | run log acbe3d3 |
 | T28 sysex library | todo | — | |
 | T29 render/spec/JSON | todo | — | |
 | T30 browser shell | todo | — | |
