@@ -1,0 +1,276 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  tg500ed contributors
+#
+# This file is part of tg500ed.
+#
+# tg500ed is free software: you can redistribute it and/or modify it under the
+# terms of the GNU General Public License as published by the Free Software
+# Foundation, either version 2 of the License, or (at your option) any later
+# version.
+#
+# tg500ed is distributed in the hope that it will be useful, but WITHOUT ANY
+# WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+# details.
+
+"""Numeric value encoding and decoding for the parameter tables.
+
+Every row in :mod:`tg500.params` names its value scheme with
+:class:`~tg500.params.Encoding`.  This module turns that name into arithmetic:
+it maps a displayed value to the integer the TG500 carries on the wire and
+back again.  It knows nothing about record offsets or bulk slots -- those
+bindings arrive in later cards -- and it never guesses a scheme from a
+parameter's name.
+
+The schemes are the six numeric ones from Yamaha's *TG500 MIDI Data Format*
+(E2) parameter tables, plus plain unsigned data:
+
+``OFFSET64``
+    One seven-bit byte, stored as ``value + 64``.  E2's ``1..127`` data
+    range displays ``-63..+63``.
+``OFFSET128``
+    A two-byte field, stored as ``value + 128``.  E2's ``0..255`` data range
+    displays ``-127..+127``.
+``OFFSET32``
+    One seven-bit byte, stored as ``value + 32``.  The pan fields display
+    ``-31..+31`` over a ``0..63`` data range.
+``TWOS7``
+    One seven-bit byte holding a seven-bit two's complement, so ``-1`` is
+    ``0x7F`` and the display range is ``-63..+63``.
+``TWOS8X2``
+    A two-byte field whose wire integer is an eight-bit two's complement
+    value in the low seven bits of the 14-bit pair.  ``-1`` is the wire
+    integer 255 and ``-2`` is 254; the display range is ``-128..+127``.
+``SIGNMAG``
+    A field of ``bits`` bits: the top bit is the sign, the rest the
+    magnitude.  With four bits ``-5`` is ``0x0D`` and ``+5`` is ``0x05``;
+    with five bits ``-12`` is ``0x1C`` and ``+12`` is ``0x0C``.  The range is
+    ``-(2**(bits-1)-1) .. +(2**(bits-1)-1)``.
+``RAW``
+    Plain unsigned data, masked to the field width.  A single-byte raw field
+    accepts the seven-bit wire domain and keeps its low ``bits``; a two-byte
+    raw field (``bits`` 8 or more) uses the full field range.
+
+``ASCII``, ``RESERVED`` and ``UNKNOWN`` are names, not numbers: the record
+layer handles ASCII names, and a reserved or unknown row is not editable.
+Those three refuse with :class:`ValueError` rather than invent a value.
+
+A two-byte field is one whose :attr:`~tg500.params.Param.bulk_hi` is set or
+whose bit width exceeds seven.  :func:`encode_bytes` and :func:`decode_bytes`
+split and join such fields most-significant-seven-bits first, matching
+:func:`tg500.messages.encode_14bit`; a single-byte field is exactly one byte.
+
+No MIDI port is opened and no record is touched here: this is arithmetic on
+integers.
+"""
+
+from __future__ import annotations
+
+from typing import NoReturn
+
+from tg500 import params
+from tg500.messages import MAX_7BIT, decode_14bit, encode_14bit
+
+__all__ = [
+    "decode",
+    "decode_bytes",
+    "decode_param",
+    "encode",
+    "encode_bytes",
+    "encode_param",
+    "is_signed",
+    "scheme_range",
+]
+
+#: The schemes whose displayed values may be negative.
+_SIGNED = frozenset(
+    {
+        params.OFFSET64,
+        params.OFFSET128,
+        params.OFFSET32,
+        params.TWOS7,
+        params.TWOS8X2,
+        params.SIGNMAG,
+    }
+)
+
+#: The schemes that carry numbers.
+_NUMERIC = _SIGNED | {params.RAW}
+
+#: Schemes whose value range does not depend on the field width.
+_FIXED_RANGES = {
+    params.OFFSET64: (-63, 63),
+    params.OFFSET128: (-127, 127),
+    params.OFFSET32: (-31, 31),
+    params.TWOS7: (-63, 63),
+    params.TWOS8X2: (-128, 127),
+}
+
+#: Why a non-numeric scheme cannot be encoded or decoded.
+_NOT_NUMERIC = {
+    params.ASCII: "ASCII text has no numeric value",
+    params.RESERVED: "a reserved row has no value",
+    params.UNKNOWN: "an unknown row has no known value",
+}
+
+
+def _require_bits(bits: int) -> int:
+    """Return ``bits`` when it names a wire field of 1..14 bits."""
+    if not 1 <= bits <= 14:
+        raise ValueError(f"bit width must be 1..14, got {bits}")
+    return bits
+
+
+def _mask(bits: int) -> int:
+    """The largest unsigned value that fits in ``bits`` bits."""
+    return (1 << bits) - 1
+
+
+def _refuse(encoding: params.Encoding, action: str) -> NoReturn:
+    """Raise a clear ValueError for a scheme that has no numbers."""
+    reason = _NOT_NUMERIC.get(encoding, "not a numeric encoding")
+    raise ValueError(f"cannot {action} {encoding.value}: {reason}")
+
+
+def is_signed(encoding: params.Encoding) -> bool:
+    """True when ``encoding`` can carry a negative displayed value."""
+    return encoding in _SIGNED
+
+
+def scheme_range(encoding: params.Encoding, bits: int) -> tuple[int, int]:
+    """The inclusive value range of ``encoding`` at width ``bits``.
+
+    This is the single place the ranges live.  ``bits`` is the field width,
+    not the record length: the two-byte offset and two's-complement schemes
+    name the width of the value they carry (eight bits in E2's tables), while
+    :func:`encode_bytes` uses the row's :attr:`~tg500.params.Param.bulk_hi`
+    to decide the wire length.
+    """
+    if encoding not in _NUMERIC:
+        _refuse(encoding, "give a range for")
+    _require_bits(bits)
+    if encoding is params.SIGNMAG:
+        limit = (1 << (bits - 1)) - 1
+        return (-limit, limit)
+    if encoding is params.RAW:
+        # A single-byte raw field is fed from the seven-bit wire domain and
+        # masked to its own width; a multi-byte raw field uses the width.
+        return (0, MAX_7BIT if bits <= 7 else _mask(bits))
+    return _FIXED_RANGES[encoding]
+
+
+def _require_wire(wire: int, bits: int) -> int:
+    """Return ``wire`` when it fits ``bits`` as an unsigned integer."""
+    if not 0 <= wire <= _mask(bits):
+        raise ValueError(f"wire value must be 0..{_mask(bits)}, got {wire}")
+    return wire
+
+
+def encode(encoding: params.Encoding, value: int, bits: int) -> int:
+    """Encode one displayed ``value`` into its wire integer.
+
+    The returned integer is at most 14 bits and always fits ``bits``.  A
+    value outside :func:`scheme_range` raises :class:`ValueError`; so does a
+    non-numeric scheme.
+    """
+    low, high = scheme_range(encoding, bits)
+    if not low <= value <= high:
+        raise ValueError(f"{encoding.value} value must be {low}..{high}, got {value}")
+    if encoding is params.OFFSET64:
+        wire = value + 64
+    elif encoding is params.OFFSET128:
+        wire = value + 128
+    elif encoding is params.OFFSET32:
+        wire = value + 32
+    elif encoding is params.TWOS7:
+        wire = value & MAX_7BIT
+    elif encoding is params.TWOS8X2:
+        wire = value & 0xFF
+    elif encoding is params.SIGNMAG:
+        sign = 1 << (bits - 1)
+        magnitude = abs(value) & (sign - 1)
+        wire = magnitude | (sign if value < 0 else 0)
+    elif encoding is params.RAW:
+        wire = value & _mask(bits)
+    else:  # pragma: no cover - scheme_range() refuses these already
+        _refuse(encoding, "encode")
+    _require_wire(wire, bits)
+    return wire
+
+
+def decode(encoding: params.Encoding, wire: int, bits: int) -> int:
+    """Decode one wire integer into its displayed value.
+
+    ``wire`` must fit ``bits``.  A wire value that maps outside
+    :func:`scheme_range` -- offset 64's unused zero, for example -- raises
+    :class:`ValueError` rather than reporting an out-of-range value.
+    """
+    low, high = scheme_range(encoding, bits)
+    _require_wire(wire, bits)
+    if encoding is params.OFFSET64:
+        value = wire - 64
+    elif encoding is params.OFFSET128:
+        value = wire - 128
+    elif encoding is params.OFFSET32:
+        value = wire - 32
+    elif encoding is params.TWOS7:
+        value = wire - 128 if wire & 0x40 else wire
+    elif encoding is params.TWOS8X2:
+        value = wire - 256 if wire & 0x80 else wire
+    elif encoding is params.SIGNMAG:
+        sign = 1 << (bits - 1)
+        magnitude = wire & (sign - 1)
+        value = -magnitude if wire & sign else magnitude
+    elif encoding is params.RAW:
+        value = wire
+    else:  # pragma: no cover - scheme_range() refuses these already
+        _refuse(encoding, "decode")
+    if not low <= value <= high:
+        raise ValueError(
+            f"{encoding.value} wire {wire} decodes to {value}, outside {low}..{high}"
+        )
+    return value
+
+
+def encode_param(param: params.Param, value: int) -> int:
+    """Encode ``value`` for one table row.
+
+    The scheme comes from ``param.encoding`` and the width from
+    ``param.bits``; the row's name is never consulted.
+    """
+    return encode(param.encoding, value, param.bits)
+
+
+def decode_param(param: params.Param, wire: int) -> int:
+    """Decode ``wire`` for one table row, using the row's scheme and width."""
+    return decode(param.encoding, wire, param.bits)
+
+
+def _is_two_byte(param: params.Param) -> bool:
+    """True when a row occupies two wire bytes."""
+    return param.bulk_hi is not None or param.bits > 7
+
+
+def encode_bytes(param: params.Param, value: int) -> tuple[int, ...]:
+    """Encode ``value`` into one byte, or two MS7-first bytes.
+
+    The number of bytes follows the row, not the value: a two-byte row always
+    returns two bytes, even when its value is small.
+    """
+    wire = encode_param(param, value)
+    if _is_two_byte(param):
+        return encode_14bit(wire)
+    return (wire,)
+
+
+def decode_bytes(param: params.Param, values: tuple[int, ...]) -> int:
+    """Decode one byte, or two MS7-first bytes, for one table row.
+
+    The byte count must match the row exactly; a truncated or over-long
+    sequence raises :class:`ValueError`.
+    """
+    expected = 2 if _is_two_byte(param) else 1
+    if len(values) != expected:
+        raise ValueError(f"{param.name} expects {expected} byte(s), got {len(values)}")
+    wire = decode_14bit(values[0], values[1]) if expected == 2 else values[0]
+    return decode_param(param, wire)

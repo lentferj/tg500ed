@@ -710,3 +710,7 @@ use the ladder, fix the test, or record the gap.
 - 2026-12-03 — T09 dump records: model `opencode/deepseek-v4.1-flash-free`. Five TG500
   formats, 8-character names at data[73:81], rebuild and stream parsing, checksum status;
   28 focused tests, 320 total. ruff/format/mypy clean. Status: done.
+- 2026-12-03 — T10 codecs: model `opencode-go/beam-contributor` (the preferred
+  `opencode/deepseek-v4.1-flash-free` hit its free-usage limit at session start; ladder
+  applied). Six schemes, range helpers, MS7-first byte splitting; 78 focused tests, 398
+  total. ruff/format/mypy clean. Status: done.
