@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-  - Phase: T44 done. Next: H01.
-- Acceptance gate: `make check` green (1071 tests).
- - Next action: H01 hardware inventory (orchestrator only).
-- Last completed card: T44 (commit `c3947e6`)
+  - Phase: H01 done. Next: H02.
+- Acceptance gate: `make check` green (1066 tests).
+ - Next action: H02 app backup (orchestrator only).
+- Last completed card: H01 (commit `0329b2c`)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -35,7 +35,7 @@ Update after every atomic task.
 | T42 library send/preview | done | 74b8a17 | run log d3db7e9 |
 | T43 backup/restore/undo UI | done | 2b9b515 | run log f968779 |
 | T44 demo/screenshots/help | done | c3947e6 | run log 22a7467 |
-| H01 inventory | todo | — | orchestrator only |
+| H01 inventory | done | 0329b2c | orchestrator only; bench facts in RESOLUTION_NOTES.md |
 | H02 app backup | todo | — | verify against 213-record manifest |
 | H03 decode verification | todo | — | |
 | H04 effect sweep | todo | — | writes edit buffer |
