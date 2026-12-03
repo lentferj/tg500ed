@@ -5,11 +5,14 @@ Update after every atomic task.
 
 ## Current position
 
-  - Phase: H06 done. Bulk protect was turned off, Int1 voice 000 renamed and restored
-  byte-identically from H02, and protect restored to 1 in `finally`; voice 000 and setup
-  both match H02 after the run. H04 remains blocked (empty effect map).
-- Next action: H07 PC table, panel switches and init records.
-- Last completed card: H06 (commit `3e3b61c`)
+- Phase: H07 blocked (partial), H08 done. H07's init-write attempt produced a transient
+  misaligned read and a corrupted voice 000; the unit was restored from H02 (voice 000,
+  multi 003, both edit buffers) and verified. H07's full init/12-switch exercise is not
+  safe unattended without bench supervision. H08's final backup (`backups/
+  2026-12-04-autonomous-final5/`, 212 records) matches every stored H02 record; only the
+  volatile multi edit buffer differs. Bulk protect is 1.
+- Next action: H09 (SY85 offline notes), then D01-D03 and the branch review.
+- Last completed card: H08 (final regression, recorded below)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -42,8 +45,8 @@ Update after every atomic task.
 | H04 effect sweep | blocked | — | 91 types, 0/712 slots measured; bad map moved to /tmp |
 | H05 first gated writes | done | d016f7d | voice/perf/multi/setup renamed+toggled, read back, restored from H02; protect off during writes, restored in finally; run log 2081111 |
 | H06 bulk protect round-trip | done | 3e3b61c | voice 000 restored; protect 1 |
-| H07 PC table/switches/init | todo | — | confirms PC-table layout |
-| H08 final regression | todo | — | |
+| H07 PC table/switches/init | blocked (partial) | — | PC table read verified; SW1 remote sent; init write caused transient corruption, restored from H02 |
+| H08 final regression | done | — | final5: 212 records, stored records match H02; multi edit buffer drift only |
 | H09 SY85 | todo | — | offline |
 | D01 documentation | todo | — | |
 | D02 full QA | todo | — | |
@@ -86,6 +89,9 @@ Update after every atomic task.
 - Bulk protect: on (H01)
 - H05 safety backup: `backups/2026-12-03-autonomous/pre-h05-20261203-235203/` (212 records, checksum-clean)
 - H05 bench finding: bulk-dump writes are silently ignored while bulk protect is on; they require protect off (confirms E1). Protect toggled via parameter change group4/sub0/param6.
+- H06 safety backup: `backups/2026-12-03-autonomous/pre-h05-20261204-001336/` (212 records); voice 000 restored; protect 1.
+- H07 incident: an init-write attempt left voice 000 with its name at bytes 0..8. Voice 000, multi 003 and both edit buffers were restored from H02; the unit then matched H02. H07 is partial/blocked; its script was moved to `/tmp/opencode/h07_pc_switches_init.py` and not committed.
+- H08 final backup: `backups/2026-12-04-autonomous-final5/` (212 records). Every stored record matches H02 by SHA-256; only the volatile multi edit buffer differs. Protect is 1.
 
 ## Review ledger
 

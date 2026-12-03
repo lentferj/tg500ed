@@ -1011,3 +1011,14 @@ use the ladder, fix the test, or record the gap.
   `/tmp/opencode/effects-empty-20261203.json` and removed from `tg500/data/`. The write
   path itself is proven by H05/H06, so the edit-buffer/parameter-change probe needs a
   bench investigation before H04 can be retried. Status: blocked.
+- 2026-12-04 — H07: PC table, switches and init — **BLOCKED (partial)**. The PC-table
+  layout was confirmed read-only in H03; SW1 was sent through the switch-remote path. A
+  full init-write attempt hit a stale-frame/misaligned read and left Int1 voice 000 with
+  its name at bytes 0..8. Voice 000, multi 003 and both edit buffers were restored from
+  H02 and re-read byte-identically. The H07 script was moved to
+  `/tmp/opencode/h07_pc_switches_init.py` and not committed; full init/12-switch exercise
+  needs supervised bench work.
+- 2026-12-04 — H08: final regression — **PASS with one volatile drift**. Final backup
+  `backups/2026-12-04-autonomous-final5/` has 212 records; every stored record matches
+  H02 by SHA-256. Only the volatile multi edit buffer differs. Bulk protect is 1; the
+  stored state is restored.

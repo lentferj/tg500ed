@@ -177,3 +177,22 @@ display value outside the documented range.
   (`b518167482e47bf2…`). Bulk protect was restored to 1 in `finally`.
 - Post-run comparison: Int1 voice 000 and the setup record both match H02
   byte-for-byte; protect byte is 1. No ROM/preset or SY85 record was touched.
+
+## H07 — PC table, switches and init, 2026-12-04 — BLOCKED (partial)
+
+- The PC-table layout was already confirmed read-only by H03 (128 × 2 bytes at
+  setup offsets 32..287). The panel-switch remote path was exercised with SW1.
+- A full init-write attempt did not complete safely: a setup read returned a
+  performance frame, and a later voice read had the name at bytes 0..8 instead
+  of the documented slice. Int1 voice 000, multi 003 and both edit buffers were
+  restored from H02 and re-read byte-identically.
+- The H07 script was moved to `/tmp/opencode/h07_pc_switches_init.py` and not
+  committed. Full 12-switch and init-record exercise remains a bench task.
+
+## H08 — final regression, 2026-12-04 — PASS with one volatile drift
+
+- Final backup: `backups/2026-12-04-autonomous-final5/`, 212 records.
+- Every stored record (voices, performances, multis, drums, setup) matches H02
+  by SHA-256. The only difference is the volatile multi edit buffer; it is not
+  stored memory.
+- Bulk protect is 1. The unit is restored to the H02 stored state.
