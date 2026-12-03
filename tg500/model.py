@@ -80,6 +80,7 @@ __all__ = [
     "MULTI_PART_BINDINGS",
     "PERF_BINDINGS",
     "PERF_LAYER_BINDINGS",
+    "SETUP_BINDINGS",
     "VOICE_BINDINGS",
     "Binding",
     "BindingTable",
@@ -507,6 +508,9 @@ def bind_groups(table: params.ParamTable) -> dict[int, BindingTable]:
 PERF_BINDINGS = bind_groups(params.PERF)
 MULTI_BINDINGS = bind_groups(params.MULTI)
 DRUM_BINDINGS = bind_groups(params.DRUM)
+
+#: Setup is a single (non-grouped) parameter table.
+SETUP_BINDINGS = bind_table(params.SETUP)
 
 #: Convenience aliases that name the sub-group kind explicitly.  These are the
 #: same mappings as above; an integer key is the sub-group, not a parameter.
