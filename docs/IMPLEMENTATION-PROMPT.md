@@ -773,3 +773,14 @@ use the ladder, fix the test, or record the gap.
   compares; `undo()` is itself gated, pops the most recent inverse, writes it with read-back
   and keeps the entry when read-back fails. 15 focused tests, 648 total; `make check` green.
   Commit `f4f26fa`. Status: done.
+- 2026-12-03 — T19 sysex database codec and store: model
+  `opencode-go/deepseek-v4.1-flash`. `codec.py` declares the four named sound kinds
+  (voice, drum, performance, multi) with their E2 widths taken from `dumps.FORMATS`, decodes
+  the name through `dumps.decode_name` at bulk 73..80, and masks exactly those eight bytes;
+  setup stays out of the library because it is a configuration with no name row. No remap
+  or FX tier, so the sound digest is the masked digest and the full digest is the raw one.
+  `syxdb.py` binds the app name `tg500ed`, the default path beside favourites, the project
+  codec and the wrapper surface (insert, get-as-None, search, filters, annotations,
+  duplicate groups, display names, transaction); v1 adopter files migrate through the
+  shared open path with the bound codec, while newer or foreign files are refused.
+  129 focused tests, 777 total; `make check` green. Commit `e1a8851`. Status: done.
