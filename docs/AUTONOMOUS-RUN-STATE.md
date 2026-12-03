@@ -6,7 +6,9 @@ Update after every atomic task.
 ## Current position
 
 - Phase: T26b — initial-data transcription and `init`
-- Next action: transcribe E1 p. 283 (initial performance) into `tg500/initial.py`
+- Next action: build `tg500/initial.py` from the seven JSON charts in `/tmp/opencode/`;
+  a first attempt that only filled `data_min` and ignored the charts was rejected and
+  removed, so the next attempt must map the real transcribed values.
 - Last completed card: T26 (commit `1cd636a`)
 
 ## Cards
@@ -50,16 +52,17 @@ Update after every atomic task.
 
 | Task | Status | Model | Output |
 |---|---|---|---|
-| T26b.1 transcribe initial performance (E1 p. 283) | todo | — | `tg500/initial.py` |
-| T26b.2 transcribe initial normal voice (p. 284) | todo | — | `tg500/initial.py` |
-| T26b.3 transcribe DR Kit (p. 285) | todo | — | `tg500/initial.py` |
-| T26b.4 transcribe DR Zones (p. 287) | todo | — | `tg500/initial.py` |
-| T26b.5 transcribe DR GMIDI (p. 289) | todo | — | `tg500/initial.py` |
-| T26b.6 transcribe DR Efect (p. 291) | todo | — | `tg500/initial.py` |
-| T26b.7 transcribe initial multi (p. 293) | todo | — | `tg500/initial.py` |
-| T26b.8 implement `init` command | todo | — | `tg500ed/cli.py` |
-| T26b.9 write `tests/test_cli_init.py` | todo | — | focused tests |
-| T26b.10 full gate + run log + commit | todo | — | |
+| T26b.1 transcribe initial performance (E1 p. 283) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-performance.json` |
+| T26b.2 transcribe initial normal voice (p. 284) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-voice.json` |
+| T26b.3 transcribe DR Kit (p. 285) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-drum-kit.json` |
+| T26b.4 transcribe DR Zones (p. 287) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-drum-zones.json` |
+| T26b.5 transcribe DR GMIDI (p. 289) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-drum-gmidi.json` |
+| T26b.6 transcribe DR Efect (p. 291) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-drum-efect.json` |
+| T26b.7 transcribe initial multi (p. 293) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-multi.json` |
+| T26b.8 build `tg500/initial.py` from the JSON charts | todo | — | reject any shallow data_min fill; map real chart values |
+| T26b.9 implement `init` command | todo | — | `tg500ed/cli.py` |
+| T26b.10 write `tests/test_cli_init.py` | todo | — | focused tests |
+| T26b.11 full gate + run log + commit | todo | — | |
 
 ## Model ledger
 
