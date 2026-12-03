@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T35 done. Next: T36.
+- Phase: T36 done. Next: T37.
 - Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
-- Next action: T35 effects editor.
-- Last completed card: T35 (commit `2c4e7e6`)
+- Next action: T37 multi editor.
+- Last completed card: T36 (commit `51f3e07`)
 
 ## Cards
 
@@ -24,7 +24,7 @@ Update after every atomic task.
 | T33 voice amp/filter | done | 28b190a | run log eae26a0 |
 | T34 voice filter EG/controllers | done | b813dc8 | run log d1a33fc |
 | T35 effects editor | done | 2c4e7e6 | run log fda7dc1 |
-| T36 performance editor | todo | — | |
+| T36 performance editor | done | 51f3e07 | run log bd18532 |
 | T37 multi editor | todo | — | |
 | T38 drum editor | todo | — | |
 | T39 setup editor | todo | — | |
