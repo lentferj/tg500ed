@@ -954,3 +954,8 @@ use the ladder, fix the test, or record the gap.
   backed by `tg500.syxdb.SyxLibrary` (no direct SQL). `db-send` supports
   `--preview` and a gated stored-slot send with read-back. `make check` green.
   Commit `572c9cf`. Status: done.
+
+- **T29** (2026-12-03): added global `--render table|json` and `--spec` to
+  `tg500ed/cli.py`. `--spec` prints the command tree as JSON without opening a
+  device; `banks --render json` emits stable JSON. Default human output unchanged.
+  `make check` green. Commit `5f23541`. Status: done.
