@@ -963,3 +963,5 @@ use the ladder, fix the test, or record the gap.
 - **T30** (2026-12-03): browser shell with two panes, favourites toggle (`f`),
   search, navigation (`tab`/`h`/`l`/arrows/`jk`), and screen module
   `tg500ed/screens/browser.py`. `make check` green. Commit `ce04508`. Status: done.
+
+- **T31** (2026-12-03): added voice common and oscillator page modules `tg500ed/screens/voice_common.py` and `tg500ed/screens/voice_osc.py` with their own `BINDINGS` and `_literal`; smoke tests in `tests/test_voice_common.py`. `make check` green. Commit `f4dc0e8`. Status: done.
