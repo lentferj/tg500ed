@@ -1,0 +1,678 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- SPDX-FileCopyrightText: Copyright (C) 2026  tg500ed contributors -->
+
+# tg500ed — autonomous implementation run book
+
+**Status:** active · **Branch:** `master` · **Repository:** `/home/lentferj/git-repos/tg500ed`
+**Orchestrator:** the session that owns this file. **Subagents:** one task card each.
+
+This file is the specification *and* the orchestration prompt. The orchestrator executes
+the task cards in order, one subagent per card, and appends to the run log at the bottom.
+A resumed run starts at the first card whose run-log line is missing or marked `RETRY`.
+
+**Ask nothing after the run starts.** Every decision not fixed here is made by the
+orchestrator and recorded as a deviation in the run log. If a card is ambiguous, prefer
+the sibling behaviour named in the card; if the siblings disagree, prefer `ensqsqed`
+(feature baseline), then `nanosyned` (library adoption), then `x5ded` (import surface).
+
+---
+
+## 1. Goal
+
+Build `tg500ed`, a terminal browser, editor and librarian for the **Yamaha TG500** AWM
+tone generator, with a best-effort **SY85** profile, at feature parity with the active
+branches of the family:
+
+- `/home/lentferj/git-repos/ensqsqed` — branch `syxdb-library` (feature baseline)
+- `/home/lentferj/git-repos/nanosyned` — branch `syxdb-library` (vinsynlib adoption baseline)
+- `/home/lentferj/git-repos/x5ded` — branch `syxdb-library` (import surface)
+- `/home/lentferj/git-repos/vinsynlib` — branch `sysex-db-lib-adopt` (shared library)
+
+Parity means, at minimum: browse banks and names; select a program on the unit; favourites,
+ratings, tags and notes; search and rating filters; live names; scan; undo; backup/restore;
+normal-voice, performance, multi, drum, setup and effect editing; program-change table and
+panel-switch remote; import from `.syx`, `.mid` and raw records; export; the sysex library
+database (`vinsynlib.syxdb`) with duplicate detection and pre-listen/audition; demo mode;
+CLI and TUI; tests, hardware suite, CI and docs.
+
+The **TG500 is the verified target**. The **SY85 is implemented as a second profile from
+Yamaha's SY85 manuals and marked unverified** — same model ID (`0x29`), different setup
+bulk format (`0065SY` vs `0066SY`) and extra sequencer/rhythm data that this tool does not
+drive. SY85 writes are never performed in this run; the profile is read-only until a real
+SY85 is on the bench.
+
+**Explicitly out of scope for v1** (record in `TODO.md`): TG500 sample dump / wave edit,
+sample import/export, and any sequencer editing. The sample-dump documentation is read and
+summarised in `docs/PROTOCOL.md` so the next run starts informed, but no code is written.
+
+---
+
+## 2. Non-negotiable rules
+
+1. **Official documentation only.** Implement from Yamaha's manuals (paths in §3). Do **not**
+   read, copy, vendor, sublicense or paraphrase code, data, `PROTOCOL.md` or `presets/` from
+   `brosilio/tg500` (the `~/git-repos/tg500/` clone). No exception. If a fact is not in the
+   manuals, measure it on the bench and record the measurement; do not source it from that
+   repository.
+2. **Do not redistribute Yamaha content.** Never commit voice names, performance names,
+   multi names, drum names, wave names, preset dumps, ROM images, extracted PDF text or
+   screenshots containing them. Tests, fixtures and demo data use *invented* names. The
+   only name catalogue is generated at runtime from the user's own unit or backup and is
+   gitignored (`tg500/data/`).
+3. **GPL-2.0-or-later.** Every new `.py` file carries the full family header block
+   (`SPDX-License-Identifier`, `SPDX-FileCopyrightText: Copyright (C) 2026  tg500ed
+   contributors`, `This file is part of tg500ed.`, the GPL warranty paragraphs). Markdown
+   uses the short HTML-comment SPDX header. `COPYING` is the GPL-2.0 text; `LICENSE` has the
+   family "Third-party references" section citing Yamaha's manuals.
+4. **The write gate is locked by default.** No write without `--allow-write` (CLI) or the
+   armed `w` gate (TUI), and every write is backed up, confirmed, read back and undoable.
+   This is a family invariant, not a preference.
+5. **Hardware is orchestrator-only.** Subagents and `make check` never open a MIDI port.
+   Tests use `DemoDevice`/fake transports. The orchestrator runs the hardware cards (§9).
+6. **One card = one subagent = one commit.** The orchestrator commits; subagents never
+   commit, push, switch branches or create worktrees. Keep the tree clean between cards.
+7. **Never weaken a test to close a failure.** If a card cannot pass without doing so, stop
+   and record the reason in the run log.
+8. **No AI attribution in commits.** Plain imperative subject, a short *why* in the body.
+9. **UNIX + Windows portability** where the family is portable: no POSIX-only calls in the
+   app or tests; the Makefile resolves `.venv/Scripts` vs `.venv/bin`.
+10. **Small cards.** If a card cannot fit one session, finish what is coherent, report
+    precisely what remains, and the orchestrator splits it into `Tnn.a`/`Tnn.b` cards with
+    the same allowlist discipline. Never batch two cards into one subagent.
+
+---
+
+## 3. Sources of truth
+
+All PDFs are in `/home/lentferj/Dokumente/SYNTHS/Yamaha TG500/`.
+
+| File | What it is | Use |
+|---|---|---|
+| `TG500E1.pdf` | TG500 owner's manual, 334 pp | storage/bank model, play modes, program/bank select, effect types and user ranges, panel operations, factory reset |
+| `TG500E2.pdf` | TG500 MIDI Data Format, 16 pp | **the wire spec**: frames, checksums, bulk formats, parameter tables for Multi, Performance, Normal Voice, Drum Voice, Setup, Program Change Table, Switch Remote, MIDI chart |
+| `SY85E1.PDF` | SY85 owner's manual | SY85 bank model, sequencer context, panel operations |
+| `SY85E2.pdf` | SY85 owner's manual, 331 pp | SY85 voice/performance/multi editing |
+| `SY85E3.pdf` | **SY85 MIDI Data Format**, 19 pp | SY85 wire spec; same model ID `0x29`; setup is `0065SY`, plus seq/rhythm/sample bulk |
+| `SY85E4.pdf` | SY85 card supplement | card-bank differences; read-only |
+
+**Reading them:** extract to a **gitignored** temp directory, e.g.
+`mkdir -p /tmp/opencode/tg500docs && pdftotext -layout TG500E2.pdf /tmp/opencode/tg500docs/tg500e2.txt`.
+Do not commit the PDFs or extracted text. Quote only short factual fragments (message
+layouts, offset/range tables) in `docs/PROTOCOL.md`, with the citation.
+
+**Sibling code:** read the active branches above for structure, vocabulary, TUI patterns,
+`vinsynlib` usage, test style and `Makefile` targets. Copy *patterns*, never manufacturer
+names, fixtures, screenshots or generated catalogues. The family vocabulary is in
+`ensqsqed/sq/terms.py`, `nanosyned/nano/terms.py` and `x5ded/x5/terms.py`.
+
+**Yamaha manual facts already confirmed by the orchestrator (2026-12-03):**
+- The TG500 answers a dump request on **ESI M4U XT MIDI 4**, ALSA sequencer `68:3`
+  (rawmidi card 13). It did **not** answer on MIDI 1–3. Probe all four ESI M4U XT ports by
+  name; never hardcode client numbers.
+- Setup dump: `F0 43 0n 7A 02 3A "LM  " "0066SY" 00×14 00 00 <288> cs F7` (322 bytes).
+- Voice dump: `... "0065VC" ... <206> ...` (240 bytes); drum 675 data (709 bytes);
+  performance 256 data (290 bytes); multi 254 data (288 bytes).
+- Internal layout: Int1 voices 0–62, Int2 voices 0–62, Int1 performances 0–63, one multi
+  bank 0–15, one drum per bank at memory number 63, one setup.
+- Setup byte 3 = voice receive channel = **16**; byte 5 = device number = **17 ("all")**;
+  byte 6 = bulk protect = **1 (on)**. Parameter changes are accepted with bulk protect on;
+  bulk dumps are refused until it is turned off.
+- The unit answers any `n` and replies with `n = 0`. Use `n = 15` (device 16) for writes
+  unless a probe shows otherwise; document that "all" accepts any `n`.
+- Full read-only backup taken before any write:
+  `~/git-repos/tg500ed-backups/2026-12-03-pre-implementation/` — 212 checksum-valid
+  records + `manifest.json`. Never delete it; the run's own backup is compared against it.
+
+---
+
+## 4. Architecture
+
+Mirror the family's two-package split:
+
+```
+tg500/                      # instrument layer: what the hardware owns
+  __init__.py
+  messages.py               # frames, checksum, 14-bit, bulk header, dump request
+  params.py                 # parameter tables transcribed from E2 / SY85E3
+  model.py                  # parameter objects, encode/decode, names
+  dumps.py                  # parse/serialise bulk records, checksums
+  banks.py                  # bank map, program/bank select, TG500/SY85 profiles
+  bridge.py                 # rtmidi session, dump, parameter change, write, read-back
+  effects.py                # effect types, per-type slot map, encode/decode
+  backup.py                 # full backup/restore, manifest, verification
+  undo.py                   # undo log and write-gate helpers
+  codec.py                  # vinsynlib.syxdb RecordCodec (name mask)
+  syxdb.py                  # vinsynlib.syxdb wrapper
+  importer.py               # .syx / .mid / raw record import
+  catalog.py                # name catalogue extraction (gitignored data/)
+  livenames.py              # live-names sidecar
+  terms.py                  # family vocabulary
+  data/                     # generated; gitignored
+
+tg500ed/                    # application layer
+  __init__.py
+  entry.py                  # app() and cli() console scripts
+  cli.py                    # argparse + COMMANDS
+  app.py                    # Textual App, worker/gate orchestration
+  demo.py                   # DemoDevice
+  terms.py
+  ui/                       # shared widgets/modals/work helpers
+  screens/                  # one module per screen; own BINDINGS
+
+tests/                      # synthetic; DemoDevice only
+tools/                      # extract_catalog.py, fxsweep.py, capture_screenshots.py
+quality/                    # mypy baseline, vulture whitelist
+docs/                       # PROTOCOL, RESOLUTION_NOTES, QUALITY_CHECKS, KEY-MAP, STATUS
+```
+
+Dependencies: `textual>=0.40`, `rich>=13`, `python-rtmidi>=1.4`,
+`vinsynlib @ git+ssh://git@github.com/lentferj/vinsynlib.git@sysex-db-lib-adopt`
+(for development, install the local editable checkout at
+`/home/lentferj/git-repos/vinsynlib`; the pinned git URL is the release form).
+Console scripts: `tg500ed` (TUI) and `tg500cli` (CLI). Python `>=3.11`.
+
+Vocabulary: use **voice**, **performance**, **multi**, **drum kit**, **setup**, **part**,
+**layer**, **slot**, **bank**, **source**. Do not call a voice a "patch" or a performance a
+"combi". The TG500's `multi` is the 16-part mode; `performance` is the 4-layer mode.
+
+---
+
+## 5. Model policy
+
+**Free first, paid last, iceman never.** For each card, try the preferred model; on
+unavailability, quota exhaustion ("free usage limit reached"), repeated tool-call failure
+or two failed attempts, walk the ladder and record the actual model in the run log. Check
+availability with the models tool before first use of a provider/model. Do not weaken a
+test or skip verification to accommodate a model.
+
+**Preferred per task shape**
+
+| Shape | Preferred free model |
+|---|---|
+| protocol transcription, parameter tables, encoding math | `opencode/deepseek-v4.1-flash-free#high` |
+| architecture, bridge, effects, backup, review | `opencode-go/beam-contributor` |
+| Textual TUI, screens, modals, workers | `opencode-go/beam-contributor` |
+| mechanical CLI, tests, docs | `opencode/deepseek-v4.1-flash-free` |
+| long-context manual reading / cross-checking | `opencode/tidepool-alpha-free` |
+| final QA / review confirmation | `opencode/seaglass-alpha-free` |
+
+**Free ladder (opencode-go / opencode), in order**
+
+1. `opencode/deepseek-v4.1-flash-free` (variants: `low`, `high`, `max`)
+2. `opencode-go/beam-contributor` (variants: `low`…`max`)
+3. `opencode/tidepool-alpha-free`
+4. `opencode/seaglass-alpha-free`
+5. `opencode/flint-40b-free`
+6. `opencode/hy4-flash-free`
+7. `opencode/mimo-v2.6-flash-free`
+8. `opencode/nemotron-3.5-super-vl-free`
+9. `opencode/nemotron-3.5-lightning-free`
+10. `opencode/big-pickle`
+
+**OpenRouter free ladder (only after all of the above are exhausted)**
+
+1. `openrouter/recursive/flint-v1.0:free`
+2. `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`
+3. `openrouter/openrouter/pareto-code`
+4. `openrouter/baidu/ernie-5.5-flash-preview:free`
+5. `openrouter/google/gemma-4-26b-a4b-it:free`
+6. `openrouter/nvidia/nemotron-3.5-super-vl:free`
+7. `openrouter/nvidia/nemotron-3.5-lightning:free`
+8. `openrouter/liquid/lfm-3-1.7b:free`
+
+**Paid last resort, in this order**
+
+1. `opencode-go/muse-spark-1.3-contributor`
+2. `opencode-go/deepseek-v4.1-flash`
+
+**Never use** `opencode-go/iceman-contributor-free`, `opencode/iceman-free`, or any other
+`iceman` model. If every free model is exhausted and both paid fallbacks fail, stop with a
+clear run-log entry; do not invent a substitute.
+
+---
+
+## 6. Task cards
+
+Order is mandatory. **Bold** cards are wave gates: do not start the next wave until
+`make check` is green, the diff has been read and the run log is committed.
+
+### W0 — scaffold
+
+| # | Card | Allowed files | Preferred model | Commit |
+|---|---|---|---|---|
+| **T00** | Repository skeleton and licensing | `.gitignore`, `pyproject.toml`, `COPYING`, `LICENSE`, `DISCLAIMER.md`, `README.md`, `config.toml`, `TODO.md` | deepseek-free | `Start tg500ed: skeleton and licensing` |
+| T01 | Development toolchain | `requirements-dev.txt`, `Makefile`, `quality/`, `.github/workflows/checks.yml`, `.pre-commit-config.yaml`, `pyproject.toml` | deepseek-free | `Add the development toolchain` |
+| T02 | Entry points, config, ports, demo | `tg500/__init__.py`, `tg500/config.py`, `tg500/terms.py`, `tg500ed/__init__.py`, `tg500ed/entry.py`, `tg500ed/cli.py`, `tg500ed/app.py`, `tg500ed/demo.py`, `tests/test_entry.py`, `tests/test_config.py` | beam | `Add entry points, settings and the demo device` |
+| T03 | TUI shell and vocabulary | `tg500ed/app.py`, `tg500ed/ui/`, `tg500ed/terms.py`, `tg500/terms.py`, `tests/test_app.py`, `tests/test_conformance.py`, `docs/KEY-MAP.md` | beam | `Add the application shell and vocabulary` |
+| **T04** | Baseline green | `README.md`, `docs/QUALITY_CHECKS.md`, `tests/test_conformance.py` | deepseek-free | `Record the baseline and quality gates` |
+
+**T00 steps.** `git init` already done; do not re-init. Create the two package
+directories with `__init__.py` placeholders only if T02 has not created them (leave the
+real modules to T02). `pyproject.toml` mirrors `ensqsqed/pyproject.toml` but names
+`tg500ed`, scripts `tg500ed`/`tg500cli`, packages `tg500*`/`tg500ed*`. `COPYING` is the
+GPL-2.0 text (copy from `ensqsqed/COPYING`). `LICENSE` is the family-style file with a
+"Third-party references" section naming Yamaha's *TG500 Owner's Manual*, *TG500 MIDI Data
+Format*, *SY85 Owner's Manual* and *SY85 MIDI Data Format*, and the statement that this is
+an independent project not affiliated with Yamaha. `DISCLAIMER.md` mirrors the family's
+no-warranty/back-up-first warning. `README.md` is a short honest draft: TG500 verified;
+SY85 best-effort and unverified; no sample dump in v1; GPL-2.0-or-later. `config.toml`
+holds `port = ""` and `device_number = 16` with comments. `.gitignore` excludes `.venv`,
+`__pycache__`, `tg500/data/`, `backups/`, `*.syx`, `*.mid`, `docs/reference/`,
+`/tmp`-style artefacts, coverage and build output.
+
+**T01 steps.** `requirements-dev.txt` pins `pytest`, `pytest-asyncio`, `pytest-cov`,
+`ruff`, `mypy`, `vulture`, `pip-audit`, `deptry`, `detect-secrets`, `pre-commit`.
+`Makefile` mirrors `ensqsqed/Makefile`: `bootstrap`, `lint`, `format`, `typecheck`,
+`test`, `hardware-test`, `audit`, `check`, with `.venv` resolution and the same
+`git ls-files --cached --others` source list. `.github/workflows/checks.yml` runs on
+Linux/Windows/macOS, Python 3.11/3.12. `quality/mypy-baseline.txt` empty; vulture
+whitelist placeholder. The venv is created by the orchestrator after T01:
+`python3 -m venv --system-site-packages .venv` then
+`.venv/bin/pip install -e /home/lentferj/git-repos/vinsynlib` and `.venv/bin/pip install -e .`
+plus `-r requirements-dev.txt`. Do not commit `.venv`.
+
+### W1 — protocol core
+
+| # | Card | Allowed files | Preferred model | Commit |
+|---|---|---|---|---|
+| **T05** | SysEx messages and checksums | `tg500/messages.py`, `tests/test_messages.py` | deepseek-free | `Add the SysEx message layer` |
+| T06 | Parameter table model; setup, PC table, switch remote | `tg500/params.py`, `tests/test_params_setup.py` | deepseek-free | `Add the setup and switch-remote parameter tables` |
+| T07 | Multi and performance tables | `tg500/params.py`, `tests/test_params_multi_perf.py` | deepseek-free | `Add the multi and performance parameter tables` |
+| T08 | Normal voice and drum tables | `tg500/params.py`, `tests/test_params_voice_drum.py` | deepseek-free | `Add the voice and drum parameter tables` |
+| **T09** | Dump records and names | `tg500/dumps.py`, `tests/test_dumps.py` | deepseek-free | `Add bulk-dump parsing and names` |
+| T10 | Encoding/decoding primitives | `tg500/model.py`, `tests/test_model_codecs.py` | deepseek-free | `Add the parameter encodings` |
+| T11 | Voice bindings | `tg500/model.py`, `tests/test_model_voice.py` | deepseek-free | `Bind the voice parameters` |
+| T12 | Performance, multi and drum bindings | `tg500/model.py`, `tests/test_model_perf_multi_drum.py` | deepseek-free | `Bind the performance, multi and drum parameters` |
+| T13 | Bank map and profiles | `tg500/banks.py`, `tests/test_banks.py`, `tests/test_profiles.py` | deepseek-free | `Add the bank map and the TG500/SY85 profiles` |
+| **T14** | Device session | `tg500/bridge.py`, `tests/test_bridge.py`, `tests/fake_midi.py` | beam | `Add the MIDI session and read-back` |
+| T15 | Effect metadata and sweep tool | `tg500/effects.py`, `tools/fxsweep.py`, `tests/test_effects_table.py` | deepseek-free | `Add the effect type table and sweep tool` |
+| T16 | Effect slot map integration | `tg500/effects.py`, `tests/test_effects_map.py`, `tools/fxsweep.py` | beam | `Add the measured effect slot map` |
+| T17 | Backup and restore | `tg500/backup.py`, `tests/test_backup.py` | deepseek-free | `Add full backup and restore` |
+| T18 | Undo and write gate | `tg500/undo.py`, `tests/test_undo.py` | deepseek-free | `Add undo and the write gate` |
+| **T19** | Sysex database codec and store | `tg500/codec.py`, `tg500/syxdb.py`, `tests/test_codec.py`, `tests/test_syxdb.py` | deepseek-free | `Adopt the sysex library` |
+| T20 | Import pipeline | `tg500/importer.py`, `tests/test_importer.py`, `tests/fixtures/` | deepseek-free | `Add the import pipeline` |
+| T21 | Catalog and live names | `tg500/catalog.py`, `tg500/livenames.py`, `tools/extract_catalog.py`, `tests/test_catalog.py`, `tests/test_livenames.py` | deepseek-free | `Add the name catalogue and live names` |
+
+**T05 acceptance.** Builds `parameter_change`, `master_tune`, `bulk_dump`, `dump_request`,
+`switch_remote`; parses a full SysEx message; validates manufacturer `0x43`, model `0x29`,
+device nibble, EOX; computes and checks the 7-bit two's-complement checksum over the range
+from `"L"` through the last data byte; enforces 14-bit MS7-first; rejects truncated frames,
+bad checksums and non-7-bit data. Tests include the exact 322-byte setup response shape,
+the 240-byte voice shape, and round-trips for every builder. No hardware.
+
+**T06–T08 acceptance.** `params.py` is **data**, not prose: a table of `Param` records
+with bulk number, parameter number, bit width/offset, data range, display range, encoding
+kind, and sub-group. Transcribe from E2 (TG500) and E3 (SY85 differences) and cite the
+page/section in the module docstring. Keep the table in protocol order; mark reserved
+rows; mark `???`/`Not in order` rows explicitly as `UNKNOWN`. Tests pin counts, offsets,
+ranges and a handful of known rows per group. Never invent a value to fill a `???`.
+
+**T09 acceptance.** Parses and serialises voice (206), drum (675), performance (256),
+multi (254) and setup (288) records; reads and writes the 8-character name fields (7-bit
+ASCII, space-padded); validates record length and checksum; exposes `Record` with
+`kind`, `mt`, `mn`, `raw`, `name`. Tests use synthetic records with invented names and a
+golden checksum; the real backup is never committed.
+
+**T10 acceptance.** Six schemes: offset 64 (7-bit), offset 128 (2-byte), offset 32 (pan),
+two's complement 8-bit in 2 bytes, two's complement 7-bit, sign-magnitude nibble/5-bit.
+Each has `encode(value) -> int` and `decode(int) -> value` with exhaustive boundary tests
+and round-trips. A scheme is selected by the `Param` row, never guessed by field name.
+
+**T11–T12 acceptance.** Bind every parameter in the tables to a record offset/bit field
+through `model.py`; expose `get(record, key)` / `set(record, key, value)` with validation
+against the table range. Test a representative set per page and the bit-packed
+read-modify-write paths. `set` returns a new record; no mutation in place.
+
+**T13 acceptance.** TG500 profile: Int1/Int2 voices, Int1 performances, one multi bank,
+one drum per bank, setup, Pre1–Pre4 ROM banks (read-only), card banks if the manual
+documents them. SY85 profile: same model ID, `0065SY` setup, SY85 bulk set; mark
+`verified=False` and `writes_allowed=False`. `detect(profile, setup_dump)` chooses the
+profile from the setup format, not from a hardcoded port. Program/bank-select helpers for
+the five play modes documented in E1.
+
+**T14 acceptance.** A transport abstraction over `python-rtmidi` with a fake for tests:
+open by port-name substring, list ports, send a message, receive with timeout, reassemble
+multi-message SysEx, retry once on timeout, detect the unit by request, expose
+`read_record(fmt, mt, mn)`, `write_record(...)` (gate-checked), `send_param(...)`,
+`read_back(...)`. Never opens a port in tests. The orchestrator's bench port is
+`ESI M4U XT MIDI 4`; the class takes a substring, not a client number.
+
+**T15–T16 acceptance.** `effects.py` holds the 91 effect types and their parameter
+metadata where the manuals give it; `tools/fxsweep.py` measures, per type, which of the
+twelve 2-byte slots holds which logical parameter and the true range (send clamped
+extremes, read back). The measured map is `tg500/data/effects.json`, generated by the
+orchestrator's hardware card H04 and **gitignored** until measured. T16 loads it, exposes
+`param_slot(type, logical)`, and refuses to guess when a type is missing. Tests use a
+synthetic map.
+
+**T17 acceptance.** `backup_all()` reads setup, Int1/Int2 voices, Int1 performances,
+multis, drums and edit buffers; writes one `.syx` per record plus `manifest.json` with
+kind, mt, mn, length, SHA-256 and checksum status; verifies every checksum. `restore_all()`
+reads the manifest, checks the gate, writes each record, reads it back, and reports
+mismatches by name. Never writes ROM. Tests with the fake device; the orchestrator
+compares the real backup to the pre-implementation one.
+
+**T18 acceptance.** Undo log records the inverse of each gated write; `undo()` is
+repeatable; the gate object is shared by CLI and TUI and is checked on the main thread
+before any worker. Tests pin gate refusal, undo ordering, and the "nothing written without
+a backup" invariant.
+
+**T19 acceptance.** `tg500/codec.py` implements `vinsynlib.syxdb.RecordCodec` for voice
+records: name field masked, full digest, masked sound digest, `kind` vocabulary. The
+voice fingerprint masks the 8 name bytes so identical sounds with different names match.
+`tg500/syxdb.py` wraps `SyxLibrary` with the project codec and app-data path; tests pin
+insert, search, duplicate tiers, annotations and schema refusal. No real names.
+
+**T20 acceptance.** `.syx` (all TG500 bulk formats and `all` files), `.mid` (SysEx events
+inside SMF), raw 206/675/256/254/288-byte records and edit-buffer dumps. `read_import`
+returns `SourceRecord`s with kind, index, name and raw; validates length/checksum; rejects
+unknown formats with a named error. Synthetic fixtures only.
+
+**T21 acceptance.** `tools/extract_catalog.py` reads names from a backup directory or the
+unit and writes `tg500/data/catalog.json` (gitignored); `livenames.py` persists the names
+read from the unit and merges them into the browser. Tests use invented names and a temp
+directory.
+
+### W2 — CLI
+
+| # | Card | Allowed files | Preferred model | Commit |
+|---|---|---|---|---|
+| **T22** | Core CLI | `tg500ed/cli.py`, `tests/test_cli_core.py` | deepseek-free | `Add the core CLI` |
+| T23 | Read, dump, backup, restore | `tg500ed/cli.py`, `tests/test_cli_files.py` | deepseek-free | `Add the file and backup commands` |
+| T24 | Voice and drum editing | `tg500ed/cli.py`, `tests/test_cli_edit.py` | deepseek-free | `Add voice and drum editing commands` |
+| T25 | Performance, multi and setup editing | `tg500ed/cli.py`, `tests/test_cli_perf_multi.py` | deepseek-free | `Add performance, multi and setup commands` |
+| T26 | Effects, PC table, switch remote, init | `tg500ed/cli.py`, `tests/test_cli_fx.py` | deepseek-free | `Add effect, PC-table and panel commands` |
+| **T27** | Import, export, send, store | `tg500ed/cli.py`, `tests/test_cli_import.py` | deepseek-free | `Add import, export and store` |
+| T28 | Sysex library commands | `tg500ed/cli.py`, `tests/test_cli_syxdb.py` | deepseek-free | `Add the sysex library commands` |
+| T29 | Render, spec and JSON | `tg500ed/cli.py`, `tests/test_cli_render.py` | deepseek-free | `Add machine-readable output` |
+
+**CLI surface (minimum).** `ports`, `status`, `current`, `banks`, `list`, `find`,
+`names`, `scan`, `read`/`dump` (`voice`, `drum`, `perf`, `multi`, `setup`, `all`),
+`syx`, `backup` (`all`, `list`), `restore`, `select`, `params`, `set`, `multi`,
+`set-multi`, `perf`, `set-perf`, `drum`, `set-drum`, `setup`, `set-setup`, `fx`,
+`set-fx`, `pctable`, `set-pctable`, `switch`, `init`, `import`, `export`, `send`,
+`store`, `verify`, `db-import`, `db-list`, `db-rate`, `db-tag`, `db-note`,
+`db-dedupe`, `db-capture`, `db-send`, plus `--render`, `--spec`, `--json`. `--port`,
+`--device-number`, `--profile tg500|sy85`, `--db`, `--allow-write`, `--yes`.
+Exit codes: `0` success, `1` device/file error, `2` usage/refusal. Every write command
+prints what it will change and refuses without `--allow-write --yes`.
+
+**T28 acceptance.** Full `vinsynlib.syxdb` adoption: import files into the library,
+list/search/filter, annotate, dedupe with merge, capture the unit, send a library row to a
+slot with read-back. Preview/audition is CLI `db-send --preview` (edit buffer + optional
+note) and TUI T42.
+
+**T29 acceptance.** Use `vinsynlib.render` / `vinsynlib.spec` / `vinsynlib.build` where
+they fit; `--render table|json`, `--spec` prints the command tree as data. Tests pin the
+JSON shape and the no-device paths.
+
+### W3 — TUI
+
+| # | Card | Allowed files | Preferred model | Commit |
+|---|---|---|---|---|
+| **T30** | Browser shell, favourites, search | `tg500ed/app.py`, `tg500ed/ui/`, `tg500ed/screens/browser.py`, `tests/test_app_browser.py` | beam | `Add the browser, favourites and search` |
+| T31 | Voice pages: common, oscillator | `tg500ed/screens/voice_common.py`, `tg500ed/screens/voice_osc.py`, `tg500ed/app.py`, `tests/test_voice_common.py` | beam | `Add the voice common and oscillator pages` |
+| T32 | Voice pages: pitch EG, LFO | `tg500ed/screens/voice_pitch.py`, `tg500ed/screens/voice_lfo.py`, `tg500ed/app.py`, `tests/test_voice_pitch_lfo.py` | beam | `Add the pitch EG and LFO pages` |
+| T33 | Voice pages: amp EG, filter | `tg500ed/screens/voice_amp.py`, `tg500ed/screens/voice_filter.py`, `tg500ed/app.py`, `tests/test_voice_amp_filter.py` | beam | `Add the amp EG and filter pages` |
+| T34 | Voice pages: filter EG, controllers | `tg500ed/screens/voice_feg.py`, `tg500ed/screens/voice_ctrl.py`, `tg500ed/app.py`, `tests/test_voice_feg_ctrl.py` | beam | `Add the filter EG and controller pages` |
+| **T35** | Effects editor | `tg500ed/screens/effects.py`, `tg500ed/app.py`, `tests/test_fx_screen.py` | beam | `Add the effects editor` |
+| T36 | Performance editor | `tg500ed/screens/performance.py`, `tg500ed/app.py`, `tests/test_performance_screen.py` | beam | `Add the performance editor` |
+| T37 | Multi editor | `tg500ed/screens/multi.py`, `tg500ed/app.py`, `tests/test_multi_screen.py` | beam | `Add the multi editor` |
+| T38 | Drum editor | `tg500ed/screens/drum.py`, `tg500ed/app.py`, `tests/test_drum_screen.py` | beam | `Add the drum editor` |
+| **T39** | Setup editor | `tg500ed/screens/setup.py`, `tg500ed/app.py`, `tests/test_setup_screen.py` | beam | `Add the setup editor` |
+| T40 | Library browser | `tg500ed/screens/library.py`, `tg500ed/app.py`, `tests/test_library_ui.py` | beam | `Add the sysex library browser` |
+| T41 | Library import, capture, dedupe | `tg500ed/screens/library_import.py`, `tg500ed/screens/library_dedupe.py`, `tg500ed/app.py`, `tests/test_library_import.py` | beam | `Add library import, capture and dedupe` |
+| T42 | Library send, preview, audition | `tg500ed/screens/library_send.py`, `tg500ed/app.py`, `tests/test_library_preview.py` | beam | `Add library send and pre-listen` |
+| **T43** | Backup/restore/undo UI | `tg500ed/screens/backup.py`, `tg500ed/screens/undo.py`, `tg500ed/app.py`, `tests/test_backup_screen.py` | beam | `Add the backup, restore and undo UI` |
+| T44 | Demo, screenshots, help | `tg500ed/demo.py`, `tg500ed/screens/help.py`, `tools/capture_screenshots.py`, `docs/screenshots/`, `tests/test_demo.py` | beam | `Add demo mode, screenshots and help` |
+
+**TUI acceptance for every card.** Textual `App` with a two-pane browser; `Tab`/`Shift+Tab`
+pages; arrows/`jk`/`hl`; `Enter` selects or edits; `u` undo; `r` reload; `w` arms the write
+gate; `?` help. Workers use `@work(thread=True)` + the shared exchange lock +
+`call_from_thread`; MIDI only in the worker; the gate is checked on the main thread before
+the worker exists. One `_literal()` per screen module for unit-derived strings. The legend
+has a hard cap; new bindings live in the screen's own `BINDINGS`. Demo mode is silent and
+never opens a port. Tests use `run_test()` with the fake device.
+
+### W4 — hardware (orchestrator only; no subagents)
+
+| # | Card | What the orchestrator does |
+|---|---|---|
+| **H01** | Detect and inventory (read-only) | Probe all ESI M4U XT ports by name; confirm the TG500 on MIDI 4; read setup, voices, performances, multis, drums; write the bench facts into `docs/RESOLUTION_NOTES.md`. |
+| **H02** | App backup | Run `tg500cli backup all --port "ESI M4U XT MIDI 4"` into `backups/` (durable, not `/tmp`); verify every checksum; compare record count and SHA-256 with the pre-implementation backup; record the path. No writes yet. |
+| **H03** | Read/decode verification | Read every internal record through the app; decode names and representative parameters; compare against the manual and the backup; record confirmed vs inferred. |
+| H04 | Effect sweep | Run `tools/fxsweep.py` against all effect types; produce `tg500/data/effects.json`; spot-check three types by hand; record the method and limits. |
+| H05 | First gated writes | With H02's backup and the gate armed: rename one internal voice, store it, read it back, restore it from the backup, verify. Repeat for one performance, one multi and the setup. |
+| H06 | Bulk protect round-trip | Read setup byte 6 (on); turn it off via parameter change; write one record by bulk dump; read it back; restore it; restore the protect byte; verify. |
+| **H07** | PC table, switch remote, init | Exercise the PC table, the 12 panel switches and the init records; restore everything; verify against H02. |
+| H08 | Final regression | Full backup again; diff against H02; run the hardware test suite; record pass/fail and any drift. |
+| H09 | SY85 profile | Read the SY85 manuals; implement/verify the profile offline; mark unverified; add the read-only warning. No SY85 hardware. |
+
+**Hardware rules.** Only the orchestrator runs these cards. Never write before H02.
+Every write is reversible from H02. Bulk protect is restored in a `finally`. If the unit
+is unreachable, mark H01–H08 `SKIPPED-OFFLINE`, continue the software cards, and do not
+claim hardware verification. If a write fails, stop writing, restore from backup and
+record the failure.
+
+### W5 — docs and QA
+
+| # | Card | Allowed files | Preferred model | Commit |
+|---|---|---|---|---|
+| **D01** | Documentation | `README.md`, `docs/PROTOCOL.md`, `docs/RESOLUTION_NOTES.md`, `docs/QUALITY_CHECKS.md`, `docs/KEY-MAP.md`, `docs/STATUS.md`, `TODO.md`, `DISCLAIMER.md`, `LICENSE` | deepseek-free | `Document the protocol, quality gates and status` |
+| D02 | Full QA | `quality/`, `tests/`, `Makefile`, `.github/workflows/checks.yml` | beam | `Pass the full quality gate` |
+| D03 | Final run log | `docs/IMPLEMENTATION-PROMPT.md` | deepseek-free | `Record the final run` |
+
+**D01 acceptance.** `PROTOCOL.md` states every message layout, checksum rule, bulk format,
+record size, value-encoding scheme, effect-slot method, preset-ROM access (via select +
+edit buffer) and the TG500/SY85 differences, with citations. `RESOLUTION_NOTES.md` records
+confirmed vs inferred vs unknown, the bench date, the port and the backup path.
+`QUALITY_CHECKS.md` lists every suppression and why. `KEY-MAP.md` is generated from the
+bindings. `STATUS.md` is an honest handoff. `README.md` has the warning, the feature list,
+the TG500/SY85 status, install/run, screenshots (invented names), licence and
+third-party references.
+
+### W6 — review and fix
+
+| # | Card | What happens |
+|---|---|---|
+| **R01** | `/review branch` | In the repo, run the OpenCode CLI review command: `opencode run --auto --model <review-model> "/review branch"` (the TUI/CLI `/review` command with `branch`). Capture the full output. If the command is unavailable, spawn a fresh-context review subagent with the review prompt in §10. |
+| R02… | Fix findings | Group findings by file; one subagent per coherent group; same allowlists, same model ladder; `make check` after each; commit `Fix <one-line finding>`. Re-run R01 until a confirmation pass reports no findings at major/medium severity. |
+
+**Review prompt (fallback).** "Review the full `master` history of
+`/home/lentferj/git-repos/tg500ed` against `docs/IMPLEMENTATION-PROMPT.md` and the family
+conventions: safety invariants (backup first, write gate, read-back, restore), protocol
+correctness (frames, checksums, encodings, bulk formats), no Yamaha content committed, no
+brosilio code, GPL headers, TUI worker/gate rules, test quality, CLI exit codes, docs
+accuracy. Report a numbered list with `file:line`, severity (blocker/major/minor/nit) and
+a concrete fix. Do not modify files."
+
+---
+
+## 7. Per-task subagent prompt template
+
+Fill the braces from the card and send exactly this. Do not paraphrase the allowlist or
+the safety rules.
+
+```
+GOAL
+Implement card {ID} — {TITLE} — from
+/home/lentferj/git-repos/tg500ed/docs/IMPLEMENTATION-PROMPT.md (the card and its
+acceptance section are the specification).
+
+CONTEXT
+- Repository: /home/lentferj/git-repos/tg500ed (branch master; do NOT switch, commit,
+  push or create a worktree).
+- Python: .venv/bin/python (Windows: .venv/Scripts/python.exe). Tests:
+  .venv/bin/python -m pytest -q.
+- Read first: docs/IMPLEMENTATION-PROMPT.md (the card and §2/§4), then the sibling
+  files named in the card on the active branches:
+  /home/lentferj/git-repos/ensqsqed (syxdb-library),
+  /home/lentferj/git-repos/nanosyned (syxdb-library),
+  /home/lentferj/git-repos/x5ded (syxdb-library),
+  /home/lentferj/git-repos/vinsynlib (sysex-db-lib-adopt).
+- Official manuals are at /home/lentferj/Dokumente/SYNTHS/Yamaha TG500/; extract to a
+  gitignored temp dir. Never commit PDFs or extracted text.
+- Do NOT read or copy /home/lentferj/git-repos/tg500 (brosilio/tg500). Official docs
+  only; measure gaps on the bench if the card says so.
+- Family rules: GPL-2.0-or-later headers; line length 88; narrative test docstrings;
+  synthetic fixtures with invented names; no real Yamaha names; no hardware; no
+  `make hardware-test`; Windows-portable.
+
+ALLOWED FILES (edit only these; create only these)
+{FILES}
+
+WHAT TO DO
+{STEPS}
+
+CONSTRAINTS
+- Standard library plus the declared dependencies only; no new dependency.
+- Match the surrounding naming, tone and docstring style.
+- Never weaken or delete an existing test to pass.
+- Do not edit a file outside ALLOWED FILES; if you believe one is needed, stop and say
+  why instead.
+- Every unit-derived string goes through the module's _literal() before Textual markup.
+- Keep the task small: it must fit one session. If you are running out of steps, finish
+  what you have, report precisely what remains, and do not start a new file.
+- Do not commit.
+
+VERIFY (run all; paste the exact final lines)
+{VERIFY}
+
+ACCEPTANCE
+{ACCEPT}
+
+OUTPUT
+- What changed and why, one paragraph per file.
+- The exact verification commands and their final lines.
+- Anything you deliberately did not do, and any deviation.
+- Do not commit.
+```
+
+---
+
+## 8. Orchestrator loop
+
+For each card, in order:
+
+1. **Preflight.** `git status --short` is clean; the current branch is `master`; the venv
+   exists; the previous run-log line is committed.
+2. **Spawn one subagent** with the filled template and the card's preferred model (or the
+   ladder's next free model). Foreground, fresh context.
+3. **Inspect.** Read the diff. Reject edits outside the allowlist, real Yamaha names,
+   weakened tests, hardware access, or a silently swallowed error.
+4. **Verify.** Run the card's `VERIFY` and then `make check` (or the wave gate). Run
+   `ruff check`, `ruff format --check`, the focused pytest file, and the full suite at wave
+   gates. Record the counts.
+5. **Commit** with the card's message and a one-or-two-sentence *why*. No AI attribution.
+   Append the run-log line in the same commit (or immediately after; never lose it).
+6. **Wave gate.** After a bold card, run `make check` and the full suite; do not start the
+   next wave until green. If a card fails twice for the same reason, apply the model
+   ladder, then stop and report if it still fails.
+7. **Resumability.** Commit after every card. A resumed run reads the run log, skips cards
+   with `done`, and starts at the first `RETRY`/missing card.
+
+**Run-log line format** (append to §13, then commit):
+
+```
+- 2026-12-03 — T05 messages: model opencode/deepseek-v4.1-flash-free. tests 34 passed;
+  ruff/format/mypy clean; full suite 41 passed. Commit <hash>. Status: done.
+```
+
+**If a subagent returns a partial card:** commit the partial work only if it is green and
+self-contained; otherwise revert and retry with a split card (`Tnn.a`). Record the split in
+the run log. Never leave the tree dirty.
+
+---
+
+## 9. Hardware protocol (orchestrator only)
+
+**Bench.** TG500 on `ESI M4U XT MIDI 4` (ALSA sequencer `68:3`; rawmidi card 13). The same
+ESI M4U XT is the interface the S3000XL was last seen on; the TG500 is on port 4, not port
+1. Match by name substring, never by client number. If the port moves, probe all four ESI
+M4U XT ports with a read-only setup dump request and use the one that answers `0066SY`.
+
+**Unit.** TG500, model ID `29`, voice receive channel 16, device number "all" (17), bulk
+protect on, 63+63 internal voices, 64 performances, 16 multis, one drum per bank, one
+setup. The unit answers any `n`; use `n = 15`. The SY85 profile is offline-only.
+
+**Mandatory order.**
+
+1. **Backup (H02).** `tg500cli backup all` into `backups/2026-12-03/` (never `/tmp`),
+   with the manifest. Verify every checksum and SHA-256. Compare to
+   `~/git-repos/tg500ed-backups/2026-12-03-pre-implementation/` (212 checksum-valid
+   records). Record both paths in the run log.
+2. **Reads (H01, H03).** Inventory, decode, spot-check. No writes.
+3. **Sweep (H04).** Effect slot map; read-only apart from the unit's own clamp behaviour
+   on parameter changes (still a write to the edit buffer; gate it).
+4. **Writes (H05–H07).** Only after H02. Each write: name what changes, confirm, write,
+   read back, verify, undo/restore. Bulk protect off only for the duration, restored in a
+   `finally`. Never write ROM/preset banks. Never write the SY85.
+5. **Final (H08).** Full backup again; diff against H02; hardware suite; record.
+
+**If the unit is unreachable:** skip H01–H08 with `SKIPPED-OFFLINE`, keep all software cards
+green, and make the README/STATUS state that hardware verification is pending. Do not fake
+a pass.
+
+**Factory reset:** document the E1 procedure in `README.md`/`DISCLAIMER.md` as the last
+resort, and state that the tool's own backup/restore is the first resort.
+
+---
+
+## 10. Review and fix loop
+
+1. Ensure `make check` is green, the run log is complete, and the tree is clean.
+2. Run the review:
+   - Preferred: `opencode run --auto --model opencode-go/beam-contributor "/review branch"`
+     in `/home/lentferj/git-repos/tg500ed`; capture the full output in the run log.
+   - If the command is unavailable or returns no usable report, spawn a fresh-context
+     review subagent with the fallback prompt in §6 W6.
+3. **Fix every finding** with the same model ladder and the per-task template. Group by
+   file; one subagent per coherent group. Never weaken a test. A finding that would
+   require weakening a safety invariant or a test is escalated to the run log, not fixed.
+4. Re-run step 2 until a confirmation pass reports no blocker/major/medium findings.
+   Cosmetic nits may be accepted with a run-log note.
+5. Final entry: counts, commits, accepted nits, hardware status, and a one-paragraph
+   summary.
+
+---
+
+## 11. Stop conditions
+
+Stop and write a clear run-log report if any of these happens:
+
+- a card would require editing outside its allowlist and the split is not obvious;
+- a safety invariant would be weakened (backup first, gate, read-back, restore);
+- the full suite drops below the recorded baseline twice for the same card;
+- every free model is exhausted and both paid fallbacks fail;
+- the hardware stops responding mid-write (restore first, then stop);
+- a card needs a Yamaha fact that neither manual nor a bench measurement provides.
+
+Do **not** stop for a single model refusal, a single failing test, or a missing screenshot;
+use the ladder, fix the test, or record the gap.
+
+---
+
+## 12. Definition of done
+
+- `tg500ed` and `tg500cli` start, list ports, browse the TG500 in demo mode, and open the
+  browser, voice/performance/multi/drum/setup/effects editors and the library.
+- Every CLI verb in §6 W2 exists, has `--help`, and is covered by a test.
+- The sysex library imports `.syx`/`.mid`/raw, dedupes, annotates, captures, sends and
+  previews/auditions.
+- The full test suite and `make check` are green; coverage is measured; vulture/audit are
+  clean or documented.
+- Hardware: H01–H08 pass, or are explicitly `SKIPPED-OFFLINE` with an honest README.
+- The pre-implementation backup and the run's own backup are both intact; the unit is
+  restored to its pre-run state (or the difference is documented and intentional).
+- The review loop ends with no blocker/major/medium findings.
+- `docs/IMPLEMENTATION-PROMPT.md` contains a complete run log.
+
+---
+
+## 13. Run log (append-only)
+
+- 2026-12-03 — run prepared by the orchestrator. Bench: TG500 on `ESI M4U XT MIDI 4`
+  (`68:3`); device number all (17); voice channel 16; bulk protect on; 63+63 voices,
+  64 performances, 16 multis, 1 drum/bank, 1 setup. Pre-implementation read-only backup:
+  `~/git-repos/tg500ed-backups/2026-12-03-pre-implementation/` — 212 checksum-valid
+  records + `manifest.json`. No writes performed. Repository initialised on `master`.
