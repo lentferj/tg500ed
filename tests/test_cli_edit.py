@@ -330,6 +330,23 @@ def test_params_filters_by_number(
     assert "fine_tune" not in out
 
 
+def test_params_reads_the_read_only_sy85_profile(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    device = FakeDevice(profile=banks.SY85)
+    fake_connect(monkeypatch, device)
+
+    code = cli.main(
+        ["--profile", "sy85", "--port", "Fake", "params", "int1-voices", "0"]
+    )
+
+    assert code == 0
+    assert "Int1 voices 000: Slot000" in capsys.readouterr().out
+    assert device.reads == [(dumps.FMT_VOICE, 0, 0)]
+    assert device.closed
+
+
 def test_params_refuses_a_rom_bank(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
