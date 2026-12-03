@@ -940,6 +940,8 @@ use the ladder, fix the test, or record the gap.
 - **T26b** (2026-12-03): redo fix for 100% `cli.py` coverage — drop redundant
   default-kit branch in `_cmd_init` (initial_record already defaults). `make check`
   green. Commit `d22faa1`. Status: done.
+- **T26b** (2026-12-03): redo with expanded chart values (effect types/levels) in
+  `tg500/initial.py`. `make check` green. Commit `2aa3f76`. Status: done.
 
 - **T27** (2026-12-03): added `import`, `export`, `send` and `store` to
   `tg500ed/cli.py`. `import FILE` previews through `importer.read_import`; with
