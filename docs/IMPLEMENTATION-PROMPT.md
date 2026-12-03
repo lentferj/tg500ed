@@ -696,3 +696,6 @@ use the ladder, fix the test, or record the gap.
 - 2026-12-03 — T05 messages: model `opencode/deepseek-v4.1-flash-free`. Builders,
   parsers, 14-bit helpers, checksum, switch remote and `split_sysex`; 66 focused tests,
   81 total. ruff/format/mypy clean. Status: done.
+- 2026-12-03 — T06 setup tables: model `opencode/deepseek-v4.1-flash-free`. Reusable
+  `Param`/`ParamTable`, setup rows 0–31, compact PC table, 12 switch-remote rows; 70
+  focused tests, 151 total. ruff/format/mypy clean. Status: done.
