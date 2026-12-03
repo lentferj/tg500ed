@@ -733,3 +733,9 @@ use the ladder, fix the test, or record the gap.
   and `int | None` findings, plus a vulture hit in the voice cycle test); commit
   `d7bf426`. 22 focused tests, 531 total; `make check` green. Commit `8c895fc`.
   Status: done.
+- 2026-12-03 — T14 device session: model `opencode-go/beam-contributor`. Transport protocol,
+  rtmidi port opened by name substring, stream reassembly with one retry on timeout,
+  setup-format detection (`0066SY`/`0065SY`), gate-checked `write_record`, `read_back`
+  comparison and `send_param`; `FakeTransport` for tests, no port opened. Orchestrator
+  removed speculative alias names and constructor synonyms before commit. 19 focused
+  tests, 550 total; `make check` green. Commit `389f6f5`. Status: done.
