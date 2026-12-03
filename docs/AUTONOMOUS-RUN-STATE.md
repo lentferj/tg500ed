@@ -5,13 +5,13 @@ Update after every atomic task.
 
 ## Current position
 
-  - Phase: H04 blocked. The full sweep produced 91 type entries but **all 712 logical
-  parameters have empty slot lists**, so the map is unusable. It was moved to
-  `/tmp/opencode/effects-empty-20261203.json` and removed from `tg500/data/`; the app
-  must keep refusing with "no measured map" rather than use it. H04 needs a bench
-  investigation of the edit-buffer/parameter-change path.
-- Next action: H05 first gated writes (use H02 backup; ignore the effect map).
-- Last completed card: H03 (commit `e96a5d1`)
+  - Phase: H05 done. All four record kinds (voice/perf/multi/setup) renamed or
+  toggled through the gate with bulk protect temporarily off, read back, and restored
+  byte-identical from H02; protect restored to 1. H04 remains blocked (empty effect map).
+- Next action: H06 bulk protect round-trip (read setup byte 6, turn off via parameter
+  change, write one record by bulk dump, read back, restore record, restore protect byte
+  in a finally, verify against H02).
+- Last completed card: H05 (commit `d016f7d`, run log `2081111`)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -42,7 +42,7 @@ Update after every atomic task.
 | H02 app backup | done | 4fbe167 | 212 verified records; matches pre-impl except no-reply drum edit buffer |
 | H03 decode verification | done | e96a5d1 | 215 confirmed params; PC table 128×2, 91 effects, setup bytes verified; offset64/32/128 zero-wire limitation documented |
 | H04 effect sweep | blocked | — | 91 types, 0/712 slots measured; bad map moved to /tmp |
-| H05 first gated writes | todo | — | after H02 |
+| H05 first gated writes | done | d016f7d | voice/perf/multi/setup renamed+toggled, read back, restored from H02; protect off during writes, restored in finally; run log 2081111 |
 | H06 bulk protect round-trip | todo | — | |
 | H07 PC table/switches/init | todo | — | confirms PC-table layout |
 | H08 final regression | todo | — | |
@@ -86,6 +86,8 @@ Update after every atomic task.
 - Run backup records: 212 (all checksum-valid; SHA-256 matches pre-implementation)
 - Port: ESI M4U XT MIDI 4
 - Bulk protect: on (H01)
+- H05 safety backup: `backups/2026-12-03-autonomous/pre-h05-20261203-235203/` (212 records, checksum-clean)
+- H05 bench finding: bulk-dump writes are silently ignored while bulk protect is on; they require protect off (confirms E1). Protect toggled via parameter change group4/sub0/param6.
 
 ## Review ledger
 
