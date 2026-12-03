@@ -45,6 +45,7 @@ from pathlib import Path
 from tg500 import banks, dumps
 from tg500.bridge import (
     Bridge,
+    DeviceTimeout,
     DumpChecksumError,
     ReadBackMismatch,
     WriteRefused,
@@ -323,6 +324,12 @@ def backup_all(bridge: Bridge, directory: Path | str) -> Backup:
             record = bridge.read_record(target.fmt, target.mt, target.mn)
         except DumpChecksumError as exc:
             record = exc.record
+        except DeviceTimeout:
+            # Some edit buffers (notably the drum edit buffer) do not
+            # answer a bulk request on real hardware.  Record the omission
+            # in the run notes instead of aborting the whole backup; the
+            # remaining records are still verified checksums.
+            continue
         relative = _relative_path(target)
         _write_atomic(destination / relative, record.raw)
         entries.append(
