@@ -30,7 +30,7 @@ Update after every atomic task.
 | T37 multi editor | done | dbafb5a | run log b714d16 |
 | T38 drum editor | done | 51a1ccb | run log cd2bc41 |
 | T39 setup editor | done | 341579e | run log 133fbef |
-| T40 library browser | done | 9b8317f | run log af14b11 |
+| T40 library browser | done | b2dab6f | run log 3d17a30 |
 | T41 library import/capture/dedupe | todo | — | |
 | T42 library send/preview | todo | — | |
 | T43 backup/restore/undo UI | todo | — | |
