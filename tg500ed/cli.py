@@ -812,15 +812,14 @@ def _cmd_init(device: Bridge, args: argparse.Namespace) -> None:
     kind = bank.kind
     if kind == banks.Kind.SETUP:
         raise CliError("setup has no documented initial record", code=2)
-    if kind == banks.Kind.DRUM and args.key is None:
-        raise CliError("drum init requires --key N", code=2)
-    if kind != banks.Kind.DRUM and args.key is not None:
-        raise CliError("--key is only valid for drum banks", code=2)
+    kit = getattr(args, "kit", None) if kind == banks.Kind.DRUM else None
+    if kind == banks.Kind.DRUM and kit is None:
+        kit = "kit"
     record = initial.initial_record(
         kind,
         mt=bank.memory_type if bank.memory_type is not None else 0,
         mn=bank.first + args.slot,
-        key=args.key,
+        kit=kit,
     )
     destination = _safety_dir(args, "pre-init-")
     print(
@@ -1307,6 +1306,11 @@ def _add_voice_drum_parsers(sub: argparse._SubParsersAction) -> None:
     sp.add_argument("slot", type=int)
     sp.add_argument(
         "--key", type=int, default=None, help="drum key 36-84 (drum banks only)"
+    )
+    sp.add_argument(
+        "--kit",
+        default=None,
+        help="drum initial kit: kit, zones, gmidi, efect (drum banks only)",
     )
     sp.add_argument(
         "--safety",
