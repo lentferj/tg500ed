@@ -5,9 +5,12 @@ Update after every atomic task.
 
 ## Current position
 
-  - Phase: H03 done. Next: H04.
-- Acceptance gate: `make check` green (1066 tests).
-  - Next action: H04 effect sweep (orchestrator only).
+  - Phase: H04 blocked. The full sweep produced 91 type entries but **all 712 logical
+  parameters have empty slot lists**, so the map is unusable. It was moved to
+  `/tmp/opencode/effects-empty-20261203.json` and removed from `tg500/data/`; the app
+  must keep refusing with "no measured map" rather than use it. H04 needs a bench
+  investigation of the edit-buffer/parameter-change path.
+- Next action: H05 first gated writes (use H02 backup; ignore the effect map).
 - Last completed card: H03 (commit `e96a5d1`)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
@@ -38,7 +41,7 @@ Update after every atomic task.
 | H01 inventory | done | 0329b2c | orchestrator only; bench facts in RESOLUTION_NOTES.md |
 | H02 app backup | done | 4fbe167 | 212 verified records; matches pre-impl except no-reply drum edit buffer |
 | H03 decode verification | done | e96a5d1 | 215 confirmed params; PC table 128×2, 91 effects, setup bytes verified; offset64/32/128 zero-wire limitation documented |
-| H04 effect sweep | todo | — | writes edit buffer |
+| H04 effect sweep | blocked | — | 91 types, 0/712 slots measured; bad map moved to /tmp |
 | H05 first gated writes | todo | — | after H02 |
 | H06 bulk protect round-trip | todo | — | |
 | H07 PC table/switches/init | todo | — | confirms PC-table layout |
