@@ -77,6 +77,11 @@ def initial_record(  # noqa: C901, PLR0912, PLR0915
             raise ValueError(f"unknown drum kit: {kit!r}")
         kit_name, _page, effect1_type, wave_number, volume = _DRUM_KITS[normalised]
         name = kit_name
+        if key is None:
+            key = 36
+        if not isinstance(key, int) or key not in model.DRUM_BINDINGS:
+            raise ValueError(f"unknown drum key: {key!r}")
+        drum_key: int = key
     else:
         name = _NAMES[kind]
         effect1_type = 6
@@ -159,7 +164,7 @@ def initial_record(  # noqa: C901, PLR0912, PLR0915
             )
         except (KeyError, ValueError):
             pass
-        key_table = model.DRUM_BINDINGS[36]
+        key_table = model.DRUM_BINDINGS[drum_key]
         for key_name, value in (
             ("wave_number", wave_number),
             ("volume", volume),

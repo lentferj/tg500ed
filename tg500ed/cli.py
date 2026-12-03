@@ -1181,11 +1181,13 @@ def _cmd_init(device: Bridge, args: argparse.Namespace) -> None:
     if kind == banks.Kind.SETUP:
         raise CliError("setup has no documented initial record", code=2)
     kit = getattr(args, "kit", None) if kind == banks.Kind.DRUM else None
+    key = getattr(args, "key", None) if kind == banks.Kind.DRUM else None
     record = initial.initial_record(
         kind,
         mt=bank.memory_type if bank.memory_type is not None else 0,
         mn=bank.first + args.slot,
         kit=kit,
+        key=key,
     )
     destination = _safety_dir(args, "pre-init-")
     print(
