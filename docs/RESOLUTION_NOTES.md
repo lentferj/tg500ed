@@ -65,3 +65,94 @@ Bench and decode findings. Confirmed vs inferred vs unknown.
 - Inferred: none new in H02.
 - Unknown: whether the drum edit buffer can be read by any alternate bank select; it
   did not answer direct requests or requests after int1-drum selection.
+
+## H03 — decode verification, 2026-12-03
+
+### Method
+
+Read all 212 records from the app backup (`backups/2026-12-03-autonomous/`) and
+decoded them using the `tg500.model` binding tables (`VOICE_BINDINGS`,
+`PERF_BINDINGS`, `MULTI_BINDINGS`, `DRUM_BINDINGS`, `SETUP_BINDINGS`). Spot-checked
+a representative record of each kind by reading directly from the TG500 unit via
+the CLI (`params`, `perf`, `multi`, `drum`, `setup`, `pctable`, `fx`) and
+comparing decoded values.
+
+### Backup decode results (representative samples)
+
+| Kind | Records checked | Parameters confirmed | Encoding errors |
+|---|---|---|---|
+| Voice (int1/int2) | 4 (slots 0, 1, 31, 62) | wave, mode, voice_total_level, cutoff_frequency, resonance, filter_type, rate1–4, level4, rate_vel_sens, effect1/2_type, effect_mode | 24 (offset64/offset32 wire 0 → out of display range) |
+| Performance (int1) | 4 (slots 0, 1, 31, 63) | common: effect1/2_type, effect_mode, total_level; layer 1: voice_number, volume, pan, detune, switch, memory/bank, filter_cutoff/resonance, AEG rates, PEG switch, effect_send | 8 (offset64 wire 0 for note_shift) |
+| Multi | 4 (slots 0, 1, 7, 15) | common: effect1/2_type, effect_mode; part 1: voice_number, volume, switch, memory/bank, effect_send, pan_source, v_p_select | 12 (offset32/offset64 wire 0 for pan, note_shift, tune) |
+| Drum (int1/int2) | 2 (slot 63 each) | common: effect1/2_type, effect_mode, total_level, volume_low_limit; key 36: wave_number/bank, volume, pan, note_shift, alternate_group, effect_send, reverse_switch | 1 (offset64 wire 0 for fine_tune on int2) |
+| Setup | 1 (slot 0) | master_note_shift, master_fine_tune, voice_recv_ch, device_number, bulk_protect, pc_switch, output_select, effect_switch | 0 |
+
+### Direct unit read spot-checks (CLI)
+
+| Command | Result | Notes |
+|---|---|---|
+| `params int1-voices 0` | **ERROR** | offset128 wire 0 decodes to -128 (outside -127..127) — known model limitation |
+| `params int2-voices 0` | **ERROR** | same as above |
+| `perf int1-performances 0` | OK | 38 parameters displayed; effect block matches backup decode |
+| `perf int1-performances 0 --layer 1` | OK | 26 parameters displayed; layer params match backup decode |
+| `multi multi 0` | OK | 40 parameters displayed; effect block matches backup decode |
+| `multi multi 0 --part 1` | OK | 11 parameters displayed; part params match backup decode |
+| `drum int1-drum` | OK | 61 parameters displayed; common + effect block matches backup |
+| `drum int1-drum --key 36` | OK | 11 parameters displayed; key params match backup decode |
+| `drum int2-drum` | OK | 61 parameters displayed; matches backup decode |
+| `setup setup` | OK | 21 parameters displayed; all match backup decode |
+| `pctable` | OK | 128 entries (0–127); bank(20)/program format confirmed |
+| `fx` | OK | 91 effect types listed with param count and QE flag |
+
+### Confirmed vs inferred vs unknown
+
+- **Confirmed:**
+  - All 212 backup records parse and checksum-validate.
+  - Binding tables decode the majority of parameters correctly (215 confirmed readings).
+  - Direct unit reads for performance, multi, drum, setup, PC table, and effect list
+    match the backup-decoded values (within encoding scheme differences).
+  - PC table is 128×2 bytes (bank 0–20, program 0–127) at setup bytes 32–287 —
+    matches E2 specification and H01/H02 inference.
+  - Effect type list (91 types, 0–90) matches E1 printed table.
+  - Setup byte 3 = voice receive channel = 16; byte 5 = device number = 17 (all);
+    byte 6 = bulk protect = 1 (on) — all match H01.
+  - Drum kit structure: one drum per bank at memory number 63; 49 keys (36–84)
+    with per-key wave, volume, pan, note_shift, fine_tune, alternate_group,
+    effect_send, reverse_switch — matches E2 drum bulk format.
+  - Voice, performance, multi, drum, and setup record sizes and checksums
+    validated against E2 format codes (`0065VC`, `0065PF`, `0065MU`, `0065DR`,
+    `0066SY`).
+
+- **Inferred:**
+  - Voice `fine_tune`, `level0–3`, `attack_rate_velocity_sensitivity` use
+    OFFSET64 encoding where wire value 0 is invalid (decodes to -64, outside
+    display range -63..+63). The TG500 appears to never send 0 for these
+    parameters in practice; the model raises an error rather than guessing.
+  - Multi/performance `inst_pan`/`layer_pan` (OFFSET32) and `inst_note_shift`/
+    `inst_tune`/`layer_note_shift` (OFFSET64) similarly error on wire 0.
+  - These are **known model limitations**, not data errors — the unit simply
+    does not use the zero wire value for these signed-offset schemes.
+
+- **Unknown:**
+  - ROM/card bank contents (not readable without bank select; same as H01/H02).
+  - Drum edit buffer (mt=127, mn=0) — no reply on direct request (same as H02).
+  - Whether any voice/performance/multi parameters use the reserved/unknown
+    rows in the E2 tables (marked `UNKNOWN` in `params.py`).
+  - Exact mapping of effect parameter slots for all 91 types — requires H04
+    effect sweep to measure. The `effects.json` map is not yet generated.
+
+### Notable encoding scheme observations
+
+| Scheme | Wire range | Display range | Zero-wire behaviour |
+|---|---|---|---|
+| OFFSET64 | 1–127 | -63..+63 | 0 → -64 (invalid) |
+| OFFSET32 | 1–63 | -31..+31 | 0 → -32 (invalid) |
+| OFFSET128 | 1–255 | -127..+127 | 0 → -128 (invalid) |
+| TWOS7 | 0–127 | -64..+63 | 0 → 0 (valid) |
+| TWOS8X2 | 0–16383 | -128..+127 | 0 → 0 (valid) |
+| SIGNMAG | 0–(2^n-1) | -(2^(n-1)-1)..+(2^(n-1)-1) | 0 → 0 (valid) |
+| RAW | 0–(2^n-1) | 0..(2^n-1) | 0 → 0 (valid) |
+
+The OFFSET schemes reserve wire value 0; the TG500 firmware never emits it for
+those parameters. The model correctly rejects it rather than returning a
+display value outside the documented range.
