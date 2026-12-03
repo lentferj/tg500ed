@@ -982,3 +982,5 @@ use the ladder, fix the test, or record the gap.
 
 - **T38** (2026-12-03): added drum editor screen `tg500ed/screens/drum.py` with its own `BINDINGS` and `_literal`; smoke tests in `tests/test_drum_screen.py`. `make check` green. Commit `51a1ccb`. Status: done.
 - **T39** (2026-12-03): added setup editor screen `tg500ed/screens/setup.py` with its own `BINDINGS` and `_literal`; `model.SETUP_BINDINGS` exposed for the single (non-grouped) setup table; smoke-style usage supported. `make check` green. Commit `341579e`. Status: done.
+
+- 2026-12-03 — T26b redo: model `opencode-go/beam-contributor#high`. Added `--key N` handling to `initial.initial_record` and `_cmd_init`; validated drum key against `DRUM_BINDINGS`; make check green, 11 focused tests. Commit `4e24316`. Status: done.
