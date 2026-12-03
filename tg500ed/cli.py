@@ -30,14 +30,17 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
 
-from tg500 import banks, catalog, config, dumps, livenames
+from tg500 import backup, banks, catalog, config, dumps, importer, livenames
 from tg500.bridge import (
     Bridge,
     DeviceError,
     RtMidiTransport,
     list_ports,
 )
+from tg500.undo import SessionGate
 from vinsynlib import render
 from vinsynlib.cli import add_common_arguments, make_parser, validate_common
 from vinsynlib.midi import render_ports
@@ -259,6 +262,177 @@ def _cmd_scan(device: Bridge, args: argparse.Namespace) -> None:
     )
 
 
+# --- file and backup commands ------------------------------------------------
+
+
+#: The first bank of each kind a direct read can address.
+_READ_BANKS = {
+    "voice": ("int1-voices", banks.Kind.VOICE),
+    "drum": ("int1-drum", banks.Kind.DRUM),
+    "perf": ("int1-performances", banks.Kind.PERFORMANCE),
+    "multi": ("multi", banks.Kind.MULTI),
+    "setup": ("setup", banks.Kind.SETUP),
+}
+
+
+def _default_backup_dir(prefix: str = "") -> Path:
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    return Path("backups") / f"{prefix}{stamp}"
+
+
+def _readable_bank(args: argparse.Namespace, kind: str) -> banks.Bank:
+    default_key, expected = _READ_BANKS[kind]
+    bank = _bank(args, args.bank or default_key)
+    if bank.kind != expected:
+        raise CliError(f"{bank.label} holds {bank.kind}, not {expected}", code=2)
+    if not bank.present:
+        raise CliError(f"{bank.label} is not present", code=2)
+    if bank.rom or not bank.direct_read or bank.memory_type is None:
+        raise CliError(
+            f"{bank.label} is read only after a bank select; "
+            "reading it is not implemented in this card",
+            code=2,
+        )
+    return bank
+
+
+def _slot_range(bank: banks.Bank, slot: int | None) -> range:
+    if slot is None:
+        return range(bank.count)
+    if not 0 <= slot < bank.count:
+        raise CliError(
+            f"{bank.label} has {bank.count} slot(s), so {slot} is outside "
+            f"0..{bank.count - 1}",
+            code=2,
+        )
+    return range(slot, slot + 1)
+
+
+def _read_targets(args: argparse.Namespace) -> list[backup.BackupTarget]:
+    if args.read_command == "all":
+        try:
+            return list(backup.default_targets(_profile(args)))
+        except backup.BackupError as exc:
+            raise CliError(str(exc), code=2) from exc
+    bank = _readable_bank(args, args.read_command)
+    if bank.memory_type is None:  # pragma: no cover - _readable_bank refuses
+        raise CliError(f"{bank.key} has no memory type")
+    return [
+        backup.BackupTarget(
+            bank=bank.key,
+            index=index,
+            fmt=bank.format,
+            mt=bank.memory_type,
+            mn=bank.first + index,
+            label=f"{bank.label} {index:03d}",
+        )
+        for index in _slot_range(bank, getattr(args, "slot", None))
+    ]
+
+
+def _write_frames(path: Path, frames: list[bytes], force: bool) -> None:
+    if path.exists() and not force:
+        raise CliError(  # pragma: no cover - _cmd_read checks first
+            f"{path} already exists; pass --force", code=2
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"".join(frames))
+
+
+def _cmd_read(device: Bridge, args: argparse.Namespace) -> None:
+    output = Path(args.out)
+    if output.exists() and not args.force:
+        raise CliError(f"{output} already exists; pass --force", code=2)
+    targets = _read_targets(args)
+    rows: list[list[str]] = []
+    frames: list[bytes] = []
+    for target in targets:
+        record = device.read_record(target.fmt, target.mt, target.mn)
+        frames.append(record.raw)
+        rows.append(
+            [
+                target.bank,
+                f"{target.index:03d}",
+                record.kind,
+                record.name,
+                str(len(record.data)),
+            ]
+        )
+    _write_frames(output, frames, args.force)
+    print(render.table(["bank", "#", "kind", "name", "bytes"], rows))
+    total = sum(len(frame) for frame in frames)
+    print(f"wrote {len(frames)} record(s), {total} bytes to {output}")
+
+
+def _cmd_syx(_device: None, args: argparse.Namespace) -> None:
+    source = importer.read_import(args.file)
+    rows = [
+        [
+            f"{record.index:03d}",
+            record.kind,
+            record.name,
+            record.fmt,
+            "-" if record.mt is None else str(record.mt),
+            "-" if record.mn is None else f"{record.mn:03d}",
+            str(len(record.raw)),
+        ]
+        for record in source.records
+    ]
+    print(f"{source.path}: {source.container}, {len(source.records)} record(s)")
+    print(render.table(["#", "kind", "name", "format", "mt", "mn", "bytes"], rows))
+
+
+def _cmd_backup(device: Bridge | None, args: argparse.Namespace) -> None:
+    if args.backup_command == "list":
+        manifest = backup.read_manifest(args.dir)
+        rows = [
+            [
+                entry.bank,
+                f"{entry.index:03d}",
+                entry.kind,
+                entry.name,
+                str(entry.length),
+                "ok" if entry.checksum_ok else "BAD",
+            ]
+            for entry in manifest.records
+        ]
+        print(
+            f"{args.dir}: {len(manifest.records)} record(s), "
+            f"profile {manifest.profile}, created {manifest.created_utc}"
+        )
+        print(render.table(["bank", "#", "kind", "name", "bytes", "checksum"], rows))
+        return
+    if device is None:  # pragma: no cover - guarded by the dispatch table
+        raise CliError("backup all needs a unit")
+    destination = args.dir or _default_backup_dir()
+    result = backup.backup_all(device, destination)
+    print(f"backed up {len(result.entries)} record(s) to {result.directory}")
+
+
+def _cmd_restore(device: Bridge, args: argparse.Namespace) -> None:
+    if not (args.allow_write and args.yes):
+        raise CliError(  # pragma: no cover - _require_write runs first
+            "restore overwrites the unit; pass --allow-write and --yes", code=2
+        )
+    manifest = backup.read_manifest(args.dir)
+    safety_dir = (
+        Path(args.safety) if args.safety else _default_backup_dir("pre-restore-")
+    )
+    print(
+        f"about to restore {len(manifest.records)} record(s) from {args.dir}; "
+        f"the current memory goes to {safety_dir}"
+    )
+    safety = backup.backup_all(device, safety_dir)
+    gate = SessionGate()
+    gate.arm(safety)
+    device.gate = gate
+    report = backup.restore_all(device, args.dir)
+    print(
+        f"restored {len(report.restored)} record(s); "
+        f"safety backup at {safety.directory}"
+    )
+
+
 # --- connection --------------------------------------------------------------
 
 
@@ -285,10 +459,35 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "current": _cmd_current,
     "names": _cmd_names,
     "scan": _cmd_scan,
+    "read": _cmd_read,
+    "dump": _cmd_read,
+    "syx": _cmd_syx,
+    "backup": _cmd_backup,
+    "restore": _cmd_restore,
 }
 
 #: Commands that read local data and must not connect at all.
 _OFFLINE = {"ports", "banks", "list", "find"}
+
+#: Commands that change the unit and need both gate flags before connecting.
+_WRITE_COMMANDS = {"restore"}
+
+
+def _is_offline(args: argparse.Namespace) -> bool:
+    if args.command == "syx":
+        return True
+    if args.command == "backup":
+        return args.backup_command == "list"
+    return args.command in _OFFLINE
+
+
+def _require_write(args: argparse.Namespace, action: str) -> None:
+    if not args.allow_write:
+        raise CliError(
+            f"{action} writes to the unit; pass --allow-write to allow it", code=2
+        )
+    if not args.yes:
+        raise CliError(f"{action} changes the unit; pass --yes to confirm", code=2)
 
 
 def _command_token(args_list: list[str]) -> str | None:
@@ -322,6 +521,8 @@ def build_parser() -> argparse.ArgumentParser:
         demo=True,
         catalog=True,
         config=True,
+        yes=True,
+        allow_write=True,
     )
     parser.add_argument("--profile", choices=["tg500", "sy85"], default="tg500")
     parser.add_argument(
@@ -352,6 +553,38 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("names", help="read a bank's names off the unit (silent)")
     sp.add_argument("bank")
     sub.add_parser("scan", help="read every directly readable bank's names (silent)")
+    sp = sub.add_parser("read", aliases=["dump"], help="dump records off the unit")
+    rsub = sp.add_subparsers(dest="read_command", required=True)
+    for kind in ("voice", "drum", "perf", "multi", "setup"):
+        rp = rsub.add_parser(kind, help=f"read {kind} records (silent)")
+        rp.add_argument("--bank", default=None, help="bank id (default: the first)")
+        rp.add_argument("--slot", type=int, default=None, help="one slot only")
+        rp.add_argument("--out", "-o", required=True, metavar="PATH")
+        rp.add_argument("--force", action="store_true", help="overwrite the file")
+    rp = rsub.add_parser("all", help="read the whole default backup set")
+    rp.add_argument("--out", "-o", required=True, metavar="PATH")
+    rp.add_argument("--force", action="store_true", help="overwrite the file")
+
+    sp = sub.add_parser("syx", help="read a dump file (no unit needed)")
+    sp.add_argument("file")
+
+    sp = sub.add_parser("backup", help="back up the internal memory")
+    bsub = sp.add_subparsers(dest="backup_command", required=True)
+    bp = bsub.add_parser("all", help="read the default set into a directory")
+    bp.add_argument("dir", nargs="?", default=None, metavar="DIR")
+    bp = bsub.add_parser("list", help="list a backup directory (no unit needed)")
+    bp.add_argument("dir", nargs="?", default="backups", metavar="DIR")
+
+    sp = sub.add_parser(
+        "restore", help="write a backup back into the unit (destructive)"
+    )
+    sp.add_argument("dir", metavar="DIR")
+    sp.add_argument(
+        "--safety",
+        default=None,
+        metavar="DIR",
+        help="where to put the pre-restore safety backup",
+    )
     return parser
 
 
@@ -378,7 +611,9 @@ def main(argv: list[str] | None = None) -> int:
 
     handler = _COMMANDS[args.command]
     try:
-        if args.command in _OFFLINE:
+        if args.command in _WRITE_COMMANDS:
+            _require_write(args, args.command)
+        if _is_offline(args):
             handler(None, args)
             return 0
         device = _connect(args)
@@ -390,7 +625,7 @@ def main(argv: list[str] | None = None) -> int:
     except CliError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return exc.code
-    except (DeviceError, OSError, ValueError) as exc:
+    except (backup.BackupError, DeviceError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
