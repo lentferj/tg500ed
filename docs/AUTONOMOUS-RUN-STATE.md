@@ -5,15 +5,20 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T26b — initial-data transcription and `init`
-- Next action: T27 import/export/send/store.
+- Phase: T26b redo — the committed `tg500/initial.py` is shallow (it sets only a few
+  top-level values and ignores the chart values and the four drum kits).
+- Acceptance gate: **untracked `tests/test_initial.py` is red (8 failing tests)**. It
+  requires the real E1 values and an `initial_record(..., kit=...)` argument. Do not
+  delete or weaken it; make it pass, then add it to the card commit.
+- Next action: fix `tg500/initial.py` against `/tmp/opencode/initial-*.json`, then add
+  `tests/test_cli_init.py` and finish T26b.
 - Last completed card: T26 (commit `1cd636a`)
 
 ## Cards
 
 | Card | Status | Commit | Notes |
 |---|---|---|---|
-| T26b initialize records | done | 96d73c7 | E1 pp. 283–293 |
+| T26b initialize records | blocked (redo) | 96d73c7 | shallow data_min fill; untracked tests/test_initial.py red |
 | T27 import/export/send/store | todo | — | |
 | T28 sysex library | todo | — | |
 | T29 render/spec/JSON | todo | — | |
@@ -57,10 +62,10 @@ Update after every atomic task.
 | T26b.5 transcribe DR GMIDI (p. 289) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-drum-gmidi.json` |
 | T26b.6 transcribe DR Efect (p. 291) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-drum-efect.json` |
 | T26b.7 transcribe initial multi (p. 293) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-multi.json` |
-| T26b.8 build `tg500/initial.py` from the JSON charts | todo | — | reject any shallow data_min fill; map real chart values |
-| T26b.9 implement `init` command | todo | — | `tg500ed/cli.py` |
+| T26b.8 build `tg500/initial.py` from the JSON charts | in progress | `opencode-go/beam-contributor#high` | make untracked `tests/test_initial.py` green |
+| T26b.9 implement `init` command incl. `--kit` | todo | — | `tg500ed/cli.py` |
 | T26b.10 write `tests/test_cli_init.py` | todo | — | focused tests |
-| T26b.11 full gate + run log + commit | todo | — | |
+| T26b.11 full gate + run log + commit | todo | — | include `tests/test_initial.py` |
 
 ## Model ledger
 
@@ -68,6 +73,7 @@ Update after every atomic task.
 |---|---|---|
 | T26b.1–T26b.7 transcription | `openrouter/nvidia/nemotron-3.5-super-vl:free` | all seven JSON charts written; no unclear cells |
 | T26b.8 first attempt | `opencode-go/beam-contributor#high` | rejected: shallow `data_min` fill, charts ignored |
+| T26b.8 acceptance gate | orchestrator | `tests/test_initial.py` red: real values and `kit=` required |
 
 ## Hardware ledger
 
