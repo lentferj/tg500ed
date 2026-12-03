@@ -739,3 +739,12 @@ use the ladder, fix the test, or record the gap.
   comparison and `send_param`; `FakeTransport` for tests, no port opened. Orchestrator
   removed speculative alias names and constructor synonyms before commit. 19 focused
   tests, 550 total; `make check` green. Commit `389f6f5`. Status: done.
+- 2026-12-03 — T15 effect metadata and sweep tool: model
+  `opencode-go/deepseek-v4.1-flash`. `effects.py` records all 91 E1 types (00–90),
+  eight printed slots each with name, displayed range and QE flag; dashes stay reserved.
+  Corrected the draft extraction's page/column quirks (09/10 share the 11/12 table; 89
+  had voice names bled in; 17/18 keep their comma suffixes; truncated multi-line ranges
+  restored). `tools/fxsweep.py` probes the twelve two-byte slots through an edit buffer and
+  writes the gitignored `tg500/data/effects.json`; it refuses without `--port` and
+  `--arm-writes` and never runs under `make check`. 22 focused tests, 572 total; `make check`
+  green. Commit `2b4c80f`. Status: done.
