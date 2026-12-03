@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T40 done. Next: T41.
-- Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
-- Next action: T41 library import/capture/dedupe.
-- Last completed card: T40 (commit `9b8317f`)
+- Phase: T41 done. Next: T42.
+- Acceptance gate: `make check` green (1059 tests).
+- Next action: T42 library send/preview.
+- Last completed card: T41 (commit `6f6ae1c`)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -31,7 +31,7 @@ Update after every atomic task.
 | T38 drum editor | done | 51a1ccb | run log cd2bc41 |
 | T39 setup editor | done | 341579e | run log 133fbef |
 | T40 library browser | done | b2dab6f | run log 3d17a30 |
-| T41 library import/capture/dedupe | todo | — | |
+| T41 library import/capture/dedupe | done | 6f6ae1c | run log 718ede7 |
 | T42 library send/preview | todo | — | |
 | T43 backup/restore/undo UI | todo | — | |
 | T44 demo/screenshots/help | todo | — | |
