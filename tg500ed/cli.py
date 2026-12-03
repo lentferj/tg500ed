@@ -449,6 +449,198 @@ def _cmd_syx(_device: None, args: argparse.Namespace) -> None:
     print(render.table(["#", "kind", "name", "format", "mt", "mn", "bytes"], rows))
 
 
+def _target_bank(profile: banks.Profile, mt: int, mn: int) -> banks.Bank | None:
+    for bank in banks.banks(profile):
+        if bank.memory_type == mt and 0 <= mn - bank.first < bank.count:
+            return bank
+    return None
+
+
+def _source_to_record(source_record: importer.SourceRecord) -> dumps.Record:
+    mt = source_record.mt if source_record.mt is not None else 127
+    mn = source_record.mn if source_record.mn is not None else 0
+    return dumps.parse_dump(
+        messages.bulk_dump(0, source_record.fmt, mt, mn, source_record.raw)
+    )
+
+
+def _cmd_import(device: Bridge | None, args: argparse.Namespace) -> None:
+    source = importer.read_import(args.file)
+    rows = [
+        [
+            f"{record.index:03d}",
+            record.kind,
+            record.name,
+            record.fmt,
+            "-" if record.mt is None else str(record.mt),
+            "-" if record.mn is None else f"{record.mn:03d}",
+            str(len(record.raw)),
+        ]
+        for record in source.records
+    ]
+    print(f"{source.path}: {source.container}, {len(source.records)} record(s)")
+    print(render.table(["#", "kind", "name", "format", "mt", "mn", "bytes"], rows))
+    to_bank = getattr(args, "to", None)
+    if to_bank is None:
+        return
+    if device is None:
+        raise CliError("import --to needs a unit", code=2)
+    if not (args.allow_write and args.yes):
+        raise CliError(
+            "import --to writes to the unit; pass --allow-write and --yes", code=2
+        )
+    bank = _bank(args, to_bank)
+    if bank.rom:
+        raise CliError(f"{bank.label} is read only", code=2)
+    if not bank.present:
+        raise CliError(f"{bank.label} is not present", code=2)
+    if bank.memory_type is None:
+        raise CliError(f"{bank.label} has no memory type", code=2)
+    destination = _safety_dir(args, "pre-import-")
+    safety = _safety_gate(device, destination)
+    gate = device.gate
+    if not isinstance(gate, SessionGate):
+        raise CliError("write gate is not armed", code=2)
+    device.gate = gate
+    session = WriteSession(device)
+    slot = bank.first
+    for source_record in source.records:
+        record = _source_to_record(source_record)
+        record = dumps.parse_dump(
+            messages.bulk_dump(0, record.fmt, bank.memory_type, slot, record.data)
+        )
+        session.write(record, action=f"import {bank.label} {slot:03d}")
+        slot += 1
+        if slot >= bank.first + bank.count:
+            break
+    print(
+        f"imported {len(source.records)} record(s) into {bank.label}; "
+        f"safety backup at {safety.directory}"
+    )
+
+
+def _cmd_export(_device: Bridge | None, args: argparse.Namespace) -> None:
+    output = Path(args.output)
+    records: list[dumps.Record] = []
+    bank_key = getattr(args, "bank", None)
+    if bank_key is not None:
+        # device needed; _device should be provided
+        if _device is None:
+            raise CliError("export from a bank needs a unit", code=2)
+        bank = _bank(args, bank_key)
+        if bank.memory_type is None:
+            raise CliError(f"{bank.label} has no memory type", code=2)
+        fmt_map = {
+            banks.Kind.VOICE: dumps.FMT_VOICE,
+            banks.Kind.DRUM: dumps.FMT_DRUM,
+            banks.Kind.PERFORMANCE: dumps.FMT_PERF,
+            banks.Kind.MULTI: dumps.FMT_MULTI,
+            banks.Kind.SETUP: dumps.FMT_SETUP,
+        }
+        fmt = fmt_map[bank.kind]
+        slot = getattr(args, "slot", None)
+        if slot is None:
+            for index in range(bank.count):
+                records.append(
+                    _device.read_record(fmt, bank.memory_type, bank.first + index)
+                )
+        else:
+            records.append(
+                _device.read_record(fmt, bank.memory_type, bank.first + slot)
+            )
+    elif getattr(args, "db", None) is not None:
+        raise CliError("export from a library is not implemented in this card", code=2)
+    else:
+        raise CliError("export needs --bank or --db", code=2)
+    frames = [
+        messages.bulk_dump(
+            0,
+            r.fmt,
+            r.mt if r.mt is not None else 0,
+            r.mn if r.mn is not None else 0,
+            r.data,
+        )
+        for r in records
+    ]
+    _write_frames(output, frames, getattr(args, "force", False))
+    print(f"wrote {len(frames)} record(s) to {output}")
+
+
+def _cmd_send(device: Bridge, args: argparse.Namespace) -> None:
+    source = importer.read_import(args.file)
+    # preview
+    rows = [
+        [
+            f"{record.index:03d}",
+            record.kind,
+            record.name,
+            record.fmt,
+            "-" if record.mt is None else str(record.mt),
+            "-" if record.mn is None else f"{record.mn:03d}",
+            str(len(record.raw)),
+        ]
+        for record in source.records
+    ]
+    print(f"{source.path}: {source.container}, {len(source.records)} record(s)")
+    print(render.table(["#", "kind", "name", "format", "mt", "mn", "bytes"], rows))
+    # validate targets
+    for source_record in source.records:
+        if source_record.mt is None or source_record.mn is None:
+            raise CliError(f"record {source_record.index} has no memory target", code=2)
+        bank = _target_bank(device.profile, source_record.mt, source_record.mn)
+        if bank is None:
+            raise CliError(
+                f"record {source_record.index} target "
+                f"mt={source_record.mt} mn={source_record.mn} is unknown",
+                code=2,
+            )
+        if bank.rom:
+            raise CliError(
+                f"record {source_record.index} targets a read-only bank", code=2
+            )
+        if not bank.present:
+            raise CliError(
+                f"record {source_record.index} targets an absent bank", code=2
+            )
+    if not (args.allow_write and args.yes):
+        raise CliError("send writes to the unit; pass --allow-write and --yes", code=2)
+    destination = _safety_dir(args, "pre-send-")
+    safety = _safety_gate(device, destination)
+    session = WriteSession(device)
+    for source_record in source.records:
+        record = _source_to_record(source_record)
+        session.write(record, action=f"send {source_record.kind} {source_record.name}")
+    print(f"sent {len(source.records)} record(s); safety backup at {safety.directory}")
+
+
+def _cmd_store(device: Bridge, args: argparse.Namespace) -> None:
+    bank = _editable_bank(args, _bank_kind(args), args.slot)
+    kind = bank.kind
+    fmt_map = {
+        banks.Kind.VOICE: dumps.FMT_VOICE,
+        banks.Kind.DRUM: dumps.FMT_DRUM,
+        banks.Kind.PERFORMANCE: dumps.FMT_PERF,
+        banks.Kind.MULTI: dumps.FMT_MULTI,
+        banks.Kind.SETUP: dumps.FMT_SETUP,
+    }
+    fmt = fmt_map[kind]
+    record = device.read_edit_buffer(fmt)
+    mt = bank.memory_type
+    if mt is None:  # pragma: no cover - _editable_bank guards this
+        raise CliError(f"{bank.label} has no memory type", code=2)
+    record = dumps.parse_dump(
+        messages.bulk_dump(0, fmt, mt, bank.first + args.slot, record.data)
+    )
+    destination = _safety_dir(args, "pre-store-")
+    print(f"about to store edit buffer into {bank.label} {args.slot:03d}")
+    safety = _safety_gate(device, destination)
+    WriteSession(device).write(record, action=f"store {bank.label} {args.slot:03d}")
+    print(
+        f"stored edit buffer into {bank.label} {args.slot:03d}; "
+        f"safety backup at {safety.directory}"
+    )
+
+
 def _cmd_backup(device: Bridge | None, args: argparse.Namespace) -> None:
     if args.backup_command == "list":
         manifest = backup.read_manifest(args.dir)
@@ -1208,6 +1400,10 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "setup": _cmd_setup,
     "set-setup": _cmd_set_setup,
     "init": _cmd_init,
+    "import": _cmd_import,
+    "export": _cmd_export,
+    "send": _cmd_send,
+    "store": _cmd_store,
     "fx": _cmd_fx,
     "set-fx": _cmd_set_fx,
     "pctable": _cmd_pctable,
@@ -1227,6 +1423,9 @@ _WRITE_COMMANDS = {
     "set-perf",
     "set-setup",
     "init",
+    "import",
+    "send",
+    "store",
     "set-fx",
     "set-pctable",
 }
@@ -1236,15 +1435,24 @@ _CONFIRM_COMMANDS = {"select", "switch"}
 
 
 def _is_offline(args: argparse.Namespace) -> bool:
-    if args.command == "syx":
-        return True
-    if args.command == "backup":
-        return args.backup_command == "list"
-    if args.command == "fx":
-        return args.fx_command in (None, "types", "type")
-    if args.command == "switch":
-        return args.list
-    return args.command in _OFFLINE
+    offline = False
+    if args.command == "import" and getattr(args, "to", None) is None:
+        offline = True
+    elif args.command == "export":
+        offline = (
+            getattr(args, "bank", None) is None and getattr(args, "db", None) is None
+        )
+    elif args.command == "syx":
+        offline = True
+    elif args.command == "backup":
+        offline = args.backup_command == "list"
+    elif args.command == "fx":
+        offline = args.fx_command in (None, "types", "type")
+    elif args.command == "switch":
+        offline = args.list
+    else:
+        offline = args.command in _OFFLINE
+    return offline
 
 
 def _require_write(args: argparse.Namespace, action: str) -> None:
@@ -1482,7 +1690,7 @@ def _add_edit_parsers(sub: argparse._SubParsersAction) -> None:
     _add_fx_parsers(sub)
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     parser = make_parser(
         "tg500cli",
         "tg500ed command line",
@@ -1558,6 +1766,42 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DIR",
         help="where to put the pre-restore safety backup",
     )
+    sp = sub.add_parser("import", help="preview or import a file")
+    sp.add_argument("file")
+    sp.add_argument("--to", default=None, metavar="BANK", help="import into this bank")
+    sp.add_argument(
+        "--safety",
+        default=None,
+        metavar="DIR",
+        help="where to put the pre-import safety backup",
+    )
+
+    sp = sub.add_parser("export", help="write a .syx stream")
+    sp.add_argument("output")
+    sp.add_argument("bank", nargs="?", default=None, help="source bank")
+    sp.add_argument("slot", nargs="?", type=int, default=None, help="source slot")
+    sp.add_argument("--db", default=None, metavar="PATH", help="source library")
+    sp.add_argument("--force", action="store_true", help="overwrite the output file")
+
+    sp = sub.add_parser("send", help="send a validated file to the unit")
+    sp.add_argument("file")
+    sp.add_argument(
+        "--safety",
+        default=None,
+        metavar="DIR",
+        help="where to put the pre-send safety backup",
+    )
+
+    sp = sub.add_parser("store", help="store the edit buffer into a slot")
+    sp.add_argument("bank")
+    sp.add_argument("slot", type=int)
+    sp.add_argument(
+        "--safety",
+        default=None,
+        metavar="DIR",
+        help="where to put the pre-store safety backup",
+    )
+
     _add_edit_parsers(sub)
     return parser
 
