@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T29 done. Next: T30.
+- Phase: T30 done. Next: T31.
 - Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
-- Next action: T29 render, spec and JSON.
-- Last completed card: T28 (commit `572c9cf`)
+- Next action: T31 voice common/osc.
+- Last completed card: T30 (commit `ce04508`)
 
 ## Cards
 
@@ -18,7 +18,7 @@ Update after every atomic task.
 | T27 import/export/send/store | done | d6d9aa2 | run log acbe3d3 |
 | T28 sysex library | done | 572c9cf | run log 4967f61 |
 | T29 render/spec/JSON | done | 5f23541 | run log daae644 |
-| T30 browser shell | todo | — | |
+| T30 browser shell | done | ce04508 | run log b0193ff
 | T31 voice common/osc | todo | — | |
 | T32 voice pitch/LFO | todo | — | |
 | T33 voice amp/filter | todo | — | |
