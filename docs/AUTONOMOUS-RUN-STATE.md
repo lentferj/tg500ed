@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T41 done. Next: T42.
+  - Phase: T42 done. Next: T43.
 - Acceptance gate: `make check` green (1059 tests).
-- Next action: T42 library send/preview.
-- Last completed card: T41 (commit `6f6ae1c`)
+ - Next action: T43 backup/restore/undo UI.
+- Last completed card: T42 (commit `74b8a17`)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -32,7 +32,7 @@ Update after every atomic task.
 | T39 setup editor | done | 341579e | run log 133fbef |
 | T40 library browser | done | b2dab6f | run log 3d17a30 |
 | T41 library import/capture/dedupe | done | 6f6ae1c | run log 718ede7 |
-| T42 library send/preview | todo | — | |
+| T42 library send/preview | done | 74b8a17 | run log d3db7e9 |
 | T43 backup/restore/undo UI | todo | — | |
 | T44 demo/screenshots/help | todo | — | |
 | H01 inventory | todo | — | orchestrator only |
