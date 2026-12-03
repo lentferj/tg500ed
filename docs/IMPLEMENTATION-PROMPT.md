@@ -707,3 +707,6 @@ use the ladder, fix the test, or record the gap.
 - 2026-12-03 — T08 voice/drum tables: model `opencode/deepseek-v4.1-flash-free`.
   Voice 170 rows, drum 789 rows with the 12-byte key stride; effect slots UNKNOWN;
   `TABLES` complete. 211 focused tests, 292 total. ruff/format/mypy clean. Status: done.
+- 2026-12-03 — T09 dump records: model `opencode/deepseek-v4.1-flash-free`. Five TG500
+  formats, 8-character names at data[73:81], rebuild and stream parsing, checksum status;
+  28 focused tests, 320 total. ruff/format/mypy clean. Status: done.
