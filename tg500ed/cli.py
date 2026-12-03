@@ -47,6 +47,7 @@ from tg500 import (
     messages,
     model,
     params,
+    syxdb,
 )
 from tg500.bridge import (
     Bridge,
@@ -637,6 +638,165 @@ def _cmd_store(device: Bridge, args: argparse.Namespace) -> None:
     WriteSession(device).write(record, action=f"store {bank.label} {args.slot:03d}")
     print(
         f"stored edit buffer into {bank.label} {args.slot:03d}; "
+        f"safety backup at {safety.directory}"
+    )
+
+
+def _db_path(args: argparse.Namespace) -> str:
+    return getattr(args, "db", None) or syxdb.default_path()
+
+
+def _cmd_db_import(device: Bridge | None, args: argparse.Namespace) -> None:
+    source = importer.read_import(args.file)
+    path = _db_path(args)
+    with syxdb.SyxLibrary(path) as lib:
+        ids: list[int] = []
+        for source_record in source.records:
+            rid = lib.insert_record(
+                source_record.raw,
+                kind=source_record.kind,
+                source_kind=source_record.kind,
+                source_path=source.path,
+                source_slot=source_record.mn,
+                name=source_record.name,
+            )
+            ids.append(rid)
+    print(f"imported {len(ids)} record(s) into {path}")
+
+
+def _cmd_db_list(_device: Bridge | None, args: argparse.Namespace) -> None:
+    path = _db_path(args)
+    with syxdb.SyxLibrary(path) as lib:
+        rows = lib.list_records(
+            kind=getattr(args, "kind", None),
+            search=getattr(args, "search", None),
+            favourites=(True if getattr(args, "favourites", False) else None),
+            rating_equal=getattr(args, "rating", None),
+            rating_at_least=getattr(args, "rating_at_least", None),
+            order=getattr(args, "order", "id") or "id",
+            inactive=getattr(args, "inactive", False),
+        )
+        out = [
+            [
+                str(r.id),
+                r.kind,
+                r.name,
+                str(r.rating),
+                "fav" if r.favourite else "",
+                r.tags,
+            ]
+            for r in rows
+        ]
+        print(render.table(["id", "kind", "name", "rating", "fav", "tags"], out))
+        print(f"{len(rows)} record(s) in {path}")
+
+
+def _cmd_db_rate(_device: Bridge | None, args: argparse.Namespace) -> None:
+    path = _db_path(args)
+    with syxdb.SyxLibrary(path) as lib:
+        lib.set_rating(args.id, args.stars)
+    print(f"rated {args.id} = {args.stars}")
+
+
+def _cmd_db_tag(_device: Bridge | None, args: argparse.Namespace) -> None:
+    path = _db_path(args)
+    with syxdb.SyxLibrary(path) as lib:
+        lib.set_tags(args.id, args.tags)
+    print(f"tagged {args.id}")
+
+
+def _cmd_db_note(_device: Bridge | None, args: argparse.Namespace) -> None:
+    path = _db_path(args)
+    with syxdb.SyxLibrary(path) as lib:
+        lib.set_note(args.id, args.note)
+    print(f"noted {args.id}")
+
+
+def _cmd_db_dedupe(_device: Bridge | None, args: argparse.Namespace) -> None:
+    path = _db_path(args)
+    with syxdb.SyxLibrary(path) as lib:
+        groups = lib.duplicate_groups()
+        merged = 0
+        for group in groups:
+            for other in group.others:
+                lib.discard(other.id, merge_into=group.best.id)
+                merged += 1
+    print(f"deduped {merged} record(s) in {path}")
+
+
+def _cmd_db_capture(device: Bridge, args: argparse.Namespace) -> None:
+    bank = _editable_bank(args, _bank_kind(args), args.slot)
+    kind = bank.kind
+    fmt_map = {
+        banks.Kind.VOICE: dumps.FMT_VOICE,
+        banks.Kind.DRUM: dumps.FMT_DRUM,
+        banks.Kind.PERFORMANCE: dumps.FMT_PERF,
+        banks.Kind.MULTI: dumps.FMT_MULTI,
+        banks.Kind.SETUP: dumps.FMT_SETUP,
+    }
+    fmt = fmt_map[kind]
+    mt = bank.memory_type
+    if mt is None:  # pragma: no cover
+        raise CliError(f"{bank.label} has no memory type", code=2)
+    record = device.read_record(fmt, mt, bank.first + args.slot)
+    path = _db_path(args)
+    with syxdb.SyxLibrary(path) as lib:
+        rid = lib.insert_record(
+            record.data,
+            kind=kind,
+            source_kind=bank.kind,
+            source_path=bank.label,
+            source_slot=args.slot,
+            name=record.name,
+        )
+    print(f"captured {bank.label} {args.slot:03d} as library id {rid}")
+
+
+def _cmd_db_send(device: Bridge, args: argparse.Namespace) -> None:
+    path = _db_path(args)
+    rid = args.id
+    with syxdb.SyxLibrary(path) as lib:
+        rec = lib.get(rid)
+    if rec is None:
+        raise CliError(f"library has no record {rid}", code=2)
+    if getattr(args, "preview", False):
+        print(f"preview: {rec.name} ({rec.kind})")
+        return
+    fmt_map = {
+        dumps.VOICE: dumps.FMT_VOICE,
+        dumps.DRUM: dumps.FMT_DRUM,
+        dumps.PERFORMANCE: dumps.FMT_PERF,
+        dumps.MULTI: dumps.FMT_MULTI,
+    }
+    fmt = fmt_map.get(rec.kind)
+    if fmt is None:
+        raise CliError(f"cannot send kind {rec.kind}", code=2)
+    # validate target bank/slot
+    bank_key = getattr(args, "bank", None)
+    slot = getattr(args, "slot", None)
+    if bank_key is None or slot is None:
+        raise CliError("db-send needs BANK and SLOT", code=2)
+    bank = _bank(args, bank_key)
+    if bank.rom:
+        raise CliError(f"{bank.label} is read only", code=2)
+    if not bank.present:
+        raise CliError(f"{bank.label} is not present", code=2)
+    if bank.memory_type is None:
+        raise CliError(f"{bank.label} has no memory type", code=2)
+    mt = bank.memory_type
+    record = dumps.parse_dump(
+        messages.bulk_dump(0, fmt, mt, bank.first + slot, rec.record)
+    )
+    if not (args.allow_write and args.yes):
+        raise CliError(
+            "db-send writes to the unit; pass --allow-write and --yes", code=2
+        )
+    destination = _safety_dir(args, "pre-db-send-")
+    safety = _safety_gate(device, destination)
+    session = WriteSession(device)
+    session.write(record, action=f"db-send {rid}")
+    print(
+        f"sent library {rid} to {bank.label} {slot:03d}; "
         f"safety backup at {safety.directory}"
     )
 
@@ -1404,6 +1564,14 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "export": _cmd_export,
     "send": _cmd_send,
     "store": _cmd_store,
+    "db-import": _cmd_db_import,
+    "db-list": _cmd_db_list,
+    "db-rate": _cmd_db_rate,
+    "db-tag": _cmd_db_tag,
+    "db-note": _cmd_db_note,
+    "db-dedupe": _cmd_db_dedupe,
+    "db-capture": _cmd_db_capture,
+    "db-send": _cmd_db_send,
     "fx": _cmd_fx,
     "set-fx": _cmd_set_fx,
     "pctable": _cmd_pctable,
@@ -1426,6 +1594,8 @@ _WRITE_COMMANDS = {
     "import",
     "send",
     "store",
+    "db-capture",
+    "db-send",
     "set-fx",
     "set-pctable",
 }
@@ -1442,7 +1612,15 @@ def _is_offline(args: argparse.Namespace) -> bool:
         offline = (
             getattr(args, "bank", None) is None and getattr(args, "db", None) is None
         )
-    elif args.command == "syx":
+    elif args.command in {
+        "db-import",
+        "db-list",
+        "db-rate",
+        "db-tag",
+        "db-note",
+        "db-dedupe",
+        "syx",
+    }:
         offline = True
     elif args.command == "backup":
         offline = args.backup_command == "list"
@@ -1800,6 +1978,56 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         default=None,
         metavar="DIR",
         help="where to put the pre-store safety backup",
+    )
+
+    sp = sub.add_parser("db-import", help="import records into a sysex library")
+    sp.add_argument("file")
+    sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+
+    sp = sub.add_parser("db-list", help="list library records")
+    sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+    sp.add_argument("--kind", default=None, help="filter by kind")
+    sp.add_argument("--search", default=None, help="search name")
+    sp.add_argument("--favourites", action="store_true", help="only favourites")
+    sp.add_argument("--rating", type=int, default=None, help="exact rating")
+    sp.add_argument("--rating-at-least", type=int, default=None, help="minimum rating")
+    sp.add_argument("--order", default="id", help="sort order")
+    sp.add_argument("--inactive", action="store_true", help="include inactive")
+
+    sp = sub.add_parser("db-rate", help="rate a library record")
+    sp.add_argument("id", type=int)
+    sp.add_argument("stars", type=int)
+    sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+
+    sp = sub.add_parser("db-tag", help="tag a library record")
+    sp.add_argument("id", type=int)
+    sp.add_argument("tags")
+    sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+
+    sp = sub.add_parser("db-note", help="note a library record")
+    sp.add_argument("id", type=int)
+    sp.add_argument("note")
+    sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+
+    sp = sub.add_parser("db-dedupe", help="deduplicate library records")
+    sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+
+    sp = sub.add_parser("db-capture", help="capture a slot into the library")
+    sp.add_argument("bank")
+    sp.add_argument("slot", type=int)
+    sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+
+    sp = sub.add_parser("db-send", help="send a library record to the unit")
+    sp.add_argument("id", type=int)
+    sp.add_argument("bank")
+    sp.add_argument("slot", type=int)
+    sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+    sp.add_argument("--preview", action="store_true", help="preview only")
+    sp.add_argument(
+        "--safety",
+        default=None,
+        metavar="DIR",
+        help="where to put the pre-send safety backup",
     )
 
     _add_edit_parsers(sub)
