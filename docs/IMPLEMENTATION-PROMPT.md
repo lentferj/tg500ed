@@ -823,3 +823,20 @@ use the ladder, fix the test, or record the gap.
   `device.transport` instead, and the fake device pins that. 36 focused tests, 891 total,
   `cli.py` at 100% line and branch coverage; ruff/format/mypy/vulture/deptry/pip-audit/
   detect-secrets clean. Commit `de7cfc4`. Status: done.
+- 2026-12-03 — T23 read, dump, backup and restore: model
+  `opencode-go/deepseek-v4.1-flash`. `read`/`dump` write one `.syx` stream of raw frames
+  for `voice`, `drum`, `perf`, `multi`, `setup` or `all`; `--bank` defaults to the first
+  bank of that kind, `--slot` narrows to one index, and absent, ROM, bank-select-only and
+  wrong-kind banks are refused with exit 2 before any read. An existing output file is
+  refused unless `--force`. `syx FILE` previews a stream or bare record with no port.
+  `backup all [DIR]` writes the W1 default set as one file per record plus
+  `manifest.json` (default `backups/<UTC stamp>`), refuses a non-empty destination, and
+  keeps checksum-failed frames on disk and in the manifest while exiting 1;
+  `backup list` is offline. `restore DIR` requires `--allow-write --yes` before it
+  connects, takes the pre-restore safety backup first, arms a `SessionGate` with it, then
+  validates the whole manifest before writing and reads every record back. ROM, absent,
+  read-only, unknown, bad-checksum and SHA-256-mismatched inputs are refused; read-back
+  mismatches are collected and reported by name. Exit codes stay 1 for device/file errors
+  and 2 for usage/refusal. 29 focused tests, 920 total, `cli.py` at 100% line and branch
+  coverage; ruff/format/mypy/vulture/deptry/pip-audit/detect-secrets clean. Commit
+  `4d88439`. Status: done.
