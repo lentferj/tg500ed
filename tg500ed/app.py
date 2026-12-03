@@ -13,29 +13,260 @@
 # FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
 # details.
 
-"""A minimal Textual application for tg500ed."""
+"""The tg500ed terminal application shell."""
 
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass, field
 from typing import ClassVar
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.widgets import Footer, Header, Static
+from textual.containers import Horizontal
+from textual.widgets import DataTable, Footer, Header, Input, Static
+
+from tg500 import config
+from tg500ed.demo import DemoDevice
+from tg500ed.ui.legend import Legend
+
+__all__ = ["KEY_HINTS", "Tg500edApp", "main"]
+
+#: The hints shown in the main legend. Kept within the family cap.
+KEY_HINTS: tuple[str, ...] = (
+    "↑↓ move",
+    "tab pane",
+    "⏎ select",
+    "r reload",
+    "/ search",
+    "? help",
+    "q quit",
+)
+
+_LEGEND_CAP = 10
+
+
+@dataclass
+class _Slot:
+    name: str
+    marker: str = ""
+
+
+@dataclass
+class _Bank:
+    name: str
+    kind: str
+    slots: list[_Slot] = field(default_factory=list)
+
+
+def _demo_banks() -> list[_Bank]:
+    """Invented demo data; no real Yamaha names."""
+    banks: list[_Bank] = []
+    specs = [
+        ("Int1 voices", "voice"),
+        ("Int2 voices", "voice"),
+        ("Int1 performances", "performance"),
+        ("Multi", "multi"),
+        ("Drum", "drum kit"),
+        ("Setup", "setup"),
+    ]
+    for bank_name, kind in specs:
+        slots = [_Slot(name=f"Demo {kind.title()} {i + 1}") for i in range(4)]
+        banks.append(_Bank(name=bank_name, kind=kind, slots=slots))
+    return banks
+
+
+def _literal(text: object) -> str:
+    return str(text)
 
 
 class Tg500edApp(App):
     """The tg500ed terminal application."""
 
+    CSS = """
+    #panes { height: 1fr; }
+    #bank-table { width: 30; border-right: solid $panel; }
+    #slot-table { width: 1fr; }
+    DataTable { height: 1fr; }
+    #detail { height: auto; padding: 0 1; border-top: solid $panel; }
+    #search { dock: bottom; }
+    #status { height: 1; padding: 0 1; }
+    """
+
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
-        Binding("q", "quit", "Quit")
+        Binding("q", "quit", "Quit"),
+        Binding("question_mark", "help", "Help"),
+        Binding("tab", "next_pane", "Next pane"),
+        Binding("shift+tab", "prev_pane", "Previous pane"),
+        Binding("down", "cursor_down", "Move down", priority=True),
+        Binding("up", "cursor_up", "Move up", priority=True),
+        Binding("j", "cursor_down", "Move down", priority=True),
+        Binding("k", "cursor_up", "Move up", priority=True),
+        Binding("r", "reload", "Reload"),
+        Binding("slash", "focus_search", "Search"),
+        Binding("escape", "clear_search", "Clear search", show=False),
     ]
+
+    def __init__(
+        self,
+        *,
+        port: str = "",
+        demo: bool = False,
+        profile: str = "tg500",
+        device: DemoDevice | None = None,
+    ) -> None:
+        super().__init__()
+        self.port = port
+        self.demo = demo or (port == "")
+        self.profile = profile
+        self.device: DemoDevice | None
+        if device is not None:
+            self.device = device
+        else:
+            self.device = DemoDevice() if self.demo else None
+        self.banks: list[_Bank] = _demo_banks()
+        self.current_bank_index = 0
+        self.search_query = ""
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Static("tg500ed — target: TG500 / SY85 (unverified)")
+        with Horizontal(id="panes"):
+            yield DataTable(id="bank-table")
+            yield DataTable(id="slot-table")
+        yield Static("", id="detail")
+        yield Input(placeholder="search", id="search")
+        yield Static("", id="status")
+        yield Legend(KEY_HINTS, cap=_LEGEND_CAP)
         yield Footer()
+
+    def on_mount(self) -> None:
+        bank_table = self.query_one("#bank-table", DataTable)
+        bank_table.add_column("Bank")
+        slot_table = self.query_one("#slot-table", DataTable)
+        slot_table.add_column("Name")
+        slot_table.add_column("Marker")
+        self._populate_banks()
+        self._populate_slots()
+        self._update_detail()
+        self._update_status()
+        bank_table.focus()
+
+    def _populate_banks(self) -> None:
+        table = self.query_one("#bank-table", DataTable)
+        table.clear()
+        for bank in self.banks:
+            table.add_row(_literal(bank.name))
+
+    def _filtered_slots(self) -> list[_Slot]:
+        bank = self.banks[self.current_bank_index]
+        if not self.search_query:
+            return list(bank.slots)
+        q = self.search_query.lower()
+        return [s for s in bank.slots if q in s.name.lower()]
+
+    def _populate_slots(self) -> None:
+        table = self.query_one("#slot-table", DataTable)
+        table.clear()
+        for slot in self._filtered_slots():
+            table.add_row(_literal(slot.name), _literal(slot.marker))
+
+    def _update_detail(self) -> None:
+        bank = self.banks[self.current_bank_index]
+        slots = self._filtered_slots()
+        index = 0
+        if slots:
+            # best effort: keep first selected
+            index = 0
+        name = slots[index].name if slots else ""
+        detail = (
+            f"Bank: {_literal(bank.name)}  Kind: {_literal(bank.kind)}  "
+            f"Index: {index}  Name: {_literal(name)}"
+        )
+        self.query_one("#detail", Static).update(detail)
+
+    def _update_status(self) -> None:
+        if self.demo or not self.port:
+            text = "demo mode (no MIDI port opened)"
+        else:
+            text = "offline (hardware support lands in T14)"
+        self.query_one("#status", Static).update(text)
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        table = event.data_table
+        if table.id == "bank-table":
+            self.current_bank_index = event.cursor_row
+            self.search_query = self.query_one("#search", Input).value
+            self._populate_slots()
+            self._update_detail()
+        elif table.id == "slot-table":
+            self._update_detail_for_cursor(event.cursor_row)
+
+    def _update_detail_for_cursor(self, row: int) -> None:
+        bank = self.banks[self.current_bank_index]
+        slots = self._filtered_slots()
+        if 0 <= row < len(slots):
+            slot = slots[row]
+            detail = (
+                f"Bank: {_literal(bank.name)}  Kind: {_literal(bank.kind)}  "
+                f"Index: {row}  Name: {_literal(slot.name)}"
+            )
+            self.query_one("#detail", Static).update(detail)
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.data_table.id == "slot-table":
+            self._update_detail_for_cursor(event.cursor_row)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "search":
+            self.search_query = event.value
+            self._populate_slots()
+            self._update_detail()
+
+    def action_next_pane(self) -> None:
+        bank = self.query_one("#bank-table", DataTable)
+        slot = self.query_one("#slot-table", DataTable)
+        if self.focused is bank:
+            slot.focus()
+        else:
+            bank.focus()
+
+    def action_prev_pane(self) -> None:
+        self.action_next_pane()
+
+    def action_cursor_down(self) -> None:
+        table = self._focused_table()
+        table.action_cursor_down()
+        if table.id == "slot-table":
+            self._update_detail_for_cursor(table.cursor_row)
+
+    def action_cursor_up(self) -> None:
+        table = self._focused_table()
+        table.action_cursor_up()
+        if table.id == "slot-table":
+            self._update_detail_for_cursor(table.cursor_row)
+
+    def _focused_table(self) -> DataTable:
+        focused = self.focused
+        if isinstance(focused, DataTable):
+            return focused
+        return self.query_one("#slot-table", DataTable)
+
+    def action_reload(self) -> None:
+        self.banks = _demo_banks()
+        self._populate_banks()
+        self._populate_slots()
+        self._update_detail()
+        self._update_status()
+
+    def action_focus_search(self) -> None:
+        self.query_one("#search", Input).focus()
+
+    def action_clear_search(self) -> None:
+        inp = self.query_one("#search", Input)
+        inp.value = ""
+
+    def action_help(self) -> None:
+        pass
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,8 +274,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--port", default="")
     parser.add_argument("--profile", choices=["tg500", "sy85"], default="tg500")
-    parser.parse_args(argv)
-    Tg500edApp().run()
+    args = parser.parse_args(argv)
+    port = args.port or config.port()
+    demo = args.demo or (port == "")
+    app = Tg500edApp(port=port, demo=demo, profile=args.profile)
+    app.run()
     return 0
 
 
