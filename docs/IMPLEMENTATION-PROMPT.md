@@ -874,8 +874,19 @@ use the ladder, fix the test, or record the gap.
   shared logic, so the T24 voice and drum handlers use the same paths. Split the
   bank check into `_stored_bank` (readable: kind, present, not ROM, direct read,
   slot) and `_editable_bank` (adds profile writes and a writable bank), which lets
-  the read-only `params`, `drum`, `multi`, `perf` and `setup` commands work on the
-  unverified SY85 profile while every write still refuses. The stale "later card"
-  test moved from `multi` to the still-unimplemented `fx`. 31 focused tests, 992
-  total, `cli.py` at 100% line and branch coverage; ruff/format/mypy/vulture/
-  deptry/pip-audit/detect-secrets clean. Commit `fd19d23`. Status: done.
+  the read-only `params`, `drum`, `multi` and `perf` commands work on the unverified
+  SY85 profile while every write still refuses; `setup` stays TG500-only because its
+  `0065SY` layout is not transcribed. The stale "later card" test moved from
+  `multi` to the still-unimplemented `fx`. 31 focused tests, 992 total, `cli.py` at
+  100% line and branch coverage; ruff/format/mypy/vulture/deptry/pip-audit/
+  detect-secrets clean. Commit `fd19d23`. Status: done.
+- 2026-12-03 — T25 review fixes: model `opencode-go/deepseek-v4.1-flash`. Restored
+  the T24 voice `set` completion line and undo action (`set KEY to VALUE on BANK
+  SLOT`, `set KEY on BANK`) while keeping the shared `_commit_edit`; an explicit
+  group of zero now prints `(key 0)`, `(part 0)` or `(layer 0)` instead of hiding
+  behind `common`, so omitting the option and passing zero are distinguishable.
+  `main` now catches `UndoError` (including `BackupRequired`) and exits 1 instead of
+  letting a gate-arm failure escape as a traceback. `setup` refuses the SY85 profile
+  before reading: the TG500 binding table must not be applied to the untranscribed
+  `0065SY` record. 4 new tests, 996 total, `cli.py` still at 100% line and branch
+  coverage; the full gate is clean. Commit `379d835`. Status: done.
