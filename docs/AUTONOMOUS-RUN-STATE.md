@@ -5,10 +5,13 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T39 done. Next: T40.
+- Phase: T39 done. T40 in progress (untracked `tg500ed/screens/library.py` and
+  `library_browser.py` exist from the interrupted session; finish them).
 - Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
 - Next action: T40 library browser.
 - Last completed card: T39 (commit `341579e`)
+- **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
+  `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
 ## Cards
 
