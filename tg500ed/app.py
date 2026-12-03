@@ -50,6 +50,7 @@ _LEGEND_CAP = 10
 class _Slot:
     name: str
     marker: str = ""
+    favourite: bool = False
 
 
 @dataclass
@@ -98,10 +99,16 @@ class Tg500edApp(App):
         Binding("question_mark", "help", "Help"),
         Binding("tab", "next_pane", "Next pane"),
         Binding("shift+tab", "prev_pane", "Previous pane"),
+        Binding("h", "prev_pane", "Previous pane", priority=True),
+        Binding("l", "next_pane", "Next pane", priority=True),
         Binding("down", "cursor_down", "Move down", priority=True),
         Binding("up", "cursor_up", "Move up", priority=True),
         Binding("j", "cursor_down", "Move down", priority=True),
         Binding("k", "cursor_up", "Move up", priority=True),
+        Binding("enter", "select", "Select", priority=True),
+        Binding("f", "toggle_favourite", "Favourite"),
+        Binding("u", "undo", "Undo"),
+        Binding("w", "arm_write", "Arm write"),
         Binding("r", "reload", "Reload"),
         Binding("slash", "focus_search", "Search"),
         Binding("escape", "clear_search", "Clear search", show=False),
@@ -168,7 +175,10 @@ class Tg500edApp(App):
         table = self.query_one("#slot-table", DataTable)
         table.clear()
         for slot in self._filtered_slots():
-            table.add_row(_literal(slot.name), _literal(slot.marker))
+            marker = slot.marker
+            if slot.favourite and not marker:
+                marker = "*"
+            table.add_row(_literal(slot.name), _literal(marker))
 
     def _update_detail(self) -> None:
         bank = self.banks[self.current_bank_index]
@@ -257,6 +267,28 @@ class Tg500edApp(App):
         self._populate_slots()
         self._update_detail()
         self._update_status()
+
+    def action_select(self) -> None:
+        table = self.query_one("#slot-table", DataTable)
+        if table.cursor_row is not None:
+            self._update_detail_for_cursor(table.cursor_row)
+
+    def action_toggle_favourite(self) -> None:
+        slots = self._filtered_slots()
+        table = self.query_one("#slot-table", DataTable)
+        row = table.cursor_row
+        if 0 <= row < len(slots):
+            slots[row].favourite = not slots[row].favourite
+            self._populate_slots()
+            self._update_detail_for_cursor(row)
+
+    def action_undo(self) -> None:
+        # Undo lands with the gate work; keep the binding harmless for now.
+        return None
+
+    def action_arm_write(self) -> None:
+        # Write arming is wired through the shared gate in later cards.
+        return None
 
     def action_focus_search(self) -> None:
         self.query_one("#search", Input).focus()
