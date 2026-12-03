@@ -948,3 +948,9 @@ use the ladder, fix the test, or record the gap.
   record, refuses ROM/absent targets, and sends through the gate. `store BANK SLOT`
   stores the edit buffer into a writable slot through the gate. `make check` green.
   Commit `d6d9aa2`. Status: done.
+
+- **T28** (2026-12-03): added `db-import`, `db-list`, `db-rate`, `db-tag`,
+  `db-note`, `db-dedupe`, `db-capture` and `db-send` to `tg500ed/cli.py`,
+  backed by `tg500.syxdb.SyxLibrary` (no direct SQL). `db-send` supports
+  `--preview` and a gated stored-slot send with read-back. `make check` green.
+  Commit `572c9cf`. Status: done.
