@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-  - Phase: H02 done. Next: H03.
+  - Phase: H03 done. Next: H04.
 - Acceptance gate: `make check` green (1066 tests).
- - Next action: H03 decode verification (orchestrator only).
-- Last completed card: H02 (commit `4fbe167`)
+  - Next action: H04 effect sweep (orchestrator only).
+- Last completed card: H03 (commit `e96a5d1`)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -37,7 +37,7 @@ Update after every atomic task.
 | T44 demo/screenshots/help | done | c3947e6 | run log 22a7467 |
 | H01 inventory | done | 0329b2c | orchestrator only; bench facts in RESOLUTION_NOTES.md |
 | H02 app backup | done | 4fbe167 | 212 verified records; matches pre-impl except no-reply drum edit buffer |
-| H03 decode verification | todo | — | |
+| H03 decode verification | done | e96a5d1 | 215 confirmed params; PC table 128×2, 91 effects, setup bytes verified; offset64/32/128 zero-wire limitation documented |
 | H04 effect sweep | todo | — | writes edit buffer |
 | H05 first gated writes | todo | — | after H02 |
 | H06 bulk protect round-trip | todo | — | |
@@ -72,6 +72,7 @@ Update after every atomic task.
 | T26b.1–T26b.7 transcription | `openrouter/nvidia/nemotron-3.5-super-vl:free` | all seven JSON charts written; no unclear cells |
 | T26b.8 first attempt | `opencode-go/beam-contributor#high` | rejected: shallow `data_min` fill, charts ignored |
 | T26b.8 acceptance gate | orchestrator | `tests/test_initial.py` red: real values and `kit=` required |
+| H03 decode verification | orchestrator (no model) | 215 params confirmed; PC table 128×2, 91 effects, setup bytes verified; offset64/32/128 zero-wire limitation documented |
 
 ## Hardware ledger
 
