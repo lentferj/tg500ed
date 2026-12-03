@@ -5,13 +5,11 @@ Update after every atomic task.
 
 ## Current position
 
-  - Phase: H05 done. All four record kinds (voice/perf/multi/setup) renamed or
-  toggled through the gate with bulk protect temporarily off, read back, and restored
-  byte-identical from H02; protect restored to 1. H04 remains blocked (empty effect map).
-- Next action: H06 bulk protect round-trip (read setup byte 6, turn off via parameter
-  change, write one record by bulk dump, read back, restore record, restore protect byte
-  in a finally, verify against H02).
-- Last completed card: H05 (commit `d016f7d`, run log `2081111`)
+  - Phase: H06 done. Bulk protect was turned off, Int1 voice 000 renamed and restored
+  byte-identically from H02, and protect restored to 1 in `finally`; voice 000 and setup
+  both match H02 after the run. H04 remains blocked (empty effect map).
+- Next action: H07 PC table, panel switches and init records.
+- Last completed card: H06 (commit `3e3b61c`)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -43,7 +41,7 @@ Update after every atomic task.
 | H03 decode verification | done | e96a5d1 | 215 confirmed params; PC table 128×2, 91 effects, setup bytes verified; offset64/32/128 zero-wire limitation documented |
 | H04 effect sweep | blocked | — | 91 types, 0/712 slots measured; bad map moved to /tmp |
 | H05 first gated writes | done | d016f7d | voice/perf/multi/setup renamed+toggled, read back, restored from H02; protect off during writes, restored in finally; run log 2081111 |
-| H06 bulk protect round-trip | todo | — | |
+| H06 bulk protect round-trip | done | 3e3b61c | voice 000 restored; protect 1 |
 | H07 PC table/switches/init | todo | — | confirms PC-table layout |
 | H08 final regression | todo | — | |
 | H09 SY85 | todo | — | offline |

@@ -156,3 +156,24 @@ comparing decoded values.
 The OFFSET schemes reserve wire value 0; the TG500 firmware never emits it for
 those parameters. The model correctly rejects it rather than returning a
 display value outside the documented range.
+
+## H04 — effect sweep, 2026-12-03/04 — BLOCKED
+
+- The full sweep produced 91 type entries, but **all 712 logical parameters had
+  empty slot lists**. The map was unusable and was moved to
+  `/tmp/opencode/effects-empty-20261203.json`; `tg500/data/effects.json` is not
+  present, so the app refuses with "no measured map".
+- Cause is not yet established. The write path itself works (H05/H06), so the
+  sweep's edit-buffer/parameter-change probing needs a bench investigation
+  before H04 can be retried.
+
+## H06 — bulk-protect round-trip, 2026-12-04
+
+- Bulk protect read as 1. With the H02 manifest as reference and a fresh full
+  safety backup (`backups/2026-12-03-autonomous/pre-h05-20261204-001336/`,
+  212 records), the script turned protect off, renamed Int1 voice 000 to the
+  invented `H06TEST` through `WriteSession`, read it back, restored the H02
+  bytes, and read back byte-identical data
+  (`b518167482e47bf2…`). Bulk protect was restored to 1 in `finally`.
+- Post-run comparison: Int1 voice 000 and the setup record both match H02
+  byte-for-byte; protect byte is 1. No ROM/preset or SY85 record was touched.
