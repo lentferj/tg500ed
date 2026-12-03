@@ -100,6 +100,10 @@ def initial_record(  # noqa: C901, PLR0912, PLR0915
             ("volume_low_limit", 0),
             ("effect_mode", 2),
             ("effect1_type", 6),
+            ("effect2_type", 57),
+            ("effect_send_level", 127),
+            ("effect1_level_a", 100),
+            ("effect2_level_b", 100),
         ):
             try:
                 data = bytearray(table.set(data, key_name, value))
@@ -109,7 +113,11 @@ def initial_record(  # noqa: C901, PLR0912, PLR0915
         table = model.PERF_BINDINGS[0]
         for key_name, value in (
             ("performance_total_level", 80),
+            ("effect_mode", 2),
             ("effect1_type", 6),
+            ("effect2_type", 57),
+            ("effect1_level_a", 100),
+            ("effect2_level_b", 100),
         ):
             try:
                 data = bytearray(table.set(data, key_name, value))
@@ -123,10 +131,17 @@ def initial_record(  # noqa: C901, PLR0912, PLR0915
                 pass
     elif kind == dumps.MULTI:
         table0 = model.MULTI_BINDINGS[0]
-        try:
-            data = bytearray(table0.set(data, "effect1_type", 6))
-        except (KeyError, ValueError):
-            pass
+        for key_name, value in (
+            ("effect_mode", 2),
+            ("effect1_type", 6),
+            ("effect2_type", 57),
+            ("effect1_level_a", 100),
+            ("effect2_level_b", 100),
+        ):
+            try:
+                data = bytearray(table0.set(data, key_name, value))
+            except (KeyError, ValueError):
+                pass
         try:
             data = bytearray(model.MULTI_BINDINGS[1].set(data, "inst_volume", 127))
         except (KeyError, ValueError):
