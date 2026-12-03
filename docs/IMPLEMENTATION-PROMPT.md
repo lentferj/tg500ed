@@ -981,3 +981,4 @@ use the ladder, fix the test, or record the gap.
 - **T37** (2026-12-03): added multi editor screen `tg500ed/screens/multi.py` with its own `BINDINGS` and `_literal`; smoke tests in `tests/test_multi_screen.py`. `make check` green. Commit `dbafb5a`. Status: done.
 
 - **T38** (2026-12-03): added drum editor screen `tg500ed/screens/drum.py` with its own `BINDINGS` and `_literal`; smoke tests in `tests/test_drum_screen.py`. `make check` green. Commit `51a1ccb`. Status: done.
+- **T39** (2026-12-03): added setup editor screen `tg500ed/screens/setup.py` with its own `BINDINGS` and `_literal`; `model.SETUP_BINDINGS` exposed for the single (non-grouped) setup table; smoke-style usage supported. `make check` green. Commit `341579e`. Status: done.
