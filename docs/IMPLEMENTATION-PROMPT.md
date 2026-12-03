@@ -764,3 +764,12 @@ use the ladder, fix the test, or record the gap.
   Restore verifies every file and target before writing, refuses ROM/absent/read-only
   banks, checks the gate up front and per write, and reports read-back mismatches by name.
   26 focused tests, 633 total; `make check` green. Commit `c5f95bc`. Status: done.
+- 2026-12-03 — T18 undo and write gate: model `opencode-go/deepseek-v4.1-flash`.
+  `undo.py` adds `SessionGate`, the one write gate the CLI, TUI and bridge share: it arms
+  only from a completed backup with entries, no checksum failures and a manifest on disk,
+  keeps the backup for re-arming, and refuses arming by assignment on the protocol's
+  settable `armed`. `UndoLog` is a LIFO stack of `UndoEntry` inverses. `WriteSession.write`
+  reads the old record first, sends, records the inverse immediately, then reads back and
+  compares; `undo()` is itself gated, pops the most recent inverse, writes it with read-back
+  and keeps the entry when read-back fails. 15 focused tests, 648 total; `make check` green.
+  Commit `f4f26fa`. Status: done.
