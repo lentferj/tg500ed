@@ -180,7 +180,23 @@ def _cmd_banks(_device: None, args: argparse.Namespace) -> None:
                 str(named),
             ]
         )
-    print(render.table(["id", "label", "kind", "slots", "access", "named"], rows))
+    if getattr(args, "render", "table") == "json":
+        import json
+
+        payload = [
+            {
+                "id": r[0],
+                "label": r[1],
+                "kind": r[2],
+                "slots": r[3],
+                "access": r[4],
+                "named": int(r[5]),
+            }
+            for r in rows
+        ]
+        print(json.dumps(payload, sort_keys=True))
+    else:
+        print(render.table(["id", "label", "kind", "slots", "access", "named"], rows))
 
 
 def _cmd_list(_device: None, args: argparse.Namespace) -> None:
@@ -1900,6 +1916,8 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         ),
     )
 
+    parser.add_argument("--render", choices=("table", "json"), default="table")
+    parser.add_argument("--spec", action="store_true")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("ports", help="MIDI ports on this host")
     sub.add_parser("banks", help="the bank table (no unit needed)")
@@ -2037,7 +2055,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
 # --- entry point -------------------------------------------------------------
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     args_list = list(sys.argv[1:] if argv is None else argv)
 
     command = _command_token(args_list)
@@ -2054,6 +2072,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help(sys.stderr)
         return 2
     validate_common(args)
+
+    if getattr(args, "spec", False):
+        import json
+
+        print(json.dumps({"commands": sorted(_COMMANDS)}, sort_keys=True))
+        return 0
 
     handler = _COMMANDS[args.command]
     try:
