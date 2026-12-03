@@ -840,3 +840,23 @@ use the ladder, fix the test, or record the gap.
   and 2 for usage/refusal. 29 focused tests, 920 total, `cli.py` at 100% line and branch
   coverage; ruff/format/mypy/vulture/deptry/pip-audit/detect-secrets clean. Commit
   `4d88439`. Status: done.
+- 2026-12-03 — T24 voice and drum editing: model
+  `opencode-go/deepseek-v4.1-flash`. The editing commands work on stored internal
+  records, not the edit buffer. `select BANK SLOT` sends the documented CC0/CC32 plus
+  Program Change, maps a drum bank to program 63 of its sibling voice bank, defaults to
+  channel 1, and requires `--yes`; absent banks, banks without a documented selection
+  and out-of-range slots are refused with exit 2 before anything is sent. `params BANK
+  SLOT [--param KEY]` reads one stored voice and lists every bound parameter (`#`, key,
+  name, value, range), with `--param` accepting a binding key or a parameter number.
+  `drum BANK [--key 36-84] [--param KEY]` shows the common block or one key block.
+  `set BANK SLOT KEY VALUE` and `set-drum BANK KEY KEYPARAM VALUE` validate the binding
+  and value before any backup, take a full pre-edit safety backup into `--safety` or
+  `backups/pre-edit-<UTC stamp>`, arm a `SessionGate` with it, and write through
+  `WriteSession` (send, read-back, undo inverse). A backup checksum failure exits 1 with
+  the gate unarmed and nothing written; an invalid value exits 2 before the backup.
+  Fixed during the card: `select` read `args.channel - 1` although the shared option has
+  no default (now channel 1), and the stale "later card" test in `test_cli_core.py` moved
+  from `select` to the still-unimplemented `multi`. `drum` and `set-drum` now validate
+  the key and binding before reading the record. 40 focused tests, 960 total, `cli.py`
+  at 100% line and branch coverage; ruff/format/mypy/vulture/deptry/pip-audit/
+  detect-secrets clean. Commit `7fec742`. Status: done.
