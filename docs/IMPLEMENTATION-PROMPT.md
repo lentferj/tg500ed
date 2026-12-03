@@ -381,7 +381,8 @@ directory.
 | T23 | Read, dump, backup, restore | `tg500ed/cli.py`, `tests/test_cli_files.py` | deepseek-free | `Add the file and backup commands` |
 | T24 | Voice and drum editing | `tg500ed/cli.py`, `tests/test_cli_edit.py` | deepseek-free | `Add voice and drum editing commands` |
 | T25 | Performance, multi and setup editing | `tg500ed/cli.py`, `tests/test_cli_perf_multi.py` | deepseek-free | `Add performance, multi and setup commands` |
-| T26 | Effects, PC table, switch remote, init | `tg500ed/cli.py`, `tests/test_cli_fx.py` | deepseek-free | `Add effect, PC-table and panel commands` |
+| T26 | Effects, PC table, switch remote | `tg500ed/cli.py`, `tests/test_cli_fx.py` | deepseek-free | `Add effect, PC-table and panel commands` |
+| T26b | Initialize records | `tg500ed/cli.py`, `tests/test_cli_init.py` | deepseek-free | `Add the initialize command` |
 | **T27** | Import, export, send, store | `tg500ed/cli.py`, `tests/test_cli_import.py` | deepseek-free | `Add import, export and store` |
 | T28 | Sysex library commands | `tg500ed/cli.py`, `tests/test_cli_syxdb.py` | deepseek-free | `Add the sysex library commands` |
 | T29 | Render, spec and JSON | `tg500ed/cli.py`, `tests/test_cli_render.py` | deepseek-free | `Add machine-readable output` |
@@ -396,6 +397,24 @@ directory.
 `--device-number`, `--profile tg500|sy85`, `--db`, `--allow-write`, `--yes`.
 Exit codes: `0` success, `1` device/file error, `2` usage/refusal. Every write command
 prints what it will change and refuses without `--allow-write --yes`.
+
+**T26 acceptance.** `fx` lists the 91 printed effect types and their eight slots offline;
+`fx type N` shows one type. `fx stored BANK SLOT [--effect 1|2] [--param N]` and
+`fx edit [voice|drum|perf|multi]` show one record's logical effect rows: name, printed
+range, measured physical slot, raw 14-bit value and measured raw range. The physical
+block is E2's twelve two-byte slots at bulk 10/36; the logical-to-physical map comes from
+the measured `effects.json`, never from parameter order. `set-fx` writes one measured
+slot in a stored record or the edit buffer with the usual full safety backup, gate and
+read-back; it accepts raw 14-bit values only, honours a measured `raw_min`/`raw_max`, and
+refuses a missing map, unmeasured type/parameter or ambiguous multi-slot row. `--map`
+names an explicit map for tests or a bench sweep. `pctable [--program N]` reads the setup
+bulk's 128-entry table at bytes 32..287, each entry two bytes (`bank(20)`, `program`);
+`set-pctable PGM BANK PROGRAM` edits one entry through the gated setup write. The 128×2
+layout is inferred from the pre-implementation setup record and must be confirmed by
+H07. `switch NAME|N [--off]` sends the documented panel-switch remote frame and needs
+`--yes`; `switch --list` is offline. `init` is the separate T26b card: E1 pages 283-293
+are image-only initial-data charts, so initializing a record needs a reviewed
+transcription rather than a guessed default.
 
 **T28 acceptance.** Full `vinsynlib.syxdb` adoption: import files into the library,
 list/search/filter, annotate, dedupe with merge, capture the unit, send a library row to a
@@ -890,3 +909,24 @@ use the ladder, fix the test, or record the gap.
   before reading: the TG500 binding table must not be applied to the untranscribed
   `0065SY` record. 4 new tests, 996 total, `cli.py` still at 100% line and branch
   coverage; the full gate is clean. Commit `379d835`. Status: done.
+- 2026-12-03 — T26 effects, PC table and panel switches: model
+  `opencode-go/deepseek-v4.1-flash`. `fx` lists the 91 printed effect types and `fx type
+  N` shows one type offline. `fx stored BANK SLOT` and `fx edit [voice|drum|perf|multi]`
+  show a record's eight logical effect rows from the measured map: name, printed range,
+  physical slot, raw 14-bit value and measured raw range. `set-fx stored|edit` writes one
+  measured slot with the usual full safety backup, `SessionGate` and `WriteSession`
+  read-back; values are raw 14-bit only, a measured `raw_min`/`raw_max` is enforced, and a
+  missing map, unmeasured type/parameter or ambiguous multi-slot row is refused rather
+  than guessed. `--map PATH` selects an explicit map for tests or a bench sweep. The
+  physical block is E2's twelve two-byte slots at bulk 10/36; the logical order comes only
+  from `effects.json`, which is still absent until H04. `pctable` reads the 128-entry,
+  two-byte PC table from setup bytes 32..287 (`bank(20)`, `program`); `set-pctable PGM
+  BANK PROGRAM` edits one entry through the gated setup write. The 128×2 layout is
+  inferred from the actual pre-implementation setup record and is marked for H07
+  confirmation. `switch NAME|N [--off]` sends the documented panel-switch remote frame
+  and needs `--yes`; `switch --list` is offline. `init` was split into T26b because E1
+  pages 283-293 are image-only initial-data charts and need a reviewed transcription.
+  Fixed during the card: offline dispatch now runs before `--yes` so `switch --list`
+  needs no unit. 36 focused tests, 1032 total, `cli.py` at 100% line and branch coverage;
+  ruff/format/mypy/vulture/deptry/pip-audit/detect-secrets clean. Commit `67f396b`.
+  Status: done.
