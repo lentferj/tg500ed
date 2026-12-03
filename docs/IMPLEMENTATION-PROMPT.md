@@ -812,3 +812,14 @@ use the ladder, fix the test, or record the gap.
   and requires exactly one source (`--backup DIR` or `--port SUBSTRING`); it refuses to write
   an empty catalog and reports read/write failures by name. 33 focused tests, 855 total;
   `make check` green. Commit `5e6ccf2`. Status: done.
+- 2026-12-03 — T22 core CLI: model `opencode-go/deepseek-v4.1-flash`. `tg500ed/cli.py`
+  now implements the off-line commands (`ports`, `banks`, `list`, `find`) and the four
+  silent device reads (`status`, `current`, `names`, `scan`); a later card's verb is still
+  refused by name with exit 2, and every device command connects once and closes the
+  transport in a `finally`. The bank table shows `write`/`read`/`ROM`/`absent` so all six
+  columns fit 79 characters without the renderer's ellipsis, and the configured
+  `--config` file now actually supplies the default port. Fixed during the card: the
+  implementation called `Bridge.close()`, which does not exist; it closes
+  `device.transport` instead, and the fake device pins that. 36 focused tests, 891 total,
+  `cli.py` at 100% line and branch coverage; ruff/format/mypy/vulture/deptry/pip-audit/
+  detect-secrets clean. Commit `de7cfc4`. Status: done.
