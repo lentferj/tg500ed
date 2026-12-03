@@ -986,3 +986,5 @@ use the ladder, fix the test, or record the gap.
 - 2026-12-03 — T26b redo: model `opencode-go/beam-contributor#high`. Added `--key N` handling to `initial.initial_record` and `_cmd_init`; validated drum key against `DRUM_BINDINGS`; make check green, 11 focused tests. Commit `4e24316`. Status: done.
 
 - **T40** (2026-12-03): added library browser screen `tg500ed/screens/library.py` (alias `library_browser.py`) with its own `BINDINGS` and `_literal`; smoke-style usage supported. `make check` green. Commit `9b8317f`. Status: done.
+
+- **T40** (2026-12-03): finished library browser screen `tg500ed/screens/library.py` (alias `library_browser.py`) with `library`/`db`/`path`/`records` support, `_records_from` using `list_records`, own `BINDINGS` and `_literal`. `make check` green. Commit `b2dab6f`. Status: done.
