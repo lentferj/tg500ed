@@ -6,16 +6,14 @@ Update after every atomic task.
 ## Current position
 
 - Phase: T26b — initial-data transcription and `init`
-- Next action: build `tg500/initial.py` from the seven JSON charts in `/tmp/opencode/`;
-  a first attempt that only filled `data_min` and ignored the charts was rejected and
-  removed, so the next attempt must map the real transcribed values.
+- Next action: T27 import/export/send/store.
 - Last completed card: T26 (commit `1cd636a`)
 
 ## Cards
 
 | Card | Status | Commit | Notes |
 |---|---|---|---|
-| T26b initialize records | in progress | — | E1 pp. 283–293 |
+| T26b initialize records | done | 96d73c7 | E1 pp. 283–293 |
 | T27 import/export/send/store | todo | — | |
 | T28 sysex library | todo | — | |
 | T29 render/spec/JSON | todo | — | |
@@ -68,7 +66,8 @@ Update after every atomic task.
 
 | Task | Model | Result |
 |---|---|---|
-| — | — | — |
+| T26b.1–T26b.7 transcription | `openrouter/nvidia/nemotron-3.5-super-vl:free` | all seven JSON charts written; no unclear cells |
+| T26b.8 first attempt | `opencode-go/beam-contributor#high` | rejected: shallow `data_min` fill, charts ignored |
 
 ## Hardware ledger
 
