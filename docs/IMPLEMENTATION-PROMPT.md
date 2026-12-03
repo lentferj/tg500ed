@@ -721,3 +721,7 @@ use the ladder, fix the test, or record the gap.
 - 2026-12-03 — T11b unique keys: model `opencode-go/beam-contributor`. Every voice
   binding now has a deterministic unique slug; packed sub-fields are addressable by key,
   integer access keeps first-binding semantics; 60 focused tests, 458 total. Status: done.
+- 2026-12-03 — T12 performance/multi/drum bindings: model
+  `opencode-go/beam-contributor`. `bind_groups` plus `PERF_BINDINGS` (0..4),
+  `MULTI_BINDINGS` (0..16) and `DRUM_BINDINGS` (0, 36..84); 111 focused tests, 509
+  total. ruff/format/mypy clean. Status: done.

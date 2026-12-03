@@ -74,9 +74,16 @@ from tg500 import dumps, params
 from tg500.messages import MAX_7BIT, decode_14bit, encode_14bit
 
 __all__ = [
+    "DRUM_BINDINGS",
+    "DRUM_KEY_BINDINGS",
+    "MULTI_BINDINGS",
+    "MULTI_PART_BINDINGS",
+    "PERF_BINDINGS",
+    "PERF_LAYER_BINDINGS",
     "VOICE_BINDINGS",
     "Binding",
     "BindingTable",
+    "bind_groups",
     "bind_table",
     "decode",
     "decode_bytes",
@@ -474,6 +481,38 @@ def bind_table(table: params.ParamTable) -> BindingTable:
 
 
 VOICE_BINDINGS = bind_table(params.VOICE)
+
+
+def bind_groups(table: params.ParamTable) -> dict[int, BindingTable]:
+    """Partition ``table`` by sub-group and return one binding table each.
+
+    Each sub-group becomes its own immutable :class:`BindingTable`, built with
+    the same rules as :func:`bind_table`.  The returned mapping's keys are the
+    sub-group numbers (an integer is a sub-group, never a parameter number),
+    so performance layers are ``1..4``, multi parts ``1..16`` and drum keys
+    ``36..84`` (plus ``0`` for every table's common block).
+    """
+    grouped: dict[int, list[params.Param]] = {}
+    for row in table.rows:
+        for subgroup in table._subgroups(row):
+            grouped.setdefault(subgroup, []).append(row)
+    return {
+        subgroup: bind_table(
+            params.ParamTable(name=table.name, rows=tuple(grouped[subgroup]))
+        )
+        for subgroup in sorted(grouped)
+    }
+
+
+PERF_BINDINGS = bind_groups(params.PERF)
+MULTI_BINDINGS = bind_groups(params.MULTI)
+DRUM_BINDINGS = bind_groups(params.DRUM)
+
+#: Convenience aliases that name the sub-group kind explicitly.  These are the
+#: same mappings as above; an integer key is the sub-group, not a parameter.
+PERF_LAYER_BINDINGS = PERF_BINDINGS
+MULTI_PART_BINDINGS = MULTI_BINDINGS
+DRUM_KEY_BINDINGS = DRUM_BINDINGS
 
 
 def name(data: bytes) -> str:
