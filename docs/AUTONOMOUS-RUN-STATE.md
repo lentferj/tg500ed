@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T26b complete (cli.py 100% coverage). Next: T27.
+- Phase: T26b verified; tests/test_initial.py green (9 tests); make check green. Next: T27.
 - Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
 - Next action: T27 import/export/send/store.
-- Last completed card: T26 (commit `1cd636a`)
+- Last completed card: T26b (commit `d22faa1`)
 
 ## Cards
 
