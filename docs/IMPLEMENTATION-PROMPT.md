@@ -798,3 +798,17 @@ use the ladder, fix the test, or record the gap.
   silently dropped. Synthetic fixtures use invented names and `.bin` suffixes so the
   gitignored `*.syx`/`*.mid` patterns cannot hide them. 45 focused tests, 822 total;
   `make check` green. Commit `982f535`. Status: done.
+- 2026-12-03 — T21 name catalogue and live names: model
+  `opencode-go/deepseek-v4.1-flash`. `catalog.py` binds `vinsynlib.catalog` to the
+  generated `tg500/data/catalog.json` (gitignored) and the TG500's kindless bank keys,
+  adding only `Catalog.disagreement` (writable bank = saved work; ROM bank = wrong printed
+  list). `from_backup` reads the manifest the backup layer already validates and skips edit
+  buffers, setup and unnamed slots. `from_device` requests only the internal banks the unit
+  answers directly; ROM/card banks need a bank select and are deliberately left to the live
+  scan rather than changing the unit's selection in a catalog generator. `livenames.py`
+  places the sidecar beside the catalog, saves names-first and merges, overlays the live
+  layer without erasing print, ignores a redundant kind component, and can flatten a
+  catalog's live names back to the sidecar mapping. `tools/extract_catalog.py` is read-only
+  and requires exactly one source (`--backup DIR` or `--port SUBSTRING`); it refuses to write
+  an empty catalog and reports read/write failures by name. 33 focused tests, 855 total;
+  `make check` green. Commit `5e6ccf2`. Status: done.
