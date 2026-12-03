@@ -198,11 +198,11 @@ def test_group_constants_match_the_parameter_group_table():
         params.G_PCTABLE,
         params.G_SWITCH,
     ) == (0, 1, 2, 3, 4, 7, 8)
-    assert params.TABLES == {
-        params.G_SETUP: SETUP,
-        params.G_PCTABLE: PCTABLE,
-        params.G_SWITCH: SWITCH,
-    }
+    # The setup tables are the ones this card owns; later cards add the
+    # multi, performance, voice and drum tables to the same mapping.
+    assert params.TABLES[params.G_SETUP] is SETUP
+    assert params.TABLES[params.G_PCTABLE] is PCTABLE
+    assert params.TABLES[params.G_SWITCH] is SWITCH
 
 
 def test_encoding_constants_name_the_six_schemes():

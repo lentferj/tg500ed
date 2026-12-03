@@ -699,3 +699,8 @@ use the ladder, fix the test, or record the gap.
 - 2026-12-03 — T06 setup tables: model `opencode/deepseek-v4.1-flash-free`. Reusable
   `Param`/`ParamTable`, setup rows 0–31, compact PC table, 12 switch-remote rows; 70
   focused tests, 151 total. ruff/format/mypy clean. Status: done.
+- 2026-12-03 — T07 multi/performance tables: model
+  `opencode/deepseek-v4.1-flash-free`. `bulk_hi`, packed-row support, `at_bulk()`;
+  multi 2701 rows and performance 732 rows transcribed, 32 effect rows marked UNKNOWN;
+  143 focused tests, 224 total. Orchestrator fix: `TABLES` now includes multi/perf and the
+  T06 assertion checks membership instead of exact equality. Status: done.
