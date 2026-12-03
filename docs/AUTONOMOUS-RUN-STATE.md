@@ -5,10 +5,8 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T26b verified green — `tests/test_initial.py` passes (9 tests), `make check`
-  green. `tg500/initial.py` implements the documented initial records with `kit=`
-  support; setup initialization is refused.
-- Acceptance gate: `tests/test_initial.py` is green (9 tests); `make check` green.
+- Phase: T26b complete (cli.py 100% coverage). Next: T27.
+- Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
 - Next action: T27 import/export/send/store.
 - Last completed card: T26 (commit `1cd636a`)
 
@@ -16,7 +14,7 @@ Update after every atomic task.
 
 | Card | Status | Commit | Notes |
 |---|---|---|---|
-| T26b initialize records | done | 98b45a6 | real chart values, kit= support; run log e96e705 |
+| T26b initialize records | done | d22faa1 | real chart values, kit= support, cli.py 100% coverage; run log 632e8a5 |
 | T27 import/export/send/store | todo | — | |
 | T28 sysex library | todo | — | |
 | T29 render/spec/JSON | todo | — | |
