@@ -5,9 +5,9 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T32 done. Next: T33.
+- Phase: T33 done. Next: T34.
 - Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
-- Next action: T32 voice pitch/LFO.
+- Next action: T34 voice filter EG/controllers.
 - Last completed card: T32 (commit `9130c9c`)
 
 ## Cards
@@ -21,7 +21,7 @@ Update after every atomic task.
 | T30 browser shell | done | ce04508 | run log b0193ff
 | T31 voice common/osc | done | f4dc0e8 | run log bab50a0 |
 | T32 voice pitch/LFO | done | 9130c9c | run log 9c1c08a |
-| T33 voice amp/filter | todo | — | |
+| T33 voice amp/filter | done | 28b190a | run log eae26a0 |
 | T34 voice filter EG/controllers | todo | — | |
 | T35 effects editor | todo | — | needs H04 map |
 | T36 performance editor | todo | — | |
