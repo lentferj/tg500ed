@@ -756,3 +756,11 @@ use the ladder, fix the test, or record the gap.
   falling back to E2's parameter order. `fxsweep.py` now round-trips its document through
   the same loader before writing. 35 focused tests, 607 total; `make check` green.
   Commit `77bbe03`. Status: done.
+- 2026-12-03 — T17 backup and restore: model `opencode-go/deepseek-v4.1-flash`.
+  Default set is setup, Int1/Int2 voices, Int1 performances, the multi bank, both drums and
+  the four edit buffers: 213 records, matching the pre-implementation backup's shape. One
+  `.syx` per record plus a manifest with kind, format, mt, mn, payload length, raw-frame
+  SHA-256 and checksum verdict; a bad checksum is still written and listed, then raises.
+  Restore verifies every file and target before writing, refuses ROM/absent/read-only
+  banks, checks the gate up front and per write, and reports read-back mismatches by name.
+  26 focused tests, 633 total; `make check` green. Commit `c5f95bc`. Status: done.
