@@ -171,7 +171,9 @@ class TestRoundTrip:
 
     def test_table_set_nonmutating(self) -> None:
         data = bytes([0] * 206)
-        out = model.VOICE_BINDINGS.set(data, _binding("fine tune").param.param, 5)
+        number = _binding("fine tune").param.param
+        assert number is not None
+        out = model.VOICE_BINDINGS.set(data, number, 5)
         assert isinstance(out, bytes)
         assert data == bytes([0] * 206)
         assert out != data
@@ -179,6 +181,7 @@ class TestRoundTrip:
     def test_table_get_set(self) -> None:
         data = bytes([0] * 206)
         num = _binding("fine tune").param.param
+        assert num is not None
         out = model.VOICE_BINDINGS.set(data, num, 5)
         assert model.VOICE_BINDINGS.get(out, num) == 5
 
@@ -217,21 +220,20 @@ class TestErrors:
         assert 50 not in model.VOICE_BINDINGS.by_number
 
     def test_encode_decode_full_cycle(self) -> None:
-        data = bytes([0] * 206)
-        for b in model.VOICE_BINDINGS:
-            try:
-                val = b.get(bytes([0] * 206) if False else data)
-            except Exception:
-                val = 0
-            _ = val
+        for binding in model.VOICE_BINDINGS:
+            data = bytearray(206)
+            binding.set(data, binding.param.data_min)
+            assert isinstance(binding.get(data), int)
         # encode/decode cycle via table for one param
         num = _binding("cutoff frequency").param.param
+        assert num is not None
         out = model.VOICE_BINDINGS.set(bytes([0] * 206), num, 77)
         assert model.VOICE_BINDINGS.get(out, num) == 77
 
     def test_set_returns_new_bytes_not_mutate(self) -> None:
         data = bytes([1] * 206)
         num = _binding("fine tune").param.param
+        assert num is not None
         out = model.VOICE_BINDINGS.set(data, num, 2)
         assert data == bytes([1] * 206)
         assert out is not data
@@ -247,6 +249,7 @@ class TestErrors:
 
     def test_binding_lookup(self) -> None:
         num = _binding("fine tune").param.param
+        assert num is not None
         assert model.VOICE_BINDINGS.binding(num).param.name == "fine tune"
 
     def test_immutable_table(self) -> None:

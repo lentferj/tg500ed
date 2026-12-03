@@ -334,7 +334,7 @@ class Binding:
     def _mask(self) -> int:
         return (1 << self.width) - 1
 
-    def get(self, data: bytes) -> int:
+    def get(self, data: bytes | bytearray) -> int:
         """Read the field from ``data`` and decode it."""
         if self.offset >= len(data):
             raise ValueError(
@@ -428,10 +428,10 @@ class BindingTable:
         except KeyError as exc:
             raise BindingKeyError(f"unknown parameter number: {key}") from exc
 
-    def get(self, data: bytes, key: int | str) -> int:
+    def get(self, data: bytes | bytearray, key: int | str) -> int:
         return self.binding(key).get(data)
 
-    def set(self, data: bytes, key: int | str, value: int) -> bytes:
+    def set(self, data: bytes | bytearray, key: int | str, value: int) -> bytes:
         binding = self.binding(key)
         out = bytearray(data)
         binding.set(out, value)

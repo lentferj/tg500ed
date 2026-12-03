@@ -771,7 +771,7 @@ def test_validate_rejects_duplicate_keys_even_with_a_new_name() -> None:
 
 def test_validate_accepts_packed_rows_and_rejects_a_shared_shift() -> None:
     rows = MULTI.at_bulk(0, 1, 94)[:2]
-    assert ParamTable("packed-ok", rows).validate() is None
+    ParamTable("packed-ok", rows).validate()
     table = ParamTable(
         "packed-dup",
         (rows[0], replace(rows[0], name="duplicate")),
@@ -808,7 +808,7 @@ def test_by_bulk_refuses_a_packed_slot_and_at_bulk_serves_it() -> None:
 
 
 def test_new_tables_validate() -> None:
-    assert MULTI.validate() is None
-    assert PERF.validate() is None
+    MULTI.validate()
+    PERF.validate()
     assert params.MULTI is MULTI
     assert params.PERF is PERF

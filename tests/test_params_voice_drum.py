@@ -826,5 +826,5 @@ def test_tables_contain_voice_and_drum() -> None:
 
 
 def test_voice_and_drum_validate() -> None:
-    assert VOICE.validate() is None
-    assert DRUM.validate() is None
+    VOICE.validate()
+    DRUM.validate()
