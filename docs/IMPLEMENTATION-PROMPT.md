@@ -994,3 +994,5 @@ use the ladder, fix the test, or record the gap.
 - **T42** (2026-12-03): added library send/preview/audition screen `tg500ed/screens/library_send.py` (aliases `library_preview.py`, `library_audition.py`) with own `BINDINGS` and `_literal`; smoke tests in `tests/test_library_preview.py`. `make check` green. Commit `74b8a17`. Status: done.
 
 - **T43** (2026-12-03): added backup/restore screen `tg500ed/screens/backup.py` and undo screen `tg500ed/screens/undo.py` with own `BINDINGS` and `_literal`; wired app shell attributes. `make check` green (1061 tests). Commit `2b9b515`. Status: done.
+
+- **T44** (2026-12-03): added help screen `tg500ed/screens/help.py` with its own `BINDINGS` and `_literal`; added `tools/capture_screenshots.py` for headless demo screenshots; added `tests/test_demo.py`; documented optional `cairosvg` in deptry. `make check` green (1071 tests). Commit `c3947e6`. Status: done.
