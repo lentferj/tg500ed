@@ -971,3 +971,5 @@ use the ladder, fix the test, or record the gap.
 - **T33** (2026-12-03): added voice amp and filter page modules `tg500ed/screens/voice_amp.py`, `tg500ed/screens/voice_filter.py` and `tg500ed/screens/voice_amp_filter.py` with their own `BINDINGS` and `_literal`. `make check` green. Commit `28b190a`. Status: done.
 
 - **T34** (2026-12-03): added voice filter EG and controller page modules `tg500ed/screens/voice_feg.py` and `tg500ed/screens/voice_ctrl.py` with their own `BINDINGS` and `_literal`; smoke tests in `tests/test_voice_feg_ctrl.py`. `make check` green. Commit `b813dc8`. Status: done."
+
+- **T35** (2026-12-03): added effects editor screen `tg500ed/screens/effects.py` with its own `BINDINGS` and `_literal`; measured-map refusal when `effects.json` is absent; smoke tests in `tests/test_fx_screen.py`. `make check` green. Commit `2c4e7e6`. Status: done.
