@@ -967,3 +967,5 @@ use the ladder, fix the test, or record the gap.
 - **T31** (2026-12-03): added voice common and oscillator page modules `tg500ed/screens/voice_common.py` and `tg500ed/screens/voice_osc.py` with their own `BINDINGS` and `_literal`; smoke tests in `tests/test_voice_common.py`. `make check` green. Commit `f4dc0e8`. Status: done.
 
 - **T32** (2026-12-03): added voice pitch EG and LFO page modules `tg500ed/screens/voice_pitch.py` and `tg500ed/screens/voice_lfo.py` with their own `BINDINGS` and `_literal`. `make check` green. Commit `9130c9c`. Status: done.
+
+- **T33** (2026-12-03): added voice amp and filter page modules `tg500ed/screens/voice_amp.py`, `tg500ed/screens/voice_filter.py` and `tg500ed/screens/voice_amp_filter.py` with their own `BINDINGS` and `_literal`. `make check` green. Commit `28b190a`. Status: done.
