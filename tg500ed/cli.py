@@ -40,8 +40,10 @@ from tg500 import (
     catalog,
     config,
     dumps,
+    effects,
     importer,
     livenames,
+    messages,
     model,
     params,
 )
@@ -287,6 +289,56 @@ _READ_BANKS = {
 
 #: The setup table has one group, so :func:`model.bind_table` is enough.
 _SETUP_BINDINGS = model.bind_table(params.SETUP)
+
+#: E2 3.1.1: the effect parameter block starts at bulk 10 and 36.
+_FX_BASE = {1: 10, 2: 36}
+#: The setup bulk is 32 parameter bytes followed by the 128-entry PC table.
+_PC_OFFSET = 32
+_PC_ENTRIES = 128
+_PC_ENTRY_BYTES = 2
+#: The four effect owners that share E2's common block.
+_FX_KINDS = {
+    banks.Kind.VOICE: model.VOICE_BINDINGS,
+    banks.Kind.DRUM: model.DRUM_BINDINGS[0],
+    banks.Kind.PERFORMANCE: model.PERF_BINDINGS[0],
+    banks.Kind.MULTI: model.MULTI_BINDINGS[0],
+}
+#: The edit buffer format for each `fx edit` format word.
+_FX_FORMATS = {
+    "voice": dumps.FMT_VOICE,
+    "drum": dumps.FMT_DRUM,
+    "perf": dumps.FMT_PERF,
+    "multi": dumps.FMT_MULTI,
+}
+#: The twelve panel switches, in E2 section (7) order.
+_SWITCHES = (
+    "SW1",
+    "SW2",
+    "SW3",
+    "SW4",
+    "SW5",
+    "SW6",
+    "SW7",
+    "SW8",
+    "SW9",
+    "SW10",
+    "SW11",
+    "SW12",
+)
+_SWITCH_LABELS = (
+    "PLAY MODE",
+    "EDIT COMPARE",
+    "STORE/COPY",
+    "UTILITY/SELECT",
+    "<",
+    ">",
+    "PAGE",
+    "MEMORY",
+    "-1/NO",
+    "+1/YES",
+    "ENTER",
+    "EXIT",
+)
 
 
 def _default_backup_dir(prefix: str = "") -> Path:
@@ -754,6 +806,336 @@ def _cmd_set_setup(device: Bridge, args: argparse.Namespace) -> None:
     _commit_edit(device, args, record, _SETUP_BINDINGS, binding, bank.label)
 
 
+# --- effects, PC table and panel switches ------------------------------------
+
+
+def _effect_table(kind: str) -> model.BindingTable:
+    try:
+        return _FX_KINDS[kind]
+    except KeyError:
+        raise CliError(f"{kind} has no effect block", code=2) from None
+
+
+def _effect_bank(args: argparse.Namespace, slot: int) -> banks.Bank:
+    bank = _bank(args, args.bank)
+    _effect_table(bank.kind)
+    return _stored_bank(args, bank.kind, slot)
+
+
+def _effect_map(args: argparse.Namespace) -> effects.EffectMap:
+    try:
+        return effects.load_map(getattr(args, "map", None))
+    except effects.EffectMapError as exc:
+        raise CliError(str(exc), code=2) from None
+
+
+def _measured_type(
+    mapping: effects.EffectMap, type_number: int
+) -> effects.MeasuredType:
+    try:
+        return mapping.measured_type(type_number)
+    except effects.EffectMapError as exc:
+        raise CliError(str(exc), code=2) from None
+
+
+def _slot_value(data: bytes, base: int, slot: int) -> int:
+    offset = base + (slot - 1) * 2
+    if offset + 1 >= len(data):  # pragma: no cover - measured slots fit
+        raise CliError("the record is too short for its effect block", code=2)
+    return messages.decode_14bit(data[offset], data[offset + 1])
+
+
+def _effect_rows(
+    kind: str,
+    data: bytes,
+    effect: int,
+    mapping: effects.EffectMap,
+    only: int | None = None,
+) -> tuple[int, str, list[list[str]]]:
+    table = _effect_table(kind)
+    type_number = table.get(data, f"effect{effect}_type")
+    measured = _measured_type(mapping, type_number)
+    rows: list[list[str]] = []
+    for parameter in measured.parameters:
+        if only is not None and parameter.logical != only:
+            continue
+        base = _FX_BASE[effect]
+        raw = ", ".join(str(_slot_value(data, base, slot)) for slot in parameter.slots)
+        raw_range = (
+            "-"
+            if parameter.raw_min is None or parameter.raw_max is None
+            else f"{parameter.raw_min}..{parameter.raw_max}"
+        )
+        rows.append(
+            [
+                str(parameter.logical),
+                parameter.name,
+                parameter.printed_range,
+                ", ".join(str(slot) for slot in parameter.slots),
+                raw,
+                raw_range,
+            ]
+        )
+    if only is not None and not rows:
+        raise CliError(
+            f"effect type {type_number} has no logical parameter {only}", code=2
+        )
+    return type_number, measured.name, rows
+
+
+def _print_effect_rows(
+    label: str,
+    effect: int,
+    type_number: int,
+    name: str,
+    rows: list[list[str]],
+) -> None:
+    print(f"{label} effect {effect}: {type_number} {name}")
+    print(render.table(["#", "name", "printed", "slot", "raw", "raw range"], rows))
+
+
+def _print_effect_types() -> None:
+    rows = [
+        [
+            str(effect.number),
+            effect.name,
+            str(sum(1 for parameter in effect.parameters if not parameter.reserved)),
+            str(sum(1 for parameter in effect.parameters if parameter.qe)),
+        ]
+        for effect in effects.EFFECT_TYPES
+    ]
+    print(render.table(["#", "name", "params", "QE"], rows))
+
+
+def _print_effect_type(number: int) -> None:
+    try:
+        effect = effects.effect_type(number)
+    except KeyError as exc:
+        raise CliError(str(exc), code=2) from None
+    rows = [
+        [
+            str(parameter.number),
+            parameter.name,
+            parameter.range,
+            "*" if parameter.qe else "",
+            "reserved" if parameter.reserved else "",
+        ]
+        for parameter in effect.parameters
+    ]
+    print(f"effect {effect.number}: {effect.name}")
+    print(render.table(["#", "name", "range", "QE", ""], rows))
+
+
+def _cmd_fx(device: Bridge | None, args: argparse.Namespace) -> None:
+    if args.fx_command in (None, "types"):
+        _print_effect_types()
+        return
+    if args.fx_command == "type":
+        _print_effect_type(args.number)
+        return
+    mapping = _effect_map(args)
+    if args.fx_command == "stored":
+        bank = _effect_bank(args, args.slot)
+        record = _read_slot(device, bank, args.slot)  # type: ignore[arg-type]
+        label = f"{bank.label} {args.slot:03d}"
+        kind = bank.kind
+    else:
+        fmt = _FX_FORMATS[args.format]
+        record = device.read_edit_buffer(fmt)  # type: ignore[union-attr]
+        label = f"edit buffer ({args.format})"
+        kind = dumps.format_spec(fmt)[0]
+    type_number, name, rows = _effect_rows(
+        kind, record.data, args.effect, mapping, args.param
+    )
+    _print_effect_rows(label, args.effect, type_number, name, rows)
+
+
+def _write_edit(  # noqa: PLR0913, PLR0917 -- the edit context is the signature
+    device: Bridge,
+    args: argparse.Namespace,
+    record: dumps.Record,
+    data: bytes,
+    where: str,
+    field: str,
+    before: object,
+    after: object,
+) -> None:
+    """Take a full safety backup, then write and read back one record."""
+    destination = _safety_dir(args, "pre-edit-")
+    print(
+        f"about to set {where} {field} from {before} to {after}; "
+        f"the current memory goes to {destination}"
+    )
+    safety = _safety_gate(device, destination)
+    WriteSession(device).write(
+        replace(record, data=data), action=f"set {where} {field}"
+    )
+    print(f"set {where} {field} to {after}; safety backup at {safety.directory}")
+
+
+def _cmd_set_fx(device: Bridge, args: argparse.Namespace) -> None:
+    mapping = _effect_map(args)
+    if args.set_fx_command == "stored":
+        bank = _effect_bank(args, args.slot)
+        record = _read_slot(device, bank, args.slot)
+        kind = bank.kind
+        where = f"{bank.label} {args.slot:03d}"
+    else:
+        fmt = _FX_FORMATS[args.format]
+        record = device.read_edit_buffer(fmt)
+        kind = dumps.format_spec(fmt)[0]
+        where = f"edit buffer ({args.format})"
+    table = _effect_table(kind)
+    type_number = table.get(record.data, f"effect{args.effect}_type")
+    measured = _measured_type(mapping, type_number)
+    parameter = measured.parameter(args.param)
+    if parameter is None:
+        raise CliError(
+            f"effect type {type_number} has no logical parameter {args.param}",
+            code=2,
+        )
+    try:
+        slot = mapping.param_slot(type_number, args.param)
+    except effects.EffectMapError as exc:
+        raise CliError(str(exc), code=2) from None
+    if (
+        parameter.raw_min is not None
+        and parameter.raw_max is not None
+        and not parameter.raw_min <= args.value <= parameter.raw_max
+    ):
+        raise CliError(
+            f"measured raw range is {parameter.raw_min}..{parameter.raw_max}, "
+            f"got {args.value}",
+            code=2,
+        )
+    base = _FX_BASE[args.effect]
+    offset = base + (slot - 1) * 2
+    data = bytearray(record.data)
+    if offset + 1 >= len(data):  # pragma: no cover - measured slots fit
+        raise CliError("the record is too short for its effect block", code=2)
+    before = messages.decode_14bit(data[offset], data[offset + 1])
+    high, low = messages.encode_14bit(args.value)
+    data[offset] = high
+    data[offset + 1] = low
+    _write_edit(
+        device,
+        args,
+        record,
+        bytes(data),
+        where,
+        f"effect{args.effect} parameter{args.param}",
+        before,
+        args.value,
+    )
+
+
+def _pc_record(
+    device: Bridge, args: argparse.Namespace
+) -> tuple[banks.Bank, dumps.Record]:
+    if _profile(args) is banks.SY85:
+        raise CliError("the PC table is not transcribed for the SY85 profile", code=2)
+    bank = _stored_bank(args, banks.Kind.SETUP, 0)
+    record = _read_slot(device, bank, 0)
+    needed = _PC_OFFSET + _PC_ENTRIES * _PC_ENTRY_BYTES
+    if len(record.data) < needed:  # pragma: no cover - the setup record is 288
+        raise CliError(
+            f"{bank.label} is {len(record.data)} bytes; the PC table needs {needed}",
+            code=2,
+        )
+    return bank, record
+
+
+def _pc_entry(data: bytes, program: int) -> tuple[int, int]:
+    offset = _PC_OFFSET + program * _PC_ENTRY_BYTES
+    return data[offset], data[offset + 1]
+
+
+def _cmd_pctable(device: Bridge, args: argparse.Namespace) -> None:
+    bank, record = _pc_record(device, args)
+    if args.program is not None and not 0 <= args.program < _PC_ENTRIES:
+        raise CliError(
+            f"program must be 0..{_PC_ENTRIES - 1}, got {args.program}", code=2
+        )
+    programs = (
+        range(_PC_ENTRIES)
+        if args.program is None
+        else range(args.program, args.program + 1)
+    )
+    rows = []
+    for program in programs:
+        entry_bank, entry_program = _pc_entry(record.data, program)
+        rows.append([f"{program:03d}", str(entry_bank), str(entry_program)])
+    print(f"{bank.label}: {_PC_ENTRIES} PC entries")
+    print(render.table(["#", "bank(20)", "program"], rows))
+
+
+def _cmd_set_pctable(device: Bridge, args: argparse.Namespace) -> None:
+    args.bank = "setup"
+    bank, record = _pc_record(device, args)
+    if not 0 <= args.program < _PC_ENTRIES:
+        raise CliError(
+            f"program must be 0..{_PC_ENTRIES - 1}, got {args.program}", code=2
+        )
+    fields = (
+        ("bank(20)", args.bank_value, 127),
+        ("program", args.source_program, 63),
+    )
+    for name, value, high in fields:
+        if not 0 <= value <= high:
+            raise CliError(f"{name} must be 0..{high}, got {value}", code=2)
+    before_bank, before_program = _pc_entry(record.data, args.program)
+    data = bytearray(record.data)
+    offset = _PC_OFFSET + args.program * _PC_ENTRY_BYTES
+    data[offset] = args.bank_value
+    data[offset + 1] = args.source_program
+    _write_edit(
+        device,
+        args,
+        record,
+        bytes(data),
+        bank.label,
+        f"PC {args.program:03d}",
+        f"bank {before_bank}, program {before_program}",
+        f"bank {args.bank_value}, program {args.source_program}",
+    )
+
+
+def _switch_number(raw: str) -> int:
+    if raw.isdigit():
+        number = int(raw)
+        if 0 <= number < len(_SWITCHES):
+            return number
+    upper = raw.upper()
+    if upper in _SWITCHES:
+        return _SWITCHES.index(upper)
+    for number, label in enumerate(_SWITCH_LABELS):
+        if raw.casefold() == label.casefold():
+            return number
+    raise CliError(
+        f"switch must be one of {', '.join(_SWITCHES)} or a panel label", code=2
+    )
+
+
+def _cmd_switch(device: Bridge | None, args: argparse.Namespace) -> None:
+    if args.list:
+        rows = [
+            [str(number), name, label]
+            for number, (name, label) in enumerate(
+                zip(_SWITCHES, _SWITCH_LABELS, strict=True)
+            )
+        ]
+        print(render.table(["#", "switch", "label"], rows))
+        return
+    if args.switch is None:
+        raise CliError("name a switch or pass --list", code=2)
+    number = _switch_number(args.switch)
+    if device is None:  # pragma: no cover - _is_offline only skips --list
+        raise CliError("switch needs a unit", code=1)
+    device.send(messages.switch_remote(number, not args.off))
+    verb = "released" if args.off else "pressed"
+    print(f"{verb} {_SWITCHES[number]} ({_SWITCH_LABELS[number]})")
+
+
 # --- connection --------------------------------------------------------------
 
 
@@ -796,6 +1178,11 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "set-perf": _cmd_set_perf,
     "setup": _cmd_setup,
     "set-setup": _cmd_set_setup,
+    "fx": _cmd_fx,
+    "set-fx": _cmd_set_fx,
+    "pctable": _cmd_pctable,
+    "set-pctable": _cmd_set_pctable,
+    "switch": _cmd_switch,
 }
 
 #: Commands that read local data and must not connect at all.
@@ -809,10 +1196,12 @@ _WRITE_COMMANDS = {
     "set-multi",
     "set-perf",
     "set-setup",
+    "set-fx",
+    "set-pctable",
 }
 
 #: Commands that change what plays but not stored memory; they need ``--yes``.
-_CONFIRM_COMMANDS = {"select"}
+_CONFIRM_COMMANDS = {"select", "switch"}
 
 
 def _is_offline(args: argparse.Namespace) -> bool:
@@ -820,6 +1209,10 @@ def _is_offline(args: argparse.Namespace) -> bool:
         return True
     if args.command == "backup":
         return args.backup_command == "list"
+    if args.command == "fx":
+        return args.fx_command in (None, "types", "type")
+    if args.command == "switch":
+        return args.list
     return args.command in _OFFLINE
 
 
@@ -962,9 +1355,80 @@ def _add_group_parsers(sub: argparse._SubParsersAction) -> None:
     )
 
 
+def _add_fx_parsers(sub: argparse._SubParsersAction) -> None:
+    sp = sub.add_parser("fx", help="effect types, or one record's effect block")
+    fsub = sp.add_subparsers(dest="fx_command")
+    fsub.add_parser("types", help="list every effect type (no unit needed)")
+    tp = fsub.add_parser("type", help="show one effect type's printed parameters")
+    tp.add_argument("number", type=int)
+    for name in ("stored", "edit"):
+        fp = fsub.add_parser(name, help=f"show the {name} effect block")
+        if name == "stored":
+            fp.add_argument("bank")
+            fp.add_argument("slot", type=int)
+        else:
+            fp.add_argument(
+                "format",
+                nargs="?",
+                default="voice",
+                choices=tuple(_FX_FORMATS),
+                help="edit-buffer format (default: voice)",
+            )
+        fp.add_argument("--effect", type=int, default=1, choices=(1, 2))
+        fp.add_argument("--param", type=int, default=None, help="one logical 1-8")
+        fp.add_argument("--map", default=None, metavar="PATH")
+
+    sp = sub.add_parser("set-fx", help="set one measured effect slot (needs a backup)")
+    ssub = sp.add_subparsers(dest="set_fx_command", required=True)
+    for name in ("stored", "edit"):
+        fp = ssub.add_parser(name, help=f"set one {name} effect slot")
+        if name == "stored":
+            fp.add_argument("bank")
+            fp.add_argument("slot", type=int)
+        else:
+            fp.add_argument(
+                "format",
+                nargs="?",
+                default="voice",
+                choices=tuple(_FX_FORMATS),
+                help="edit-buffer format (default: voice)",
+            )
+        fp.add_argument("effect", type=int, choices=(1, 2))
+        fp.add_argument("param", type=int, metavar="LOGICAL")
+        fp.add_argument("value", type=int, metavar="RAW")
+        fp.add_argument("--map", default=None, metavar="PATH")
+        fp.add_argument(
+            "--safety",
+            default=None,
+            metavar="DIR",
+            help="where to put the pre-edit safety backup",
+        )
+
+    sp = sub.add_parser("pctable", help="show the program-change table")
+    sp.add_argument("--bank", default="setup", help="bank id (default: setup)")
+    sp.add_argument("--program", type=int, default=None, help="one program 0-127")
+
+    sp = sub.add_parser("set-pctable", help="set one PC-table entry (needs a backup)")
+    sp.add_argument("program", type=int)
+    sp.add_argument("bank_value", type=int, metavar="BANK")
+    sp.add_argument("source_program", type=int, metavar="PROGRAM")
+    sp.add_argument(
+        "--safety",
+        default=None,
+        metavar="DIR",
+        help="where to put the pre-edit safety backup",
+    )
+
+    sp = sub.add_parser("switch", help="press or release a panel switch")
+    sp.add_argument("switch", nargs="?", default=None)
+    sp.add_argument("--off", action="store_true", help="release instead of press")
+    sp.add_argument("--list", action="store_true", help="list the switches (no unit)")
+
+
 def _add_edit_parsers(sub: argparse._SubParsersAction) -> None:
     _add_voice_drum_parsers(sub)
     _add_group_parsers(sub)
+    _add_fx_parsers(sub)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1070,15 +1534,15 @@ def main(argv: list[str] | None = None) -> int:
 
     handler = _COMMANDS[args.command]
     try:
+        if _is_offline(args):
+            handler(None, args)
+            return 0
         if args.command in _WRITE_COMMANDS:
             _require_write(args, args.command)
         if args.command in _CONFIRM_COMMANDS and not args.yes:
             raise CliError(
                 f"{args.command} changes the unit; pass --yes to confirm", code=2
             )
-        if _is_offline(args):
-            handler(None, args)
-            return 0
         device = _connect(args)
         try:
             handler(device, args)

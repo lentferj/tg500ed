@@ -662,9 +662,9 @@ def test_unknown_verb_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
 def test_a_later_card_verb_is_refused_by_name(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert cli.main(["fx", "int1-voices:0"]) == 2
+    assert cli.main(["import", "int1-voices:0"]) == 2
 
-    assert "fx: not implemented in this card" in capsys.readouterr().err
+    assert "import: not implemented in this card" in capsys.readouterr().err
 
 
 def test_no_command_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
