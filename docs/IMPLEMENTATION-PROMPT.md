@@ -725,3 +725,11 @@ use the ladder, fix the test, or record the gap.
   `opencode-go/beam-contributor`. `bind_groups` plus `PERF_BINDINGS` (0..4),
   `MULTI_BINDINGS` (0..16) and `DRUM_BINDINGS` (0, 36..84); 111 focused tests, 509
   total. ruff/format/mypy clean. Status: done.
+- 2026-12-03 — T13 bank map and profiles: model `opencode-go/deepseek-v4.1-flash`.
+  TG500 voice/drum, performance, multi, setup, ROM and card banks; E2 bank-select values
+  (multi is decimal 16, not 0x86); one drum at memory number 63 per bank; SY85 read-only
+  profile (4×64 voices, 2×64 performances, 10 song multis) selected from `0065SY`.
+  Orchestrator fix before the card: the T10–T12 tree was not typecheck-clean (bytearray
+  and `int | None` findings, plus a vulture hit in the voice cycle test); commit
+  `d7bf426`. 22 focused tests, 531 total; `make check` green. Commit `8c895fc`.
+  Status: done.
