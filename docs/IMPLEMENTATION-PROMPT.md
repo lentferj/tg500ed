@@ -784,3 +784,17 @@ use the ladder, fix the test, or record the gap.
   duplicate groups, display names, transaction); v1 adopter files migrate through the
   shared open path with the bound codec, while newer or foreign files are refused.
   129 focused tests, 777 total; `make check` green. Commit `e1a8851`. Status: done.
+- 2026-12-03 — T20 import pipeline: model `opencode-go/deepseek-v4.1-flash`.
+  `importer.py` turns a user's file into `SourceRecord`s without opening a port or writing
+  anything. Detection is by content, never extension: `MThd` is an SMF, an `F0` anywhere is a
+  SysEx stream, and anything else is a bare record file. The SysEx path reuses
+  `messages.split_sysex` and `dumps.parse_dump`, skipping foreign manufacturer frames but
+  refusing a malformed TG500 bulk frame by name. The SMF reader honours chunk lengths and
+  variable-length quantities, tracks running status, joins a split `F0`/`F7` dump, and accepts
+  an escaped `F7` carrying a whole message; an open or doubly started SysEx is refused rather
+  than imported partially. Raw files are read only at the five verified E2 widths, with
+  ambiguity refused. Named errors (`ImportFormatError`, `ImportChecksumError`) derive from
+  `ImportSourceError`/`ValueError`; a wrong width, unknown format or bad checksum is never
+  silently dropped. Synthetic fixtures use invented names and `.bin` suffixes so the
+  gitignored `*.syx`/`*.mid` patterns cannot hide them. 45 focused tests, 822 total;
+  `make check` green. Commit `982f535`. Status: done.
