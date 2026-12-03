@@ -34,7 +34,17 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from tg500 import backup, banks, catalog, config, dumps, importer, livenames, model
+from tg500 import (
+    backup,
+    banks,
+    catalog,
+    config,
+    dumps,
+    importer,
+    livenames,
+    model,
+    params,
+)
 from tg500.bridge import (
     Bridge,
     DeviceError,
@@ -275,6 +285,9 @@ _READ_BANKS = {
     "setup": ("setup", banks.Kind.SETUP),
 }
 
+#: The setup table has one group, so :func:`model.bind_table` is enough.
+_SETUP_BINDINGS = model.bind_table(params.SETUP)
+
 
 def _default_backup_dir(prefix: str = "") -> Path:
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
@@ -437,20 +450,18 @@ def _cmd_restore(device: Bridge, args: argparse.Namespace) -> None:
 # --- voice and drum editing --------------------------------------------------
 
 
-def _editable_bank(args: argparse.Namespace, kind: str, slot: int) -> banks.Bank:
-    """The writable, directly readable bank a stored-record edit can address."""
+def _stored_bank(args: argparse.Namespace, kind: str, slot: int) -> banks.Bank:
+    """The directly readable bank a stored-record command can address."""
     bank = _bank(args, args.bank)
     if bank.kind != kind:
         raise CliError(f"{bank.label} holds {bank.kind}, not {kind}", code=2)
     if not bank.present:
         raise CliError(f"{bank.label} is not present", code=2)
-    if not _profile(args).writes_allowed:
-        raise CliError(f"writes are disabled for profile {_profile(args).name}", code=2)
-    if bank.rom or not bank.writable:
+    if bank.rom:
         raise CliError(f"{bank.label} is read only", code=2)
     if bank.memory_type is None or not bank.direct_read:  # pragma: no cover
-        # No present writable TG500 bank lacks a direct read; ROM and absent
-        # banks were refused above with their own messages.
+        # No present non-ROM bank lacks a direct read; absent and ROM banks
+        # were refused above with their own messages.
         raise CliError(f"{bank.label} cannot be read directly", code=2)
     if not 0 <= slot < bank.count:
         raise CliError(
@@ -458,6 +469,16 @@ def _editable_bank(args: argparse.Namespace, kind: str, slot: int) -> banks.Bank
             f"0..{bank.count - 1}",
             code=2,
         )
+    return bank
+
+
+def _editable_bank(args: argparse.Namespace, kind: str, slot: int) -> banks.Bank:
+    """The writable, directly readable bank a stored-record edit can address."""
+    bank = _stored_bank(args, kind, slot)
+    if not _profile(args).writes_allowed:
+        raise CliError(f"writes are disabled for profile {_profile(args).name}", code=2)
+    if not bank.writable:  # pragma: no cover - every profile bank is covered
+        raise CliError(f"{bank.label} is read only", code=2)
     return bank
 
 
@@ -531,8 +552,46 @@ def _cmd_select(device: Bridge, args: argparse.Namespace) -> None:
     )
 
 
+def _group(
+    groups: dict[int, model.BindingTable],
+    value: int | None,
+    what: str,
+) -> tuple[int, model.BindingTable]:
+    """One sub-group table, with ``0`` (the common block) as the default."""
+    key = 0 if value is None else value
+    table = groups.get(key)
+    if table is None:
+        raise CliError(
+            f"{what} must be one of {', '.join(map(str, groups))}",
+            code=2,
+        )
+    return key, table
+
+
+def _show_group(  # noqa: PLR0913, PLR0917 -- one argument per display choice
+    device: Bridge,
+    args: argparse.Namespace,
+    bank: banks.Bank,
+    groups: dict[int, model.BindingTable],
+    value: int | None,
+    what: str,
+    word: str,
+    slot: int,
+    *,
+    show_slot: bool = True,
+) -> None:
+    """Read one stored record and print one of its sub-group tables."""
+    group, table = _group(groups, value, what)
+    record = _read_slot(device, bank, slot)
+    prefix = f"{bank.label} {slot:03d}" if show_slot else bank.label
+    where = "common" if group == 0 else f"{word} {group}"
+    print(f"{prefix}: {record.name} ({where})")
+    rows = _parameter_rows(table, record.data, args.param)
+    print(render.table(["#", "key", "name", "value", "range"], rows))
+
+
 def _cmd_params(device: Bridge, args: argparse.Namespace) -> None:
-    bank = _editable_bank(args, banks.Kind.VOICE, args.slot)
+    bank = _stored_bank(args, banks.Kind.VOICE, args.slot)
     record = _read_slot(device, bank, args.slot)
     print(f"{bank.label} {args.slot:03d}: {record.name}")
     rows = _parameter_rows(model.VOICE_BINDINGS, record.data, args.param)
@@ -540,18 +599,53 @@ def _cmd_params(device: Bridge, args: argparse.Namespace) -> None:
 
 
 def _cmd_drum(device: Bridge, args: argparse.Namespace) -> None:
-    bank = _editable_bank(args, banks.Kind.DRUM, 0)
-    subgroup = 0 if args.key is None else args.key
-    table = model.DRUM_BINDINGS.get(subgroup)
-    if table is None:
-        raise CliError(
-            f"drum key must be one of {', '.join(map(str, model.DRUM_BINDINGS))}",
-            code=2,
-        )
+    bank = _stored_bank(args, banks.Kind.DRUM, 0)
+    _show_group(
+        device,
+        args,
+        bank,
+        model.DRUM_BINDINGS,
+        args.key,
+        "drum key",
+        "key",
+        0,
+        show_slot=False,
+    )
+
+
+def _cmd_multi(device: Bridge, args: argparse.Namespace) -> None:
+    bank = _stored_bank(args, banks.Kind.MULTI, args.slot)
+    _show_group(
+        device,
+        args,
+        bank,
+        model.MULTI_BINDINGS,
+        args.part,
+        "multi part",
+        "part",
+        args.slot,
+    )
+
+
+def _cmd_perf(device: Bridge, args: argparse.Namespace) -> None:
+    bank = _stored_bank(args, banks.Kind.PERFORMANCE, args.slot)
+    _show_group(
+        device,
+        args,
+        bank,
+        model.PERF_BINDINGS,
+        args.layer,
+        "performance layer",
+        "layer",
+        args.slot,
+    )
+
+
+def _cmd_setup(device: Bridge, args: argparse.Namespace) -> None:
+    bank = _stored_bank(args, banks.Kind.SETUP, 0)
     record = _read_slot(device, bank, 0)
-    where = "common" if args.key is None else f"key {args.key}"
-    print(f"{bank.label}: {record.name} ({where})")
-    rows = _parameter_rows(table, record.data, args.param)
+    print(f"{bank.label}: {record.name}")
+    rows = _parameter_rows(_SETUP_BINDINGS, record.data, args.param)
     print(render.table(["#", "key", "name", "value", "range"], rows))
 
 
@@ -568,40 +662,15 @@ def _safety_dir(args: argparse.Namespace, prefix: str) -> Path:
     return Path(args.safety) if args.safety else _default_backup_dir(prefix)
 
 
-def _cmd_set(device: Bridge, args: argparse.Namespace) -> None:
-    bank = _editable_bank(args, banks.Kind.VOICE, args.slot)
-    binding = _binding(model.VOICE_BINDINGS, args.param)
-    record = _read_slot(device, bank, args.slot)
-    try:
-        before = binding.get(record.data)
-        data = model.VOICE_BINDINGS.set(record.data, binding.key, args.value)
-    except ValueError as exc:
-        raise CliError(str(exc), code=2) from None
-    destination = _safety_dir(args, "pre-edit-")
-    print(
-        f"about to set {bank.label} {args.slot:03d} {binding.key} "
-        f"from {before} to {args.value}; the current memory goes to {destination}"
-    )
-    safety = _safety_gate(device, destination)
-    WriteSession(device).write(
-        replace(record, data=data), action=f"set {binding.key} on {bank.label}"
-    )
-    print(
-        f"set {binding.key} to {args.value} on {bank.label} {args.slot:03d}; "
-        f"safety backup at {safety.directory}"
-    )
-
-
-def _cmd_set_drum(device: Bridge, args: argparse.Namespace) -> None:
-    bank = _editable_bank(args, banks.Kind.DRUM, 0)
-    table = model.DRUM_BINDINGS.get(args.key)
-    if table is None:
-        raise CliError(
-            f"drum key must be one of {', '.join(map(str, model.DRUM_BINDINGS))}",
-            code=2,
-        )
-    binding = _binding(table, args.param)
-    record = _read_slot(device, bank, 0)
+def _commit_edit(  # noqa: PLR0913, PLR0917 -- the edit context is the signature
+    device: Bridge,
+    args: argparse.Namespace,
+    record: dumps.Record,
+    table: model.BindingTable,
+    binding: model.Binding,
+    where: str,
+) -> None:
+    """Validate, take a full safety backup, then write and read back."""
     try:
         before = binding.get(record.data)
         data = table.set(record.data, binding.key, args.value)
@@ -609,18 +678,72 @@ def _cmd_set_drum(device: Bridge, args: argparse.Namespace) -> None:
         raise CliError(str(exc), code=2) from None
     destination = _safety_dir(args, "pre-edit-")
     print(
-        f"about to set drum key {args.key} {binding.key} "
+        f"about to set {where} {binding.key} "
         f"from {before} to {args.value}; the current memory goes to {destination}"
     )
     safety = _safety_gate(device, destination)
     WriteSession(device).write(
-        replace(record, data=data),
-        action=f"set drum key {args.key} {binding.key}",
+        replace(record, data=data), action=f"set {where} {binding.key}"
     )
     print(
-        f"set drum key {args.key} {binding.key} to {args.value}; "
+        f"set {where} {binding.key} to {args.value}; "
         f"safety backup at {safety.directory}"
     )
+
+
+def _cmd_set(device: Bridge, args: argparse.Namespace) -> None:
+    bank = _editable_bank(args, banks.Kind.VOICE, args.slot)
+    binding = _binding(model.VOICE_BINDINGS, args.param)
+    record = _read_slot(device, bank, args.slot)
+    _commit_edit(
+        device,
+        args,
+        record,
+        model.VOICE_BINDINGS,
+        binding,
+        f"{bank.label} {args.slot:03d}",
+    )
+
+
+def _cmd_set_drum(device: Bridge, args: argparse.Namespace) -> None:
+    bank = _editable_bank(args, banks.Kind.DRUM, 0)
+    group, table = _group(model.DRUM_BINDINGS, args.key, "drum key")
+    binding = _binding(table, args.param)
+    record = _read_slot(device, bank, 0)
+    _commit_edit(device, args, record, table, binding, f"drum key {group}")
+
+
+def _cmd_set_multi(device: Bridge, args: argparse.Namespace) -> None:
+    bank = _editable_bank(args, banks.Kind.MULTI, args.slot)
+    group, table = _group(model.MULTI_BINDINGS, args.part, "multi part")
+    binding = _binding(table, args.param)
+    record = _read_slot(device, bank, args.slot)
+    where = (
+        f"{bank.label} {args.slot:03d} common"
+        if group == 0
+        else f"{bank.label} {args.slot:03d} part {group}"
+    )
+    _commit_edit(device, args, record, table, binding, where)
+
+
+def _cmd_set_perf(device: Bridge, args: argparse.Namespace) -> None:
+    bank = _editable_bank(args, banks.Kind.PERFORMANCE, args.slot)
+    group, table = _group(model.PERF_BINDINGS, args.layer, "performance layer")
+    binding = _binding(table, args.param)
+    record = _read_slot(device, bank, args.slot)
+    where = (
+        f"{bank.label} {args.slot:03d} common"
+        if group == 0
+        else f"{bank.label} {args.slot:03d} layer {group}"
+    )
+    _commit_edit(device, args, record, table, binding, where)
+
+
+def _cmd_set_setup(device: Bridge, args: argparse.Namespace) -> None:
+    bank = _editable_bank(args, banks.Kind.SETUP, 0)
+    binding = _binding(_SETUP_BINDINGS, args.param)
+    record = _read_slot(device, bank, 0)
+    _commit_edit(device, args, record, _SETUP_BINDINGS, binding, bank.label)
 
 
 # --- connection --------------------------------------------------------------
@@ -659,13 +782,26 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "set": _cmd_set,
     "drum": _cmd_drum,
     "set-drum": _cmd_set_drum,
+    "multi": _cmd_multi,
+    "set-multi": _cmd_set_multi,
+    "perf": _cmd_perf,
+    "set-perf": _cmd_set_perf,
+    "setup": _cmd_setup,
+    "set-setup": _cmd_set_setup,
 }
 
 #: Commands that read local data and must not connect at all.
 _OFFLINE = {"ports", "banks", "list", "find"}
 
 #: Commands that change the unit and need both gate flags before connecting.
-_WRITE_COMMANDS = {"restore", "set", "set-drum"}
+_WRITE_COMMANDS = {
+    "restore",
+    "set",
+    "set-drum",
+    "set-multi",
+    "set-perf",
+    "set-setup",
+}
 
 #: Commands that change what plays but not stored memory; they need ``--yes``.
 _CONFIRM_COMMANDS = {"select"}
@@ -707,7 +843,7 @@ def _command_token(args_list: list[str]) -> str | None:
 # --- parser ------------------------------------------------------------------
 
 
-def _add_edit_parsers(sub: argparse._SubParsersAction) -> None:
+def _add_voice_drum_parsers(sub: argparse._SubParsersAction) -> None:
     sp = sub.add_parser("select", help="select a program ON THE UNIT (needs --yes)")
     sp.add_argument("bank")
     sp.add_argument("slot", type=int)
@@ -747,6 +883,80 @@ def _add_edit_parsers(sub: argparse._SubParsersAction) -> None:
         metavar="DIR",
         help="where to put the pre-edit safety backup",
     )
+
+
+def _add_group_parsers(sub: argparse._SubParsersAction) -> None:
+    sp = sub.add_parser("multi", help="show one stored multi's parameters")
+    sp.add_argument("bank")
+    sp.add_argument("slot", type=int)
+    sp.add_argument(
+        "--part", type=int, default=None, help="part 1-16 (default: the common block)"
+    )
+    sp.add_argument("--param", default=None, metavar="KEY", help="one key or number")
+
+    sp = sub.add_parser(
+        "set-multi", help="set one stored multi parameter (needs a backup)"
+    )
+    sp.add_argument("bank")
+    sp.add_argument("slot", type=int)
+    sp.add_argument(
+        "--part", type=int, default=None, help="part 1-16 (default: the common block)"
+    )
+    sp.add_argument("param", metavar="KEY")
+    sp.add_argument("value", type=int)
+    sp.add_argument(
+        "--safety",
+        default=None,
+        metavar="DIR",
+        help="where to put the pre-edit safety backup",
+    )
+
+    sp = sub.add_parser("perf", help="show one stored performance's parameters")
+    sp.add_argument("bank")
+    sp.add_argument("slot", type=int)
+    sp.add_argument(
+        "--layer", type=int, default=None, help="layer 1-4 (default: the common block)"
+    )
+    sp.add_argument("--param", default=None, metavar="KEY", help="one key or number")
+
+    sp = sub.add_parser(
+        "set-perf", help="set one stored performance parameter (needs a backup)"
+    )
+    sp.add_argument("bank")
+    sp.add_argument("slot", type=int)
+    sp.add_argument(
+        "--layer", type=int, default=None, help="layer 1-4 (default: the common block)"
+    )
+    sp.add_argument("param", metavar="KEY")
+    sp.add_argument("value", type=int)
+    sp.add_argument(
+        "--safety",
+        default=None,
+        metavar="DIR",
+        help="where to put the pre-edit safety backup",
+    )
+
+    sp = sub.add_parser("setup", help="show the stored setup's parameters")
+    sp.add_argument("bank")
+    sp.add_argument("--param", default=None, metavar="KEY", help="one key or number")
+
+    sp = sub.add_parser(
+        "set-setup", help="set one stored setup parameter (needs a backup)"
+    )
+    sp.add_argument("bank")
+    sp.add_argument("param", metavar="KEY")
+    sp.add_argument("value", type=int)
+    sp.add_argument(
+        "--safety",
+        default=None,
+        metavar="DIR",
+        help="where to put the pre-edit safety backup",
+    )
+
+
+def _add_edit_parsers(sub: argparse._SubParsersAction) -> None:
+    _add_voice_drum_parsers(sub)
+    _add_group_parsers(sub)
 
 
 def build_parser() -> argparse.ArgumentParser:
