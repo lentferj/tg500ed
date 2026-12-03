@@ -930,3 +930,7 @@ use the ladder, fix the test, or record the gap.
   needs no unit. 36 focused tests, 1032 total, `cli.py` at 100% line and branch coverage;
   ruff/format/mypy/vulture/deptry/pip-audit/detect-secrets clean. Commit `67f396b`.
   Status: done.
+
+- **T26b** (2026-12-03): implemented `tg500/initial.py` from the transcribed E1
+  initial-data charts and `init BANK SLOT [--key N]` in `tg500ed/cli.py`. Setup
+  initialization is refused. `make check` green. Commit `96d73c7`. Status: done.
