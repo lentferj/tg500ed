@@ -1,0 +1,247 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  tg500ed contributors
+#
+# This file is part of tg500ed.
+#
+# tg500ed is free software: you can redistribute it and/or modify it under the
+# terms of the GNU General Public License as published by the Free Software
+# Foundation, either version 2 of the License, or (at your option) any later
+# version.
+#
+# tg500ed is distributed in the hope that it will be useful, but WITHOUT ANY
+# WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+# details.
+
+"""The codec's kind table, name decoding, masks and fingerprints.
+
+The codec is the project's half of :mod:`vinsynlib.syxdb`: it names the four
+TG500 sound kinds, decodes the eight-byte name at E2's bulk 73..80 and masks
+exactly that field, so a rename is not a new sound. Every width and every
+offset is derived from :mod:`tg500.dumps`; these tests prove the delegation,
+walk every masked bit, and show that a change inside the name is invisible to
+the sound digest while a change outside it is not.
+
+No real data directory, hardware or MIDI is touched.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tg500 import dumps
+from tg500.codec import KINDS, Tg500Codec
+from vinsynlib.syxdb import extra_digest, masked_sound, sound_digest, tier
+
+#: Every kind the codec declares, in E2's appended Table 1 order.
+ALL_KINDS = ("voice", "drum", "performance", "multi")
+
+
+def width(kind: str) -> int:
+    """The declared payload width for ``kind``, from the dump table."""
+    for candidate, length in dumps.FORMATS.values():
+        if candidate == kind and length is not None:
+            return length
+    raise AssertionError(f"no width for {kind!r}")
+
+
+def record(kind: str, name: str = "GlassPad") -> bytes:
+    """A synthetic record of ``kind`` carrying an invented encoded name."""
+    data = bytearray((index * 7 + 3) & 0x7F for index in range(width(kind)))
+    data[dumps.NAME_SLICE] = dumps.encode_name(name)
+    return bytes(data)
+
+
+def renamed(record_bytes: bytes) -> bytes:
+    """The same record under a different eight-character name."""
+    data = bytearray(record_bytes)
+    data[dumps.NAME_SLICE] = dumps.encode_name("Renamed")
+    return bytes(data)
+
+
+def flipped(record_bytes: bytes, index: int) -> bytes:
+    """The same record with one bit toggled in byte ``index``."""
+    data = bytearray(record_bytes)
+    data[index] ^= 0x01
+    return bytes(data)
+
+
+def mask_bytes() -> set[int]:
+    """The byte indexes the name mask covers."""
+    return set(range(dumps.NAME_OFFSET, dumps.NAME_OFFSET + dumps.NAME_LENGTH))
+
+
+@pytest.fixture
+def codec() -> Tg500Codec:
+    return Tg500Codec()
+
+
+# --- kind vocabulary ---------------------------------------------------------
+
+
+def test_kinds_are_the_four_named_sound_groups(codec: Tg500Codec) -> None:
+    assert tuple(KINDS) == ALL_KINDS
+    assert tuple(codec.kinds) == ALL_KINDS
+
+
+def test_setup_is_not_a_library_kind(codec: Tg500Codec) -> None:
+    # A setup record is a configuration, not a sound, and E2 gives it no
+    # name row; hashing eight of its parameters as a "name" would hide real
+    # setup differences.
+    assert dumps.SETUP not in codec.kinds
+    assert dumps.FMT_SETUP in dumps.FORMATS
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_kind_width_matches_the_dump_table(codec: Tg500Codec, kind: str) -> None:
+    assert codec.kinds[kind].record_bytes == width(kind)
+    assert codec.kinds[kind].name == kind
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_every_declared_width_is_distinct(codec: Tg500Codec, kind: str) -> None:
+    # vinsynlib resolves a bare record's kind by its exact width; two kinds
+    # of one width would make that resolution ambiguous and refuse.
+    others = {codec.kinds[other].record_bytes for other in ALL_KINDS if other != kind}
+    assert codec.kinds[kind].record_bytes not in others
+
+
+# --- names -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_name_decodes_at_the_bulk_table_offset(codec: Tg500Codec, kind: str) -> None:
+    data = record(kind, "ZEBRA")
+    assert codec.name(data, kind) == "ZEBRA"
+    assert dumps.decode_name(data[dumps.NAME_SLICE]) == "ZEBRA"
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_name_keeps_leading_centring(codec: Tg500Codec, kind: str) -> None:
+    data = record(kind, "  OX")
+    assert codec.name(data, kind) == "  OX"
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_name_strips_only_trailing_spaces(codec: Tg500Codec, kind: str) -> None:
+    data = bytearray(record(kind))
+    data[dumps.NAME_SLICE] = b"AB CD   "
+    assert codec.name(bytes(data), kind) == "AB CD"
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_an_all_space_name_decodes_empty(codec: Tg500Codec, kind: str) -> None:
+    data = bytearray(record(kind))
+    data[dumps.NAME_SLICE] = b"        "
+    assert codec.name(bytes(data), kind) == ""
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_name_refuses_an_undeclared_kind(codec: Tg500Codec, kind: str) -> None:
+    with pytest.raises(ValueError, match="unknown record kind"):
+        codec.name(record(kind), "setup")
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_name_refuses_a_wrong_width(codec: Tg500Codec, kind: str) -> None:
+    with pytest.raises(ValueError, match=f"a {kind} record is {width(kind)} bytes"):
+        codec.name(record(kind)[:-1], kind)
+    with pytest.raises(ValueError, match=f"a {kind} record is {width(kind)} bytes"):
+        codec.name(record(kind) + b"\x00", kind)
+
+
+# --- the sound mask ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_mask_is_exactly_the_name_field(codec: Tg500Codec, kind: str) -> None:
+    mask = codec.sound_mask(kind)
+    assert mask.ranges == ((dumps.NAME_OFFSET * 8, dumps.NAME_LENGTH * 8),)
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_mask_bits_are_the_name_bytes(codec: Tg500Codec, kind: str) -> None:
+    expected: set[int] = set()
+    for byte in mask_bytes():
+        expected.update(range(byte * 8, byte * 8 + 8))
+    assert set(codec.sound_mask(kind).bits()) == expected
+    assert len(codec.sound_mask(kind)) == dumps.NAME_LENGTH * 8
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_mask_refuses_an_undeclared_kind(codec: Tg500Codec, kind: str) -> None:
+    with pytest.raises(ValueError, match="unknown record kind"):
+        codec.sound_mask("setup")
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_there_is_no_remap_or_fx_tier(codec: Tg500Codec, kind: str) -> None:
+    assert codec.extra_mask(kind) is None
+    assert codec.fx_bytes(record(kind), kind) is None
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_masked_sound_clears_the_name_and_nothing_else(
+    codec: Tg500Codec, kind: str
+) -> None:
+    original = record(kind)
+    masked = masked_sound(original, kind, codec)
+    assert masked[dumps.NAME_SLICE] == bytes(dumps.NAME_LENGTH)
+    for index in range(len(original)):
+        if index not in mask_bytes():
+            assert masked[index] == original[index]
+
+
+# --- fingerprints ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_a_rename_keeps_the_sound_digest(codec: Tg500Codec, kind: str) -> None:
+    original = record(kind, "Alpha")
+    same = renamed(original)
+    assert sound_digest(original, kind, codec) == sound_digest(same, kind, codec)
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_an_edit_outside_the_name_changes_the_sound_digest(
+    codec: Tg500Codec, kind: str
+) -> None:
+    original = record(kind)
+    # The byte before the name field is a real parameter for every kind.
+    assert sound_digest(original, kind, codec) != sound_digest(
+        flipped(original, dumps.NAME_OFFSET - 1), kind, codec
+    )
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_an_edit_inside_the_name_is_the_only_silent_one(
+    codec: Tg500Codec, kind: str
+) -> None:
+    original = record(kind)
+    for index in mask_bytes():
+        assert sound_digest(original, kind, codec) == sound_digest(
+            flipped(original, index), kind, codec
+        )
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_extra_digest_is_empty_without_a_remap_tier(
+    codec: Tg500Codec, kind: str
+) -> None:
+    assert extra_digest(record(kind), kind, codec) == ""
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_tier_calls_two_names_the_same_sound(codec: Tg500Codec, kind: str) -> None:
+    assert tier(record(kind, "Alpha"), record(kind, "Beta"), codec) == "full"
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_tier_refuses_two_different_sounds(codec: Tg500Codec, kind: str) -> None:
+    with pytest.raises(ValueError, match="sounds differ"):
+        tier(record(kind), flipped(record(kind), 0), codec)
+
+
+def test_tier_refuses_records_of_different_kinds(codec: Tg500Codec) -> None:
+    with pytest.raises(ValueError, match="different kinds"):
+        tier(record("voice"), record("drum"), codec)
