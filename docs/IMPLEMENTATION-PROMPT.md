@@ -860,3 +860,22 @@ use the ladder, fix the test, or record the gap.
   the key and binding before reading the record. 40 focused tests, 960 total, `cli.py`
   at 100% line and branch coverage; ruff/format/mypy/vulture/deptry/pip-audit/
   detect-secrets clean. Commit `7fec742`. Status: done.
+- 2026-12-03 — T25 performance, multi and setup editing: model
+  `opencode-go/deepseek-v4.1-flash`. `multi BANK SLOT [--part N] [--param KEY]`
+  reads one stored multi; the common block (group 0) is the default and `--part`
+  selects 1..16. `perf BANK SLOT [--layer N] [--param KEY]` mirrors it for a
+  performance common block and layers 1..4. `setup BANK [--param KEY]` reads the one
+  setup record through the 18 bound setup rows. `set-multi`, `set-perf` and
+  `set-setup` share the T24 write contract: validate the group, binding and value,
+  take a full pre-edit safety backup into `--safety` or `backups/pre-edit-<UTC
+  stamp>`, arm a `SessionGate` and write through `WriteSession` with read-back.
+  The group and binding are checked before the record is read; an invalid value is
+  refused before the backup. `_group`, `_show_group` and `_commit_edit` carry the
+  shared logic, so the T24 voice and drum handlers use the same paths. Split the
+  bank check into `_stored_bank` (readable: kind, present, not ROM, direct read,
+  slot) and `_editable_bank` (adds profile writes and a writable bank), which lets
+  the read-only `params`, `drum`, `multi`, `perf` and `setup` commands work on the
+  unverified SY85 profile while every write still refuses. The stale "later card"
+  test moved from `multi` to the still-unimplemented `fx`. 31 focused tests, 992
+  total, `cli.py` at 100% line and branch coverage; ruff/format/mypy/vulture/
+  deptry/pip-audit/detect-secrets clean. Commit `fd19d23`. Status: done.
