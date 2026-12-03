@@ -18,7 +18,7 @@ Update after every atomic task.
 
 | Card | Status | Commit | Notes |
 |---|---|---|---|
-| T26b initialize records | blocked (redo) | 96d73c7 | shallow data_min fill; untracked tests/test_initial.py red |
+| T26b initialize records | done | 98b45a6 | real chart values, kit= support; run log e96e705 |
 | T27 import/export/send/store | todo | — | |
 | T28 sysex library | todo | — | |
 | T29 render/spec/JSON | todo | — | |
@@ -62,10 +62,10 @@ Update after every atomic task.
 | T26b.5 transcribe DR GMIDI (p. 289) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-drum-gmidi.json` |
 | T26b.6 transcribe DR Efect (p. 291) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-drum-efect.json` |
 | T26b.7 transcribe initial multi (p. 293) | done | `openrouter/nvidia/nemotron-3.5-super-vl:free` | `/tmp/opencode/initial-multi.json` |
-| T26b.8 build `tg500/initial.py` from the JSON charts | in progress | `opencode-go/beam-contributor#high` | make untracked `tests/test_initial.py` green |
-| T26b.9 implement `init` command incl. `--kit` | todo | — | `tg500ed/cli.py` |
-| T26b.10 write `tests/test_cli_init.py` | todo | — | focused tests |
-| T26b.11 full gate + run log + commit | todo | — | include `tests/test_initial.py` |
+| T26b.8 build `tg500/initial.py` from the JSON charts | done | `opencode-go/beam-contributor#high` | real values set |
+| T26b.9 implement `init` command incl. `--kit` | done | `opencode-go/beam-contributor#high` | cli.py updated |
+| T26b.10 write `tests/test_cli_init.py` | done | `opencode-go/beam-contributor#high` | 2 tests |
+| T26b.11 full gate + run log + commit | done | orchestrator | make check green |
 
 ## Model ledger
 
