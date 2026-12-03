@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T37 done. Next: T38.
+- Phase: T38 done. Next: T39.
 - Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
-- Next action: T38 drum editor.
-- Last completed card: T37 (commit `dbafb5a`)
+- Next action: T39 setup editor.
+- Last completed card: T38 (commit `51a1ccb`)
 
 ## Cards
 
@@ -26,7 +26,7 @@ Update after every atomic task.
 | T35 effects editor | done | 2c4e7e6 | run log fda7dc1 |
 | T36 performance editor | done | 51f3e07 | run log bd18532 |
 | T37 multi editor | done | dbafb5a | run log b714d16 |
-| T38 drum editor | todo | — | |
+| T38 drum editor | done | 51a1ccb | run log cd2bc41 |
 | T39 setup editor | todo | — | |
 | T40 library browser | todo | — | |
 | T41 library import/capture/dedupe | todo | — | |
