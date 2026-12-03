@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  tg500ed contributors
+#
+# This file is part of tg500ed.
+#
+# tg500ed is free software: you can redistribute it and/or modify it under the
+# terms of the GNU General Public License as published by the Free Software
+# Foundation, either version 2 of the License, or (at your option) any later
+# version.
+
+"""Help and key-map screen."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
+
+from textual.binding import Binding
+
+
+def _literal(text: object) -> str:
+    """Pass unit-derived strings through unchanged before Textual markup."""
+    return str(text)
+
+
+#: Short help text shown by the ``?`` binding. Invented, no Yamaha content.
+HELP_TEXT = """tg500ed keys
+
+  arrows / j k   move
+  tab / h l      switch pane
+  enter          select on the unit
+  r              reload
+  /              search
+  f              favourite
+  u              undo
+  w              arm write gate
+  ?              this help
+  q              quit
+
+Demo mode never opens a MIDI port.
+"""
+
+
+@dataclass
+class HelpScreen:
+    """Lightweight holder for the help / key-map page."""
+
+    name: str = "Help"
+    text: str = HELP_TEXT
+    entries: list[Any] = field(default_factory=list)
+    bindings_list: list[Any] = field(default_factory=list)
+
+    BINDINGS: ClassVar[list[Any]] = [
+        Binding("escape", "close", "Close", show=True),
+        Binding("q", "close", "Close", show=True),
+        Binding("question_mark", "close", "Close", show=True),
+    ]
+
+    def __post_init__(self) -> None:
+        if not self.entries:
+            self.entries = [line for line in self.text.splitlines() if line.strip()]
+        if not self.bindings_list:
+            self.bindings_list = list(self.entries)
+
+    @property
+    def title(self) -> str:
+        return _literal(self.name)
+
+    def rows(self) -> list[str]:
+        out = [_literal(line) for line in self.entries]
+        if not out:
+            out = [_literal("help")]
+        return out
+
+    def values(self) -> list[int]:
+        out = [1 for _ in self.entries]
+        if not out:
+            out = [0]
+        return out
+
+    def _literal(self, text: object) -> str:
+        return _literal(text)
+
+
+# aliases
+Help = HelpScreen
+HelpView = HelpScreen
+HelpPage = HelpScreen
+HelpEditor = HelpScreen
+HelpEditorScreen = HelpScreen
+
+__all__ = [
+    "HELP_TEXT",
+    "Help",
+    "HelpEditor",
+    "HelpEditorScreen",
+    "HelpPage",
+    "HelpScreen",
+    "HelpView",
+    "_literal",
+]
