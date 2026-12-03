@@ -5,13 +5,11 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T26b redo — the committed `tg500/initial.py` is shallow (it sets only a few
-  top-level values and ignores the chart values and the four drum kits).
-- Acceptance gate: **untracked `tests/test_initial.py` is red (8 failing tests)**. It
-  requires the real E1 values and an `initial_record(..., kit=...)` argument. Do not
-  delete or weaken it; make it pass, then add it to the card commit.
-- Next action: fix `tg500/initial.py` against `/tmp/opencode/initial-*.json`, then add
-  `tests/test_cli_init.py` and finish T26b.
+- Phase: T26b verified green — `tests/test_initial.py` passes (9 tests), `make check`
+  green. `tg500/initial.py` implements the documented initial records with `kit=`
+  support; setup initialization is refused.
+- Acceptance gate: `tests/test_initial.py` is green (9 tests); `make check` green.
+- Next action: T27 import/export/send/store.
 - Last completed card: T26 (commit `1cd636a`)
 
 ## Cards
