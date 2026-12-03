@@ -940,3 +940,11 @@ use the ladder, fix the test, or record the gap.
 - **T26b** (2026-12-03): redo fix for 100% `cli.py` coverage — drop redundant
   default-kit branch in `_cmd_init` (initial_record already defaults). `make check`
   green. Commit `d22faa1`. Status: done.
+
+- **T27** (2026-12-03): added `import`, `export`, `send` and `store` to
+  `tg500ed/cli.py`. `import FILE` previews through `importer.read_import`; with
+  `--to BANK` it imports into a writable bank through the gate. `export OUTPUT
+  [BANK [SLOT]]` writes a `.syx` stream. `send FILE` validates and previews every
+  record, refuses ROM/absent targets, and sends through the gate. `store BANK SLOT`
+  stores the edit buffer into a writable slot through the gate. `make check` green.
+  Commit `d6d9aa2`. Status: done.
