@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-  - Phase: T43 done. Next: T44.
-- Acceptance gate: `make check` green (1061 tests).
- - Next action: T44 demo/screenshots/help.
-- Last completed card: T43 (commit `2b9b515`)
+  - Phase: T44 done. Next: H01.
+- Acceptance gate: `make check` green (1071 tests).
+ - Next action: H01 hardware inventory (orchestrator only).
+- Last completed card: T44 (commit `c3947e6`)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -34,7 +34,7 @@ Update after every atomic task.
 | T41 library import/capture/dedupe | done | 6f6ae1c | run log 718ede7 |
 | T42 library send/preview | done | 74b8a17 | run log d3db7e9 |
 | T43 backup/restore/undo UI | done | 2b9b515 | run log f968779 |
-| T44 demo/screenshots/help | todo | — | |
+| T44 demo/screenshots/help | done | c3947e6 | run log 22a7467 |
 | H01 inventory | todo | — | orchestrator only |
 | H02 app backup | todo | — | verify against 213-record manifest |
 | H03 decode verification | todo | — | |
