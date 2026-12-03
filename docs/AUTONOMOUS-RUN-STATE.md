@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T27 done; make check green. Next: T28.
+- Phase: T26b verified green (tests/test_initial.py 9 passed); T27 done. Next: T28.
 - Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
 - Next action: T28 sysex library commands.
-- Last completed card: T26b (commit `d22faa1`)
+- Last completed card: T27 (commit `d6d9aa2`)
 
 ## Cards
 
