@@ -934,3 +934,6 @@ use the ladder, fix the test, or record the gap.
 - **T26b** (2026-12-03): implemented `tg500/initial.py` from the transcribed E1
   initial-data charts and `init BANK SLOT [--key N]` in `tg500ed/cli.py`. Setup
   initialization is refused. `make check` green. Commit `96d73c7`. Status: done.
+- **T26b** (2026-12-03): redo with real chart values and `initial_record(..., kit=...)`;
+  added `tests/test_initial.py` and `tests/test_cli_init.py`. `make check` green.
+  Commit `98b45a6`. Status: done.
