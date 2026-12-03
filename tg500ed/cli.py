@@ -813,8 +813,6 @@ def _cmd_init(device: Bridge, args: argparse.Namespace) -> None:
     if kind == banks.Kind.SETUP:
         raise CliError("setup has no documented initial record", code=2)
     kit = getattr(args, "kit", None) if kind == banks.Kind.DRUM else None
-    if kind == banks.Kind.DRUM and kit is None:
-        kit = "kit"
     record = initial.initial_record(
         kind,
         mt=bank.memory_type if bank.memory_type is not None else 0,
