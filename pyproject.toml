@@ -130,3 +130,10 @@ exclude = [".venv"]
 
 [tool.deptry]
 extend_exclude = [".venv"]
+
+# Temporary, documented exception. `rich` is the TUI's rendering dependency
+# and `python-rtmidi` is the MIDI bridge's; both are declared now but their
+# first real imports land in later cards. Remove each name from this list in
+# the same change that adds its first import. See docs/QUALITY_CHECKS.md.
+[tool.deptry.per_rule_ignores]
+DEP002 = ["rich", "python-rtmidi"]

@@ -27,7 +27,13 @@ from tg500ed.ui.legend import Legend
 def test_every_binding_has_help() -> None:
     bindings = getattr(Tg500edApp, "BINDINGS", [])
     for binding in bindings:
-        desc = binding.description if isinstance(binding, Binding) else binding[2] if len(binding) == 3 else None
+        desc = (
+            binding.description
+            if isinstance(binding, Binding)
+            else binding[2]
+            if len(binding) == 3
+            else None
+        )
         assert desc, f"binding {binding!r} has no help string"
 
 

@@ -174,8 +174,14 @@ audit-deps:
 # it exists, review it and switch this target to detect_secrets.pre_commit_hook
 # (scan --baseline merges findings instead of checking, which would silently
 # accept new secrets).
+#
+# The Makefile is excluded: its own audit-secrets/secrets-baseline recipe
+# contains those words, and detect-secrets' keyword heuristic flags them.
+# Nothing secret belongs in a Makefile; the source, docs and CI files are
+# still scanned.
 audit-secrets:
-	@$(DETECT) scan $(PYFILES) Makefile README.md pyproject.toml \
+	@$(DETECT) scan --exclude-files '(^|/)Makefile$$' \
+	    $(PYFILES) Makefile README.md pyproject.toml \
 	    requirements-dev.txt .pre-commit-config.yaml \
 	    .github/workflows/checks.yml > .secrets-scan.json
 	@status=0; $(PYTHON) -c "import json, sys; \

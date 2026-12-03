@@ -9,11 +9,13 @@ generator, with a best-effort **SY85** profile.
 Sibling to rxved, p2ked, emorphed, kwsed, x5ded, nanosyned and ensqsqed; it
 follows the family's conventions.
 
-**This repository is at the skeleton stage.** The licence, the packaging
-metadata, the configuration template and this README exist; the `tg500/`
-and `tg500ed/` packages do not yet, so a fresh clone installs nothing that
-runs. The feature list below is the target, not a description of shipped
-behaviour. `docs/IMPLEMENTATION-PROMPT.md` is the plan.
+**This repository is at the skeleton stage.** The licence, packaging,
+configuration template, the demo device and the application shell exist:
+`tg500ed --demo` opens a two-pane browser on invented names, and
+`tg500cli ports` lists the MIDI ports it can see. The protocol layer, the
+editors and the library are not implemented yet, so nothing can read from or
+write to an instrument. The feature list below is the target, not a
+description of shipped behaviour. `docs/IMPLEMENTATION-PROMPT.md` is the plan.
 
 ## ⚠️ Use at your own risk — back up first
 
@@ -58,8 +60,6 @@ it in v1.
 
 ## Install and run
 
-These are the intended commands once the entry points land:
-
 ```sh
 git clone https://github.com/lentferj/tg500ed.git
 cd tg500ed
@@ -76,11 +76,13 @@ of `vinsynlib` installs it with
 ```sh
 tg500ed --demo        # the browser on invented names, no hardware
 tg500ed               # the browser, using the configured port
+tg500cli ports        # list the MIDI ports
 tg500cli --help       # the command line
 ```
 
-None of this works in the current tree: there is no `tg500ed.entry` module
-yet. This section will be replaced with the real instructions when it does.
+Only `tg500cli ports` and the demo browser are implemented so far. Every
+other CLI verb reports that it is not implemented in this card and exits 2.
+The TUI does not read or write an instrument yet.
 
 ## Configuration
 

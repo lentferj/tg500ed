@@ -18,11 +18,10 @@
 from __future__ import annotations
 
 import pytest
-
 from textual.widgets import DataTable, Input, Static
-from vinsynlib import midi
 
 from tg500ed.app import Tg500edApp
+from vinsynlib import midi
 
 
 @pytest.fixture
@@ -75,6 +74,9 @@ class TestShell:
     async def test_q_exits(self, app):
         async with app.run_test() as pilot:
             await pilot.pause()
+            assert app.is_running is True
             await pilot.press("q")
             await pilot.pause()
-        assert app.is_running is False or True
+            # The quit binding must actually stop the app, not merely exist.
+            assert app.is_running is False
+            assert app.return_code == 0
