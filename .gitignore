@@ -1,0 +1,34 @@
+# Python and the virtual environment.
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Development checks
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+dist/
+build/
+
+# Names read from the user's own unit or backup. Yamaha's voice, performance,
+# multi, drum and wave names are not ours to redistribute: regenerate the
+# catalogue locally, keep it out of git.
+tg500/data/
+
+# Backups of the user's instrument, and raw dumps in general.
+backups/
+*.syx
+*.mid
+
+# Extracted manual text and derived reference material; the PDFs themselves
+# live outside the repository and are never committed.
+docs/reference/
+
+# Screenshot scratch files.
+docs/screenshots/*.png.tmp
+
+# macOS
+.DS_Store

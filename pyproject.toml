@@ -1,0 +1,131 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tg500ed"
+version = "0.1.0"
+description = "A terminal browser, editor and librarian for the Yamaha TG500"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "GPL-2.0-or-later" }
+dependencies = [
+    "textual>=0.40",
+    "rich>=13",
+    "python-rtmidi>=1.4",
+    # vinsynlib's sysex-db modules are unreleased; pinned to the adoption
+    # branch until the library releases, then this reverts to a version
+    # constraint.
+    "vinsynlib @ git+ssh://git@github.com/lentferj/vinsynlib.git@sysex-db-lib-adopt",
+]
+
+[project.scripts]
+tg500ed = "tg500ed.entry:app"
+tg500cli = "tg500ed.entry:cli"
+
+[tool.setuptools.packages.find]
+include = ["tg500*", "tg500ed*"]
+
+# --- pytest and coverage ----------------------------------------------------
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+# term-missing shows which lines are untested. No fail-under yet: the project
+# has no agreed floor, and inventing one here would be a claim about coverage
+# that nothing here has measured.
+addopts = "--cov=tg500 --cov=tg500ed --cov-report=term-missing"
+
+[tool.coverage.run]
+branch = true
+source = ["tg500", "tg500ed"]
+
+[tool.coverage.report]
+show_missing = true
+# No fail_under yet: the point of this pass is to start measuring, not to set
+# a gate. Add fail_under once the number is understood.
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+]
+
+# --- ruff: linting and formatting (replaces flake8/isort/black/pyupgrade) ---
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+# tg500/data/ holds the generated name catalogue and is gitignored.
+extend-exclude = ["tg500/data"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "S",    # bandit
+    "SIM",  # flake8-simplify
+    "UP",   # pyupgrade
+    "C4",   # flake8-comprehensions
+    "PL",   # pylint
+    "RUF",  # ruff-specific
+    "C901", # mccabe complexity
+]
+ignore = [
+    # This codebase is full of protocol constants -- 0x29, 0x7F, 206, 288 --
+    # and comparing against a literal is how the wire format is written
+    # down. Naming all of them would obscure the thing being documented.
+    "PLR2004",
+    # Imports inside functions are deliberate: the CLI and the app defer
+    # textual and rtmidi so the offline subcommands and the tests do not pay
+    # for importing a TUI framework.
+    "PLC0415",
+    # Best-effort teardown on the MIDI path: a close_port that raises during
+    # cleanup must not mask the error that got us there.
+    "S110",
+    "S112",
+    # contextlib.suppress is not this codebase's idiom, and the explicit
+    # try/except carries a comment saying why in each case.
+    "SIM105",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.isort]
+# vinsynlib is a sibling checkout, not a published package, so ruff cannot
+# tell it from third-party. Saying so keeps this project's own imports in
+# one block instead of splitting the family's code away from them.
+known-first-party = ["tg500", "tg500ed", "vinsynlib"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests are allowed to assert; application code is not.
+"tests/*" = ["S101"]
+
+# --- mypy: non-strict by default --------------------------------------------
+# Nothing here was written for mypy, so `strict` is not the bar. The bar is
+# that `make typecheck` is clean, and new modules are welcome to opt in.
+
+[tool.mypy]
+python_version = "3.11"
+files = ["tg500", "tg500ed", "tests"]
+ignore_missing_imports = true
+warn_unused_configs = true
+warn_redundant_casts = true
+no_implicit_optional = true
+show_error_codes = true
+exclude = ['^tg500/data/']
+
+# --- vulture: dead code ------------------------------------------------------
+
+# NOTE: vulture's pyproject keys use underscores, not hyphens, and an
+# unrecognised key is a hard error (exit 2), not a warning.
+[tool.vulture]
+min_confidence = 80
+paths = ["tg500", "tg500ed", "tests"]
+exclude = [".venv"]
+
+# --- deptry: dependency hygiene ---------------------------------------------
+
+[tool.deptry]
+extend_exclude = [".venv"]

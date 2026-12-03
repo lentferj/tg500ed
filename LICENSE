@@ -1,0 +1,64 @@
+tg500ed — Terminal browser, editor and librarian for the Yamaha TG500
+Copyright (C) 2026  tg500ed contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+The full, verbatim text of the GNU General Public License version 2 is in
+the file COPYING alongside this one. This file records only the project's
+copyright notice and its third-party attributions.
+
+-------------------------------------------------------------------------------
+Third-party references and their licenses
+-------------------------------------------------------------------------------
+
+tg500/messages.py, tg500/dumps.py, tg500/bridge.py
+  The System Exclusive frame layout, Yamaha's manufacturer ID, the TG500
+  model ID, the function codes, the bulk formats, the checksum rule and
+  the record sizes are transcribed as data, and in part derived, from:
+
+    Yamaha TG500 MIDI Data Format, Yamaha Corporation
+    Yamaha TG500 Owner's Manual, Yamaha Corporation
+    System Exclusive dumps produced by the instrument itself
+
+tg500/params.py
+  The parameter tables -- bulk and parameter numbers, bit widths, offsets,
+  ranges and display ranges -- are transcribed as data from:
+
+    Yamaha TG500 MIDI Data Format, Yamaha Corporation
+    Yamaha SY85 MIDI Data Format, Yamaha Corporation (SY85 differences)
+
+tg500/banks.py
+  The bank model, memory numbers and play modes are transcribed as data
+  from:
+
+    Yamaha TG500 Owner's Manual, Yamaha Corporation
+    Yamaha SY85 Owner's Manual, Yamaha Corporation (SY85 profile)
+
+  Facts and interface data, transcribed for interoperability. None of
+  those documents is redistributed here, and no extract from them is
+  committed.
+
+-------------------------------------------------------------------------------
+Not affiliated with Yamaha
+-------------------------------------------------------------------------------
+
+tg500ed is an independent project. It is not endorsed by, sponsored by,
+affiliated with or supported by Yamaha Corporation. "Yamaha", "TG500" and
+"SY85" are trademarks of Yamaha Corporation, used here only to say which
+instrument this program talks to.
+
+No code, data, protocol notes, preset catalogue or fixture from the
+brosilio/tg500 project is used, copied or paraphrased here. The protocol
+work rests on Yamaha's published manuals and on measurements taken on the
+author's own instrument; see DISCLAIMER.md.
