@@ -28,6 +28,8 @@ from textual.widgets import DataTable, Footer, Header, Input, Static
 
 from tg500 import config
 from tg500ed.demo import DemoDevice
+from tg500ed.screens.backup import BackupScreen
+from tg500ed.screens.undo import UndoScreen
 from tg500ed.ui.legend import Legend
 
 __all__ = ["KEY_HINTS", "Tg500edApp", "main"]
@@ -134,6 +136,13 @@ class Tg500edApp(App):
         self.banks: list[_Bank] = _demo_banks()
         self.current_bank_index = 0
         self.search_query = ""
+        self.gate = None
+        self.session = None
+        self.backup = None
+        self.backup_screen = BackupScreen(
+            backup=self.backup, session=self.session, gate=self.gate
+        )
+        self.undo_screen = UndoScreen(session=self.session)
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -283,12 +292,18 @@ class Tg500edApp(App):
             self._update_detail_for_cursor(row)
 
     def action_undo(self) -> None:
-        # Undo lands with the gate work; keep the binding harmless for now.
-        return None
+        # The undo log is owned by the shared session; keep the binding safe
+        # when no session is attached (demo mode).
+        if self.session is not None:
+            UndoScreen(session=self.session).undo()
 
     def action_arm_write(self) -> None:
         # Write arming is wired through the shared gate in later cards.
-        return None
+        if self.gate is not None and self.backup is not None:
+            try:
+                self.gate.arm(self.backup)
+            except Exception:
+                pass
 
     def action_focus_search(self) -> None:
         self.query_one("#search", Input).focus()
