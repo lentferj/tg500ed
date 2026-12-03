@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  tg500ed contributors
+#
+# tg500ed development checks.
+#
+# Install with:  pre-commit install
+# Or run everything:  make check
+#
+# The hook revs are pinned to released tags. pre-commit builds its own
+# environments from these, so they are intentionally independent of the
+# versions pinned in requirements-dev.txt; a hook that disagrees with
+# `make check` shows up as a disagreement rather than as silence.
+#
+# shellcheck and shfmt are deliberately absent: this repository contains no
+# shell scripts, so those hooks would never fire. Add them alongside the first
+# .sh file rather than leaving them idle.
+
+minimum_pre_commit_version: "4.0.0"
+
+repos:
+  # --- ruff: linting and formatting -----------------------------------------
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.10
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+        files: ^(tg500|tg500ed|tools|tests|quality)/
+      # ruff-format rewrites and fails when it changed anything, which is the
+      # same gate as `ruff format --check` in make lint.
+      - id: ruff-format
+        files: ^(tg500|tg500ed|tools|tests|quality)/
+
+  # --- secrets ---------------------------------------------------------------
+  # detect-secrets' hook takes an optional --baseline. No baseline is
+  # committed yet, so the hook scans the staged files fresh and fails on any
+  # finding; add --baseline .secrets.baseline once `make secrets-baseline` has
+  # been reviewed and committed.
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        exclude: ^(\.venv|tg500/data)/

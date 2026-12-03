@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  tg500ed contributors
+#
+# tg500ed's checks on every platform and interpreter the project claims to
+# support. The matrix is deliberately small: three operating systems and the
+# two Python versions in requires-python, six jobs, one shared entry point
+# (`make check`) so CI and developers cannot drift apart.
+
+name: checks
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.os }} · py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+
+      # GitHub's Windows images do not ship GNU make, and `make check` is the
+      # one entry point CI and developers share. The Makefile's recipes are
+      # POSIX sh, so SHELL points at Git Bash on Windows.
+      - name: Install make (Windows)
+        if: runner.os == 'Windows'
+        run: choco install make --no-progress -y
+
+      - name: Point make at a POSIX shell (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "SHELL=C:/Program Files/Git/usr/bin/bash.exe" >> "$GITHUB_ENV"
+          make --version
+
+      # pyproject.toml pins vinsynlib to a git+ssh URL. CI has no SSH key, so
+      # the same repository is fetched anonymously over public HTTPS instead;
+      # nothing in pyproject.toml changes. If vinsynlib ever becomes private,
+      # add a deploy key or token as a repository secret and replace this
+      # rewrite with the authenticated remote -- do not commit a credential.
+      - name: Fetch vinsynlib over public HTTPS
+        shell: bash
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+
+      # python-rtmidi may be built from source; on Linux that needs ALSA's
+      # headers. macOS and Windows build against CoreMIDI and WinMM and need
+      # nothing here.
+      - name: Install ALSA headers (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
+      - name: Create the virtualenv
+        run: python -m venv .venv
+
+      - name: Install the project and the checks
+        shell: bash
+        run: make bootstrap
+
+      - name: make check
+        shell: bash
+        run: make check

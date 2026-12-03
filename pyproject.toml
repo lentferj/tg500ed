@@ -28,6 +28,7 @@ include = ["tg500*", "tg500ed*"]
 
 # --- pytest and coverage ----------------------------------------------------
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 asyncio_mode = "auto"
 # term-missing shows which lines are untested. No fail-under yet: the project
 # has no agreed floor, and inventing one here would be a claim about coverage

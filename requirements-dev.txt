@@ -1,0 +1,23 @@
+# tg500ed development toolchain -- exact pins.
+#
+# The tools are pinned so every checkout gets the same linters. Runtime
+# dependencies stay in pyproject.toml, which is the single source of truth;
+# `make bootstrap` installs this file and then the project, editable.
+#
+# Install everything with:  make bootstrap
+#
+# Only the tools are pinned here. Their transitive dependencies are left to
+# the resolver so the file stays readable and keeps working on both Python
+# 3.11 and 3.12; CI audits the resolved versions with `pip-audit --no-deps`.
+
+# --- tools ---
+deptry==0.25.1  # unused / missing / transitive dependency checks
+detect-secrets==1.5.0  # secret scanning
+mypy==2.4.0  # static type checking
+pip-audit==2.10.1  # dependency vulnerability scanning
+pre-commit==4.6.2  # git hook runner
+pytest==9.1.1  # test runner
+pytest-asyncio==1.4.0  # asyncio support for the Textual app tests
+pytest-cov==7.1.0  # coverage for pytest
+ruff==0.16.10  # linting and formatting (replaces flake8/isort/black/pyupgrade)
+vulture==2.16  # dead code detection
