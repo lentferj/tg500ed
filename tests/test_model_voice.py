@@ -254,6 +254,73 @@ class TestErrors:
             model.VOICE_BINDINGS.bindings = ()  # type: ignore[misc]
 
 
+class TestKeys:
+    def test_keys_unique_nonempty(self) -> None:
+        keys = model.VOICE_BINDINGS.keys()
+        assert len(keys) == len(model.VOICE_BINDINGS)
+        assert all(isinstance(k, str) and k for k in keys)
+        assert len(set(keys)) == len(keys)
+
+    def test_keys_deterministic(self) -> None:
+        # Re-deriving from the binding list gives the same order and values.
+        assert model.VOICE_BINDINGS.keys() == tuple(b.key for b in model.VOICE_BINDINGS)
+
+    def test_packed_duplicates_distinct_keys(self) -> None:
+        for number in (87, 89, 101, 102, 111, 114, 130, 132):
+            bindings = [b for b in model.VOICE_BINDINGS if b.param.param == number]
+            keys = [b.key for b in bindings]
+            assert len(bindings) > 1
+            assert len(set(keys)) == len(keys)
+
+    @pytest.mark.parametrize(
+        "key,value",
+        [
+            ("reverse_switch", 1),
+            ("frequency_fix_switch", 1),
+            ("range", 2),
+            ("loop_switch", 1),
+            ("rate_vel_sensitivity", 3),
+            ("lfo_speed_random_sensitivity", 2),
+            ("mode", 1),
+            ("velocity_sens_type", 1),
+            ("filter_control_source", 1),
+        ],
+    )
+    def test_packed_subfield_get_set_by_key(self, key: str, value: int) -> None:
+        data = bytearray(206)
+        out = model.VOICE_BINDINGS.set(data, key, value)
+        assert model.VOICE_BINDINGS.get(out, key) == value
+        # original unchanged
+        assert data == bytearray(206)
+
+    def test_integer_access_first_binding_string_access_intended(self) -> None:
+        # parameter number 87: first binding is wave_memory_bank
+        first = model.VOICE_BINDINGS.binding(87)
+        assert first.key == "wave_memory_bank"
+        assert model.VOICE_BINDINGS.binding("reverse_switch").param.param == 87
+        data = bytearray(206)
+        out = model.VOICE_BINDINGS.set(data, "reverse_switch", 1)
+        # integer access reads the first binding, which is unchanged
+        assert model.VOICE_BINDINGS.get(out, 87) == first.get(data)
+        # string access reads the intended sub-field
+        assert model.VOICE_BINDINGS.get(out, "reverse_switch") == 1
+
+    def test_unknown_key_refuses(self) -> None:
+        data = bytes([0] * 206)
+        for bad in ("no_such_key", 99999):
+            with pytest.raises((KeyError, ValueError)):
+                model.VOICE_BINDINGS.binding(bad)
+            with pytest.raises((KeyError, ValueError)):
+                model.VOICE_BINDINGS.get(data, bad)
+            with pytest.raises((KeyError, ValueError)):
+                model.VOICE_BINDINGS.set(data, bad, 0)
+
+    def test_by_key_lookup(self) -> None:
+        assert "reverse_switch" in model.VOICE_BINDINGS.by_key
+        binding = model.VOICE_BINDINGS.by_key["reverse_switch"]
+        assert binding.param.name == "reverse switch"
+
+
 class TestName:
     def test_decode_name_roundtrip(self) -> None:
         data = bytearray(206)

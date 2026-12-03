@@ -717,4 +717,7 @@ use the ladder, fix the test, or record the gap.
 - 2026-12-03 — T11 voice bindings: model `opencode-go/beam-contributor`. `Binding`,
   immutable `BindingTable`, `VOICE_BINDINGS`; 129 numeric bindings, 45 focused tests, 443
   total. Known limitation to fix in T11b: packed sub-fields share a parameter number, so
-  `by_number` cannot address them uniquely. Status: done (follow-up queued).
+  `by_number` cannot address them uniquely. Status: done.
+- 2026-12-03 — T11b unique keys: model `opencode-go/beam-contributor`. Every voice
+  binding now has a deterministic unique slug; packed sub-fields are addressable by key,
+  integer access keeps first-binding semantics; 60 focused tests, 458 total. Status: done.

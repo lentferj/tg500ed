@@ -66,7 +66,8 @@ integers.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 from typing import NoReturn
 
 from tg500 import dumps, params
@@ -287,6 +288,21 @@ def decode_bytes(param: params.Param, values: tuple[int, ...]) -> int:
 # ---------------------------------------------------------------------------
 
 
+class BindingKeyError(KeyError, ValueError):
+    """Raised for an unknown binding key (int or str)."""
+
+
+def _slug(name: str) -> str:
+    """Turn a parameter name into a stable, readable binding key.
+
+    Lowercases ASCII, collapses runs of non-alphanumeric characters to a
+    single underscore and strips leading/trailing underscores.  Falls back to
+    ``"param"`` when the name has no alphanumeric characters.
+    """
+    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+    return slug or "param"
+
+
 @dataclass(frozen=True)
 class Binding:
     """One numeric parameter bound to a byte offset inside a record.
@@ -302,6 +318,11 @@ class Binding:
     width: int
     shift: int
     encoding: params.Encoding
+    key: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.key:
+            object.__setattr__(self, "key", _slug(self.param.name))
 
     def _mask(self) -> int:
         return (1 << self.width) - 1
@@ -353,27 +374,58 @@ class BindingTable:
 
     bindings: tuple[Binding, ...]
     by_number: dict[int, Binding] = field(init=False, repr=False)
+    by_key: dict[str, Binding] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        mapping: dict[int, Binding] = {}
+        # Assign a unique, deterministic key to every binding.  A binding
+        # that already carries a key keeps it as the base slug; duplicates get
+        # ``_2``, ``_3`` ... in table order.
+        new_bindings: list[Binding] = []
+        used: set[str] = set()
         for binding in self.bindings:
+            base = binding.key or _slug(binding.param.name)
+            key = base
+            n = 2
+            while key in used:
+                key = f"{base}_{n}"
+                n += 1
+            used.add(key)
+            updated = binding
+            if key != binding.key:
+                updated = replace(binding, key=key)
+            new_bindings.append(updated)
+        object.__setattr__(self, "bindings", tuple(new_bindings))
+
+        by_number: dict[int, Binding] = {}
+        for binding in new_bindings:
             number = binding.param.param
             if number is None:
                 continue
-            mapping[number] = binding
-        object.__setattr__(self, "by_number", mapping)
+            # First binding wins for a shared parameter number (backward
+            # compatible with the pre-T11b integer access).
+            by_number.setdefault(number, binding)
+        object.__setattr__(self, "by_number", by_number)
 
-    def binding(self, number: int) -> Binding:
+        object.__setattr__(
+            self, "by_key", {binding.key: binding for binding in new_bindings}
+        )
+
+    def binding(self, key: int | str) -> Binding:
+        if isinstance(key, str):
+            try:
+                return self.by_key[key]
+            except KeyError as exc:
+                raise BindingKeyError(f"unknown binding key: {key!r}") from exc
         try:
-            return self.by_number[number]
+            return self.by_number[int(key)]
         except KeyError as exc:
-            raise ValueError(f"unknown parameter number: {number}") from exc
+            raise BindingKeyError(f"unknown parameter number: {key}") from exc
 
-    def get(self, data: bytes, number: int) -> int:
-        return self.binding(number).get(data)
+    def get(self, data: bytes, key: int | str) -> int:
+        return self.binding(key).get(data)
 
-    def set(self, data: bytes, number: int, value: int) -> bytes:
-        binding = self.binding(number)
+    def set(self, data: bytes, key: int | str, value: int) -> bytes:
+        binding = self.binding(key)
         out = bytearray(data)
         binding.set(out, value)
         return bytes(out)
@@ -385,6 +437,9 @@ class BindingTable:
             if number is not None:
                 result.append(number)
         return tuple(result)
+
+    def keys(self) -> tuple[str, ...]:
+        return tuple(binding.key for binding in self.bindings)
 
     def __len__(self) -> int:
         return len(self.bindings)
