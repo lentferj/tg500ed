@@ -990,3 +990,5 @@ use the ladder, fix the test, or record the gap.
 - **T40** (2026-12-03): finished library browser screen `tg500ed/screens/library.py` (alias `library_browser.py`) with `library`/`db`/`path`/`records` support, `_records_from` using `list_records`, own `BINDINGS` and `_literal`. `make check` green. Commit `b2dab6f`. Status: done.
 
 - **T41** (2026-12-03): added library import/capture screen `tg500ed/screens/library_import.py` and dedupe screen `tg500ed/screens/library_dedupe.py` with own `BINDINGS` and `_literal`; smoke tests in `tests/test_library_import.py`. `make check` green (1059 tests). Commit `6f6ae1c`. Status: done.
+
+- **T42** (2026-12-03): added library send/preview/audition screen `tg500ed/screens/library_send.py` (aliases `library_preview.py`, `library_audition.py`) with own `BINDINGS` and `_literal`; smoke tests in `tests/test_library_preview.py`. `make check` green. Commit `74b8a17`. Status: done.
