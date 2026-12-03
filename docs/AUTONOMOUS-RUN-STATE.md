@@ -5,11 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T39 done. T40 in progress (untracked `tg500ed/screens/library.py` and
-  `library_browser.py` exist from the interrupted session; finish them).
+- Phase: T40 done. Next: T41.
 - Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
-- Next action: T40 library browser.
-- Last completed card: T39 (commit `341579e`)
+- Next action: T41 library import/capture/dedupe.
+- Last completed card: T40 (commit `9b8317f`)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -31,7 +30,7 @@ Update after every atomic task.
 | T37 multi editor | done | dbafb5a | run log b714d16 |
 | T38 drum editor | done | 51a1ccb | run log cd2bc41 |
 | T39 setup editor | done | 341579e | run log 133fbef |
-| T40 library browser | todo | — | |
+| T40 library browser | done | 9b8317f | run log af14b11 |
 | T41 library import/capture/dedupe | todo | — | |
 | T42 library send/preview | todo | — | |
 | T43 backup/restore/undo UI | todo | — | |
