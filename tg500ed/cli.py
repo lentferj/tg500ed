@@ -42,6 +42,7 @@ from tg500 import (
     dumps,
     effects,
     importer,
+    initial,
     livenames,
     messages,
     model,
@@ -806,6 +807,37 @@ def _cmd_set_setup(device: Bridge, args: argparse.Namespace) -> None:
     _commit_edit(device, args, record, _SETUP_BINDINGS, binding, bank.label)
 
 
+def _cmd_init(device: Bridge, args: argparse.Namespace) -> None:
+    bank = _editable_bank(args, _bank_kind(args), args.slot)
+    kind = bank.kind
+    if kind == banks.Kind.SETUP:
+        raise CliError("setup has no documented initial record", code=2)
+    if kind == banks.Kind.DRUM and args.key is None:
+        raise CliError("drum init requires --key N", code=2)
+    if kind != banks.Kind.DRUM and args.key is not None:
+        raise CliError("--key is only valid for drum banks", code=2)
+    record = initial.initial_record(
+        kind,
+        mt=bank.memory_type if bank.memory_type is not None else 0,
+        mn=bank.first + args.slot,
+        key=args.key,
+    )
+    destination = _safety_dir(args, "pre-init-")
+    print(
+        f"about to initialise {bank.label} {args.slot:03d} "
+        "from documented initial values"
+    )
+    safety = _safety_gate(device, destination)
+    WriteSession(device).write(record, action=f"init {bank.label} {args.slot:03d}")
+    print(
+        f"initialised {bank.label} {args.slot:03d}; safety backup at {safety.directory}"
+    )
+
+
+def _bank_kind(args: argparse.Namespace) -> str:
+    return _bank(args, args.bank).kind
+
+
 # --- effects, PC table and panel switches ------------------------------------
 
 
@@ -1178,6 +1210,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "set-perf": _cmd_set_perf,
     "setup": _cmd_setup,
     "set-setup": _cmd_set_setup,
+    "init": _cmd_init,
     "fx": _cmd_fx,
     "set-fx": _cmd_set_fx,
     "pctable": _cmd_pctable,
@@ -1196,6 +1229,7 @@ _WRITE_COMMANDS = {
     "set-multi",
     "set-perf",
     "set-setup",
+    "init",
     "set-fx",
     "set-pctable",
 }
@@ -1259,6 +1293,21 @@ def _add_voice_drum_parsers(sub: argparse._SubParsersAction) -> None:
     sp.add_argument("slot", type=int)
     sp.add_argument("param", metavar="KEY")
     sp.add_argument("value", type=int)
+    sp.add_argument(
+        "--safety",
+        default=None,
+        metavar="DIR",
+        help="where to put the pre-edit safety backup",
+    )
+
+    sp = sub.add_parser(
+        "init", help="initialise a stored record from documented initial values"
+    )
+    sp.add_argument("bank")
+    sp.add_argument("slot", type=int)
+    sp.add_argument(
+        "--key", type=int, default=None, help="drum key 36-84 (drum banks only)"
+    )
     sp.add_argument(
         "--safety",
         default=None,
