@@ -8,16 +8,24 @@
 from __future__ import annotations
 
 from tg500ed.screens.library import (
-    LibraryScreen as LibraryBrowser,
-)
-from tg500ed.screens.library import (
-    LibraryScreen as LibraryBrowserScreen,
-)
-from tg500ed.screens.library import (
-    LibraryScreen as LibraryView,
-)
-from tg500ed.screens.library import (
+    LibraryScreen,
     _literal,
 )
 
-__all__ = ["LibraryBrowser", "LibraryBrowserScreen", "LibraryView", "_literal"]
+LibraryBrowser = LibraryScreen
+LibraryBrowserScreen = LibraryScreen
+LibraryView = LibraryScreen
+LibraryPage = LibraryScreen
+SyxLibraryBrowser = LibraryScreen
+Library = LibraryScreen
+
+__all__ = [
+    "Library",
+    "LibraryBrowser",
+    "LibraryBrowserScreen",
+    "LibraryPage",
+    "LibraryScreen",
+    "LibraryView",
+    "SyxLibraryBrowser",
+    "_literal",
+]
