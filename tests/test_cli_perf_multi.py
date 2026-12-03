@@ -85,11 +85,12 @@ class FakeDevice:
     def __init__(
         self,
         *,
+        profile: banks.Profile = banks.TG500,
         mismatch: bool = False,
         fail_read: tuple[str, int, int] | None = None,
         bad_checksum: tuple[str, int, int] | None = None,
     ) -> None:
-        self.profile = banks.TG500
+        self.profile = profile
         self.device_number = 9
         self.transport = FakeTransport()
         self.gate: object | None = None
@@ -195,6 +196,18 @@ def test_multi_shows_one_part(
     assert MULTI_KEY in out
     assert "effect_mode" not in out
     assert device.reads == [(dumps.FMT_MULTI, 0, 0)]
+
+
+def test_multi_part_zero_is_explicit(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    device = FakeDevice()
+    fake_connect(monkeypatch, device)
+
+    assert cli.main(["--port", "Fake", "multi", "multi", "0", "--part", "0"]) == 0
+
+    assert "(part 0)" in capsys.readouterr().out
 
 
 def test_multi_refuses_an_invalid_part_before_reading(
@@ -760,6 +773,21 @@ def test_setup_refuses_a_wrong_kind_bank(
 
     assert "holds multi, not setup" in capsys.readouterr().err
     assert device.reads == []
+
+
+def test_setup_refuses_the_untranscribed_sy85_profile(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    device = FakeDevice(profile=banks.SY85)
+    fake_connect(monkeypatch, device)
+
+    code = cli.main(["--profile", "sy85", "--port", "Fake", "setup", "setup"])
+
+    assert code == 2
+    assert "not transcribed for the SY85 profile" in capsys.readouterr().err
+    assert device.reads == []
+    assert device.closed
 
 
 def test_setup_refuses_an_unknown_parameter(

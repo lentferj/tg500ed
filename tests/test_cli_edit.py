@@ -36,6 +36,7 @@ import pytest
 
 from tg500 import backup, banks, dumps, messages, model
 from tg500.bridge import DeviceError, DumpChecksumError, ReadBackMismatch
+from tg500.undo import BackupRequired
 from tg500ed import cli
 
 # --- synthetic records and a fake unit ---------------------------------------
@@ -494,7 +495,10 @@ def test_set_takes_a_safety_backup_and_writes(
     out = capsys.readouterr().out
     assert "about to set Int1 voices 000 voice_total_level" in out
     assert "from 63 to 100" in out
-    assert f"safety backup at {safety}" in out
+    assert (
+        "set voice_total_level to 100 on Int1 voices 000; "
+        f"safety backup at {safety}" in out
+    )
     assert device.closed
 
 
@@ -767,6 +771,38 @@ def test_set_uses_the_default_safety_directory(
     assert created[0].name in capsys.readouterr().out
 
 
+def test_set_maps_a_gate_failure_to_exit_1(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    device = FakeDevice()
+    fake_connect(monkeypatch, device)
+
+    def refuse(*args: object) -> None:
+        raise BackupRequired("refusing to arm without a backup record")
+
+    monkeypatch.setattr(cli, "_safety_gate", refuse)
+
+    code = cli.main(
+        [
+            "--port",
+            "Fake",
+            "--allow-write",
+            "--yes",
+            "set",
+            "int1-voices",
+            "0",
+            VOICE_KEY,
+            str(VOICE_VALUE),
+        ]
+    )
+
+    assert code == 1
+    assert "refusing to arm" in capsys.readouterr().err
+    assert device.writes == []
+    assert device.closed
+
+
 def test_set_reports_a_device_error_reading_the_slot(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -826,6 +862,19 @@ def test_drum_shows_one_key_block(
     assert "(key 36)" in out
     assert "volume" in out
     assert "fine_tune" in out
+    assert device.reads == [(dumps.FMT_DRUM, 0, 63)]
+
+
+def test_drum_key_zero_is_explicit(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    device = FakeDevice()
+    fake_connect(monkeypatch, device)
+
+    assert cli.main(["--port", "Fake", "drum", "int1-drum", "--key", "0"]) == 0
+
+    assert "(key 0)" in capsys.readouterr().out
     assert device.reads == [(dumps.FMT_DRUM, 0, 63)]
 
 

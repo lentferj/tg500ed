@@ -51,7 +51,7 @@ from tg500.bridge import (
     RtMidiTransport,
     list_ports,
 )
-from tg500.undo import SessionGate, WriteSession
+from tg500.undo import SessionGate, UndoError, WriteSession
 from vinsynlib import render
 from vinsynlib.cli import add_common_arguments, make_parser, validate_common
 from vinsynlib.midi import render_ports
@@ -584,7 +584,7 @@ def _show_group(  # noqa: PLR0913, PLR0917 -- one argument per display choice
     group, table = _group(groups, value, what)
     record = _read_slot(device, bank, slot)
     prefix = f"{bank.label} {slot:03d}" if show_slot else bank.label
-    where = "common" if group == 0 else f"{word} {group}"
+    where = "common" if value is None else f"{word} {group}"
     print(f"{prefix}: {record.name} ({where})")
     rows = _parameter_rows(table, record.data, args.param)
     print(render.table(["#", "key", "name", "value", "range"], rows))
@@ -642,6 +642,10 @@ def _cmd_perf(device: Bridge, args: argparse.Namespace) -> None:
 
 
 def _cmd_setup(device: Bridge, args: argparse.Namespace) -> None:
+    if _profile(args) is banks.SY85:
+        raise CliError(
+            "the setup table is not transcribed for the SY85 profile", code=2
+        )
     bank = _stored_bank(args, banks.Kind.SETUP, 0)
     record = _read_slot(device, bank, 0)
     print(f"{bank.label}: {record.name}")
@@ -669,6 +673,9 @@ def _commit_edit(  # noqa: PLR0913, PLR0917 -- the edit context is the signature
     table: model.BindingTable,
     binding: model.Binding,
     where: str,
+    *,
+    done: str | None = None,
+    action: str | None = None,
 ) -> None:
     """Validate, take a full safety backup, then write and read back."""
     try:
@@ -683,12 +690,11 @@ def _commit_edit(  # noqa: PLR0913, PLR0917 -- the edit context is the signature
     )
     safety = _safety_gate(device, destination)
     WriteSession(device).write(
-        replace(record, data=data), action=f"set {where} {binding.key}"
+        replace(record, data=data),
+        action=action or f"set {where} {binding.key}",
     )
-    print(
-        f"set {where} {binding.key} to {args.value}; "
-        f"safety backup at {safety.directory}"
-    )
+    ending = done or f"{where} {binding.key} to {args.value}"
+    print(f"set {ending}; safety backup at {safety.directory}")
 
 
 def _cmd_set(device: Bridge, args: argparse.Namespace) -> None:
@@ -702,6 +708,8 @@ def _cmd_set(device: Bridge, args: argparse.Namespace) -> None:
         model.VOICE_BINDINGS,
         binding,
         f"{bank.label} {args.slot:03d}",
+        done=(f"{binding.key} to {args.value} on {bank.label} {args.slot:03d}"),
+        action=f"set {binding.key} on {bank.label}",
     )
 
 
@@ -1080,7 +1088,7 @@ def main(argv: list[str] | None = None) -> int:
     except CliError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return exc.code
-    except (backup.BackupError, DeviceError, OSError, ValueError) as exc:
+    except (backup.BackupError, DeviceError, OSError, UndoError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
