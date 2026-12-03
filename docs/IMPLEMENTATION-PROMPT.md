@@ -748,3 +748,11 @@ use the ladder, fix the test, or record the gap.
   writes the gitignored `tg500/data/effects.json`; it refuses without `--port` and
   `--arm-writes` and never runs under `make check`. 22 focused tests, 572 total; `make check`
   green. Commit `2b4c80f`. Status: done.
+- 2026-12-03 — T16 measured effect slot map: model
+  `opencode-go/deepseek-v4.1-flash`. `effects.py` loads the gitignored
+  `tg500/data/effects.json`, validates its version, type numbers, reserved slots and
+  one-based physical slots (1..12), and exposes `param_slot(type, logical)`. A missing
+  map, type, logical row, empty slot list or ambiguous multi-slot row raises instead of
+  falling back to E2's parameter order. `fxsweep.py` now round-trips its document through
+  the same loader before writing. 35 focused tests, 607 total; `make check` green.
+  Commit `77bbe03`. Status: done.
