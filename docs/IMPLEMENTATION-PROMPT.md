@@ -959,3 +959,7 @@ use the ladder, fix the test, or record the gap.
   `tg500ed/cli.py`. `--spec` prints the command tree as JSON without opening a
   device; `banks --render json` emits stable JSON. Default human output unchanged.
   `make check` green. Commit `5f23541`. Status: done.
+
+- **T30** (2026-12-03): browser shell with two panes, favourites toggle (`f`),
+  search, navigation (`tab`/`h`/`l`/arrows/`jk`), and screen module
+  `tg500ed/screens/browser.py`. `make check` green. Commit `ce04508`. Status: done.
