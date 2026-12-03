@@ -66,12 +66,17 @@ integers.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import NoReturn
 
-from tg500 import params
+from tg500 import dumps, params
 from tg500.messages import MAX_7BIT, decode_14bit, encode_14bit
 
 __all__ = [
+    "VOICE_BINDINGS",
+    "Binding",
+    "BindingTable",
+    "bind_table",
     "decode",
     "decode_bytes",
     "decode_param",
@@ -79,6 +84,7 @@ __all__ = [
     "encode_bytes",
     "encode_param",
     "is_signed",
+    "name",
     "scheme_range",
 ]
 
@@ -274,3 +280,147 @@ def decode_bytes(param: params.Param, values: tuple[int, ...]) -> int:
         raise ValueError(f"{param.name} expects {expected} byte(s), got {len(values)}")
     wire = decode_14bit(values[0], values[1]) if expected == 2 else values[0]
     return decode_param(param, wire)
+
+
+# ---------------------------------------------------------------------------
+# Record bindings (T11: Normal Voice)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Binding:
+    """One numeric parameter bound to a byte offset inside a record.
+
+    Derived from a :class:`tg500.params.Param`.  Reserved, unknown and ASCII
+    rows are never bound, and a row with no bulk number is skipped too.  Names
+    are handled by :mod:`tg500.dumps`, not by this layer.
+    """
+
+    param: params.Param
+    offset: int
+    offset_hi: int | None
+    width: int
+    shift: int
+    encoding: params.Encoding
+
+    def _mask(self) -> int:
+        return (1 << self.width) - 1
+
+    def get(self, data: bytes) -> int:
+        """Read the field from ``data`` and decode it."""
+        if self.offset >= len(data):
+            raise ValueError(
+                f"buffer too short for {self.param.name}: need offset {self.offset}"
+            )
+        if self.offset_hi is None:
+            combined = data[self.offset]
+        else:
+            if self.offset_hi >= len(data):
+                raise ValueError(
+                    "buffer too short for "
+                    f"{self.param.name}: need offset {self.offset_hi}"
+                )
+            combined = (data[self.offset] << 7) | data[self.offset_hi]
+        wire = (combined >> self.shift) & self._mask()
+        return decode_param(self.param, wire)
+
+    def set(self, data: bytearray, value: int) -> None:
+        """Validate ``value`` and write the field into ``data`` in place."""
+        wire = encode_param(self.param, value)
+        if self.offset >= len(data):
+            raise ValueError(
+                f"buffer too short for {self.param.name}: need offset {self.offset}"
+            )
+        if self.offset_hi is None:
+            byte = data[self.offset]
+            byte = (byte & ~(self._mask() << self.shift)) | (wire << self.shift)
+            data[self.offset] = byte & 0x7F
+        else:
+            if self.offset_hi >= len(data):
+                raise ValueError(
+                    "buffer too short for "
+                    f"{self.param.name}: need offset {self.offset_hi}"
+                )
+            combined = (data[self.offset] << 7) | data[self.offset_hi]
+            combined = (combined & ~(self._mask() << self.shift)) | (wire << self.shift)
+            data[self.offset] = (combined >> 7) & 0x7F
+            data[self.offset_hi] = combined & 0x7F
+
+
+@dataclass(frozen=True)
+class BindingTable:
+    """An ordered, immutable set of :class:`Binding` objects."""
+
+    bindings: tuple[Binding, ...]
+    by_number: dict[int, Binding] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        mapping: dict[int, Binding] = {}
+        for binding in self.bindings:
+            number = binding.param.param
+            if number is None:
+                continue
+            mapping[number] = binding
+        object.__setattr__(self, "by_number", mapping)
+
+    def binding(self, number: int) -> Binding:
+        try:
+            return self.by_number[number]
+        except KeyError as exc:
+            raise ValueError(f"unknown parameter number: {number}") from exc
+
+    def get(self, data: bytes, number: int) -> int:
+        return self.binding(number).get(data)
+
+    def set(self, data: bytes, number: int, value: int) -> bytes:
+        binding = self.binding(number)
+        out = bytearray(data)
+        binding.set(out, value)
+        return bytes(out)
+
+    def numbers(self) -> tuple[int, ...]:
+        result: list[int] = []
+        for binding in self.bindings:
+            number = binding.param.param
+            if number is not None:
+                result.append(number)
+        return tuple(result)
+
+    def __len__(self) -> int:
+        return len(self.bindings)
+
+    def __iter__(self):
+        return iter(self.bindings)
+
+
+def bind_table(table: params.ParamTable) -> BindingTable:
+    """Build a :class:`BindingTable` from one parameter table.
+
+    Reserved, unknown and ASCII rows and rows without a bulk number are
+    skipped; every other row becomes one binding at its documented offset.
+    """
+    bindings: list[Binding] = []
+    for row in table.rows:
+        if row.reserved or row.unknown or row.encoding is params.ASCII:
+            continue
+        if row.bulk is None or row.param is None:
+            continue
+        bindings.append(
+            Binding(
+                param=row,
+                offset=row.bulk,
+                offset_hi=row.bulk_hi,
+                width=row.bits,
+                shift=row.shift,
+                encoding=row.encoding,
+            )
+        )
+    return BindingTable(tuple(bindings))
+
+
+VOICE_BINDINGS = bind_table(params.VOICE)
+
+
+def name(data: bytes) -> str:
+    """Read the eight-character name from a voice record's data payload."""
+    return dumps.decode_name(data[73:81])

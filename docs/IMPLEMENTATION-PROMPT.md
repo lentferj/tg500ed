@@ -714,3 +714,7 @@ use the ladder, fix the test, or record the gap.
   `opencode/deepseek-v4.1-flash-free` hit its free-usage limit at session start; ladder
   applied). Six schemes, range helpers, MS7-first byte splitting; 78 focused tests, 398
   total. ruff/format/mypy clean. Status: done.
+- 2026-12-03 — T11 voice bindings: model `opencode-go/beam-contributor`. `Binding`,
+  immutable `BindingTable`, `VOICE_BINDINGS`; 129 numeric bindings, 45 focused tests, 443
+  total. Known limitation to fix in T11b: packed sub-fields share a parameter number, so
+  `by_number` cannot address them uniquely. Status: done (follow-up queued).
