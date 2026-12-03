@@ -704,3 +704,6 @@ use the ladder, fix the test, or record the gap.
   multi 2701 rows and performance 732 rows transcribed, 32 effect rows marked UNKNOWN;
   143 focused tests, 224 total. Orchestrator fix: `TABLES` now includes multi/perf and the
   T06 assertion checks membership instead of exact equality. Status: done.
+- 2026-12-03 — T08 voice/drum tables: model `opencode/deepseek-v4.1-flash-free`.
+  Voice 170 rows, drum 789 rows with the 12-byte key stride; effect slots UNKNOWN;
+  `TABLES` complete. 211 focused tests, 292 total. ruff/format/mypy clean. Status: done.
