@@ -693,3 +693,6 @@ use the ladder, fix the test, or record the gap.
   the temporary DEP002 ignores. Orchestrator deviation: the Makefile is excluded from the
   detect-secrets scan because its own recipe wording trips the keyword heuristic. `make
   check` green, 15 tests. Commit `0812362`. Status: done. **W0 complete.**
+- 2026-12-03 — T05 messages: model `opencode/deepseek-v4.1-flash-free`. Builders,
+  parsers, 14-bit helpers, checksum, switch remote and `split_sysex`; 66 focused tests,
+  81 total. ruff/format/mypy clean. Status: done.
