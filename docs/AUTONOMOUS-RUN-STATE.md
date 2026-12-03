@@ -5,7 +5,7 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: T28 done. Next: T29.
+- Phase: T29 done. Next: T30.
 - Acceptance gate: `tests/test_initial.py` green (9 tests); `make check` green.
 - Next action: T29 render, spec and JSON.
 - Last completed card: T28 (commit `572c9cf`)
@@ -17,7 +17,7 @@ Update after every atomic task.
 | T26b initialize records | done | d22faa1 | real chart values, kit= support, cli.py 100% coverage; run log 632e8a5 |
 | T27 import/export/send/store | done | d6d9aa2 | run log acbe3d3 |
 | T28 sysex library | done | 572c9cf | run log 4967f61 |
-| T29 render/spec/JSON | todo | — | |
+| T29 render/spec/JSON | done | 5f23541 | run log daae644 |
 | T30 browser shell | todo | — | |
 | T31 voice common/osc | todo | — | |
 | T32 voice pitch/LFO | todo | — | |
