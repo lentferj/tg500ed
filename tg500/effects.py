@@ -36,16 +36,31 @@ no record.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 
 __all__ = [
+    "DEFAULT_MAP_PATH",
     "EFFECT_TYPES",
+    "MAP_VERSION",
+    "SLOTS_PER_EFFECT",
     "SLOT_COUNT",
     "TYPE_COUNT",
+    "EffectMap",
+    "EffectMapError",
+    "EffectMapMissing",
     "EffectParameter",
+    "EffectParameterNotMeasured",
     "EffectType",
+    "EffectTypeNotMeasured",
+    "MeasuredType",
+    "SlotMeasurement",
     "effect_parameter",
     "effect_type",
+    "load_map",
+    "param_slot",
 ]
 
 #: Parameters printed for every effect type, numbered 1 through 8.
@@ -1221,3 +1236,272 @@ def effect_type(number: int) -> EffectType:
 def effect_parameter(type_number: int, parameter_number: int) -> EffectParameter:
     """One printed parameter of one effect type."""
     return effect_type(type_number).parameter(parameter_number)
+
+
+# --- measured slot map ------------------------------------------------------
+#
+# E2 leaves the physical effect slots "Not in order": twelve two-byte slots
+# (24 bytes) hold the eight logical parameters, and the type decides which
+# slot is which.  The map is measured from a unit by tools/fxsweep.py and is
+# deliberately gitignored.  Nothing below guesses a value from the manual's
+# parameter order.
+
+#: Where H04's measured map lives; absent until a unit has been swept.
+DEFAULT_MAP_PATH = Path(__file__).with_name("data") / "effects.json"
+
+#: The on-disk schema understood by this module.
+MAP_VERSION = 1
+
+#: Physical two-byte slots in one effect block.
+SLOTS_PER_EFFECT = 12
+
+
+class EffectMapError(ValueError):
+    """A measured map is malformed or cannot answer the question asked."""
+
+
+class EffectMapMissing(EffectMapError):
+    """No measured map exists at the requested path."""
+
+
+class EffectTypeNotMeasured(EffectMapError):
+    """The requested effect type is absent from the measured map."""
+
+
+class EffectParameterNotMeasured(EffectMapError):
+    """The requested logical parameter is absent from the measured type."""
+
+
+@dataclass(frozen=True)
+class SlotMeasurement:
+    """One logical parameter's measured place in the physical slot block."""
+
+    logical: int
+    name: str
+    printed_range: str
+    slots: tuple[int, ...]
+    raw_min: int | None = None
+    raw_max: int | None = None
+
+
+@dataclass(frozen=True)
+class MeasuredType:
+    """The measured rows for one effect type."""
+
+    number: int
+    name: str
+    parameters: tuple[SlotMeasurement, ...]
+
+    def parameter(self, logical: int) -> SlotMeasurement | None:
+        for measurement in self.parameters:
+            if measurement.logical == logical:
+                return measurement
+        return None
+
+
+@dataclass(frozen=True)
+class EffectMap:
+    """A measured ``effects.json`` document."""
+
+    version: int
+    types: dict[int, MeasuredType]
+    path: Path | None = None
+
+    @classmethod
+    def load(cls, path: Path | str = DEFAULT_MAP_PATH) -> EffectMap:
+        """Read and validate one measured map."""
+        target = Path(path)
+        try:
+            text = target.read_text(encoding="utf-8")
+        except FileNotFoundError as exc:
+            raise EffectMapMissing(
+                f"no measured effect map at {target}; run tools/fxsweep.py "
+                "against a unit first"
+            ) from exc
+        except OSError as exc:
+            raise EffectMapError(f"cannot read effect map {target}: {exc}") from exc
+        try:
+            document = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise EffectMapError(f"{target}: invalid JSON: {exc}") from exc
+        return cls.from_document(document, path=target)
+
+    @classmethod
+    def from_document(
+        cls,
+        document: object,
+        *,
+        path: Path | None = None,
+    ) -> EffectMap:
+        """Validate a parsed map document."""
+        if not isinstance(document, dict):
+            raise EffectMapError("effect map must be a JSON object")
+        version = _map_number(document.get("version"), "version", 1, MAP_VERSION)
+        slots_per_effect = document.get("slots_per_effect", SLOTS_PER_EFFECT)
+        _map_number(
+            slots_per_effect, "slots_per_effect", SLOTS_PER_EFFECT, SLOTS_PER_EFFECT
+        )
+        raw_types = document.get("types")
+        if not isinstance(raw_types, dict):
+            raise EffectMapError("effect map has no 'types' object")
+        types: dict[int, MeasuredType] = {}
+        for key, entry in raw_types.items():
+            measured = _measured_type(key, entry)
+            if measured.number in types:
+                raise EffectMapError(f"duplicate effect type {measured.number}")
+            types[measured.number] = measured
+        return cls(version=version, types=types, path=path)
+
+    def measured_type(self, type_number: int) -> MeasuredType:
+        """The measured rows for ``type_number``, or refuse."""
+        try:
+            return self.types[type_number]
+        except KeyError as exc:
+            raise EffectTypeNotMeasured(
+                f"effect type {type_number} is not in the measured map; "
+                "refusing to guess its slots"
+            ) from exc
+
+    def measurement(self, type_number: int, logical: int) -> SlotMeasurement:
+        """One logical parameter's measurement, or refuse."""
+        measured = self.measured_type(type_number)
+        if not 1 <= logical <= SLOT_COUNT:
+            raise EffectParameterNotMeasured(
+                f"effect parameter must be 1..{SLOT_COUNT}, got {logical}"
+            )
+        result = measured.parameter(logical)
+        if result is None:
+            raise EffectParameterNotMeasured(
+                f"effect type {type_number} has no measured parameter {logical}"
+            )
+        return result
+
+    def param_slot(self, type_number: int, logical: int) -> int:
+        """The one-based physical slot holding logical parameter ``logical``."""
+        measurement = self.measurement(type_number, logical)
+        if len(measurement.slots) != 1:
+            raise EffectMapError(
+                f"effect type {type_number} parameter {logical} measured "
+                f"{len(measurement.slots)} slots; refusing to pick one"
+            )
+        return measurement.slots[0]
+
+
+def _map_number(value: object, label: str, low: int, high: int) -> int:
+    """Parse one integer map field, rejecting JSON booleans and out-of-range."""
+    if isinstance(value, bool):
+        raise EffectMapError(f"{label} must be an integer, not a boolean")
+    if isinstance(value, str):
+        try:
+            value = int(value, 10)
+        except ValueError as exc:
+            raise EffectMapError(f"{label} must be an integer, got {value!r}") from exc
+    if not isinstance(value, int):
+        raise EffectMapError(f"{label} must be an integer, got {value!r}")
+    if not low <= value <= high:
+        raise EffectMapError(f"{label} must be {low}..{high}, got {value}")
+    return value
+
+
+def _slot_measurement(
+    type_number: int,
+    logical_key: object,
+    raw: object,
+) -> SlotMeasurement:
+    logical = _map_number(logical_key, "logical parameter", 1, SLOT_COUNT)
+    metadata = effect_type(type_number).parameter(logical)
+    if metadata.reserved:
+        raise EffectMapError(
+            f"effect type {type_number} slot {logical} is reserved in E1; "
+            "a measured map cannot assign it"
+        )
+    if not isinstance(raw, dict):
+        raise EffectMapError(
+            f"effect type {type_number} parameter {logical} must be an object"
+        )
+    raw_slots = raw.get("slots")
+    if not isinstance(raw_slots, list):
+        raise EffectMapError(
+            f"effect type {type_number} parameter {logical} has no 'slots' list"
+        )
+    slots: list[int] = []
+    for value in raw_slots:
+        slot = _map_number(value, "physical slot", 1, SLOTS_PER_EFFECT)
+        if slot in slots:
+            raise EffectMapError(
+                f"effect type {type_number} parameter {logical} repeats slot {slot}"
+            )
+        slots.append(slot)
+    raw_min = raw.get("raw_min")
+    raw_max = raw.get("raw_max")
+    if raw_min is None and raw_max is None:
+        low = high = None
+    else:
+        low = _map_number(raw_min, "raw_min", 0, 0x3FFF)
+        high = _map_number(raw_max, "raw_max", 0, 0x3FFF)
+        if low > high:
+            raise EffectMapError(
+                f"effect type {type_number} parameter {logical}: "
+                f"raw_min {low} exceeds raw_max {high}"
+            )
+    return SlotMeasurement(
+        logical=logical,
+        name=metadata.name,
+        printed_range=metadata.range,
+        slots=tuple(sorted(slots)),
+        raw_min=low,
+        raw_max=high,
+    )
+
+
+def _measured_type(key: object, entry: object) -> MeasuredType:
+    number = _map_number(key, "effect type", 0, TYPE_COUNT - 1)
+    if not isinstance(entry, dict):
+        raise EffectMapError(f"effect type {number} must be an object")
+    raw_parameters = entry.get("parameters", {})
+    if not isinstance(raw_parameters, dict):
+        raise EffectMapError(f"effect type {number} has no 'parameters' object")
+    parameters: list[SlotMeasurement] = []
+    seen: set[int] = set()
+    for logical_key, raw in raw_parameters.items():
+        measurement = _slot_measurement(number, logical_key, raw)
+        if measurement.logical in seen:
+            raise EffectMapError(
+                f"effect type {number} repeats parameter {measurement.logical}"
+            )
+        seen.add(measurement.logical)
+        parameters.append(measurement)
+    parameters.sort(key=lambda measurement: measurement.logical)
+    return MeasuredType(
+        number=number, name=effect_type(number).name, parameters=tuple(parameters)
+    )
+
+
+@lru_cache(maxsize=1)
+def _default_map() -> EffectMap:
+    return EffectMap.load(DEFAULT_MAP_PATH)
+
+
+def load_map(path: Path | str | None = None, *, reload: bool = False) -> EffectMap:
+    """Load a measured map; the default path is cached until ``reload``."""
+    if path is not None:
+        return EffectMap.load(path)
+    if reload:
+        _default_map.cache_clear()
+    return _default_map()
+
+
+def param_slot(
+    type_number: int,
+    logical: int,
+    *,
+    mapping: EffectMap | None = None,
+) -> int:
+    """The physical slot for one logical parameter, from a measured map.
+
+    Without an explicit ``mapping`` this reads :data:`DEFAULT_MAP_PATH`.  A
+    missing map, a missing type or a missing parameter all refuse rather than
+    falling back to the manual's parameter number.
+    """
+    measured = load_map() if mapping is None else mapping
+    return measured.param_slot(type_number, logical)

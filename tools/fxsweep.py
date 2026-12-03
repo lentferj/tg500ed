@@ -56,6 +56,7 @@ if str(ROOT) not in sys.path:
 
 from tg500 import banks, dumps, effects, messages  # noqa: E402
 from tg500.bridge import Bridge, OpenGate, RtMidiTransport  # noqa: E402
+from tg500.effects import EffectMap  # noqa: E402
 
 #: A physical effect block is twelve two-byte slots (24 bytes).
 SLOTS_PER_EFFECT = 12
@@ -355,6 +356,9 @@ def main(argv: list[str] | None = None) -> int:
         )
     finally:
         transport.close()
+
+    # The loader is the consumer; refuse to write a map it cannot read.
+    EffectMap.from_document(document)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
