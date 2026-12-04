@@ -34,7 +34,7 @@ from textual.containers import Horizontal
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Header, Input, Static
 
-from tg500 import backup, banks, catalog, config, dumps, livenames
+from tg500 import backup, banks, catalog, config, dumps, initial, livenames
 from tg500.bridge import Bridge, RtMidiTransport, WriteRefused
 from tg500.undo import SessionGate, UndoError, WriteSession
 from tg500ed.demo import DemoDevice
@@ -94,6 +94,11 @@ KEY_HINTS: tuple[str, ...] = (
 
 _LEGEND_CAP = 10
 
+#: Bank kinds that have a documented TG500 initial record (no setup init).
+_INIT_KINDS: frozenset[str] = frozenset(
+    {banks.Kind.VOICE, banks.Kind.DRUM, banks.Kind.PERFORMANCE, banks.Kind.MULTI}
+)
+
 #: The application name used for the shared per-platform favourites database.
 FAVOURITES_APP_NAME = "tg500ed"
 
@@ -143,6 +148,11 @@ def _demo_banks() -> list[_Bank]:
         slots = [_Slot(name=f"Demo {kind.title()} {i + 1}") for i in range(4)]
         banks.append(_Bank(name=bank_name, kind=kind, slots=slots))
     return banks
+
+
+def _normalised_init_kind(kind: str) -> str:
+    """Treat the TUI's drum-kit label as the TG500 drum bank kind."""
+    return banks.Kind.DRUM if kind == "drum kit" else kind
 
 
 def _literal(text: object) -> str:
@@ -285,6 +295,7 @@ class Tg500edApp(App):
         Binding("u", "undo", "Undo"),
         Binding("U", "undo_all", "Undo all"),
         Binding("w", "arm_write", "Arm write"),
+        Binding("N", "init", "Init record"),
         Binding("b", "backup", "Backup"),
         Binding("R", "restore", "Restore"),
         Binding("r", "reload", "Reload"),
@@ -1374,6 +1385,220 @@ class Tg500edApp(App):
             return False
         device = self.device
         return not (device is None or isinstance(device, DemoDevice))
+
+    # --- A23: initialise a stored record ------------------------------------
+
+    def action_init(self) -> None:
+        """``N``: initialise the focused voice/drum/performance/multi record.
+
+        The action never opens a MIDI port.  It refuses in demo/no-port mode,
+        refuses setup/ROM/read-only targets, requires an armed shared
+        :class:`SessionGate`, takes a fresh full safety backup, writes through
+        the shared :class:`WriteSession`, verifies read-back and keeps the
+        previous record as an undo inverse.
+        """
+        self._do_init()
+
+    # Friendly aliases for callers/tests.
+    action_init_record = action_init
+    action_initialize = action_init
+
+    def _current_init_target(self) -> tuple[Any, int] | None:
+        """The focused slot's bank and real slot number, if any."""
+        try:
+            target = self._current_favourite_target()
+        except Exception:
+            return None
+        if target is None:
+            return None
+        bank, _slot, _bank_id, number = target
+        return bank, number
+
+    def _init_bank_for(  # noqa: C901, PLR0912
+        self,
+        bank: Any,
+        kind: str | None,
+        bank_key: str | None,
+    ) -> banks.Bank:
+        """Resolve a writable profile bank for init; refuse anything unsafe."""
+        key = bank_key or str(getattr(bank, "key", "") or "")
+        requested_kind = _normalised_init_kind(
+            kind or str(getattr(bank, "kind", "") or "")
+        )
+        candidate: banks.Bank | None = None
+        if key:
+            try:
+                candidate = banks.bank(self.profile_obj, key)
+            except KeyError:
+                raise ValueError(
+                    f"no bank {key!r} in profile {self.profile_obj.name!r}"
+                ) from None
+        else:
+            for choice in banks.banks(self.profile_obj, requested_kind or None):
+                if (
+                    choice.kind in _INIT_KINDS
+                    and choice.present
+                    and choice.writable
+                    and not choice.rom
+                    and choice.memory_type is not None
+                    and choice.direct_read
+                ):
+                    candidate = choice
+                    break
+        if candidate is None:
+            raise ValueError("no writable bank for init on this profile")
+        actual_kind = _normalised_init_kind(candidate.kind)
+        if requested_kind and requested_kind != actual_kind:
+            raise ValueError(
+                f"{candidate.label} holds {candidate.kind}, not {requested_kind}"
+            )
+        if actual_kind not in _INIT_KINDS:
+            raise ValueError(f"init is not supported for {candidate.kind}")
+        if actual_kind == banks.Kind.SETUP:
+            raise ValueError("setup has no documented initial record")
+        if not candidate.present:
+            raise ValueError(f"{candidate.label} is not present")
+        if candidate.rom or not candidate.writable:
+            raise ValueError(f"{candidate.label} is read only")
+        if not self.profile_obj.writes_allowed:
+            raise ValueError(f"writes are disabled for profile {self.profile_obj.name}")
+        if candidate.memory_type is None or not candidate.direct_read:
+            raise ValueError(f"{candidate.label} cannot be read directly")
+        return candidate
+
+    def _do_init(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915
+        self,
+        bank: Any = None,
+        slot: int | None = None,
+        *,
+        kind: str | None = None,
+        bank_key: str | None = None,
+        slot_index: int | None = None,
+        kit: str | None = None,
+        key: int | None = None,
+    ) -> bool:
+        """Initialise one stored record through the shared gated write path.
+
+        A locked gate or demo/no-port session sends nothing.  On a real port,
+        an armed ``SessionGate`` is required; a fresh full ``backup_all`` is
+        taken first; ``WriteSession`` reads the old record, writes the
+        documented initial record, reads it back and records the inverse for
+        ``u``/``U``.  ``kit``/``key`` are only meaningful for drum init.
+        """
+        selected_bank = bank
+        selected_slot = slot if slot is not None else slot_index
+        if isinstance(selected_bank, str):
+            if bank_key is None:
+                bank_key = selected_bank
+            selected_bank = None
+        if selected_bank is None and bank_key is None and kind is None:
+            target = self._current_init_target()
+            if target is None:
+                self._set_status("init refused: no slot selected")
+                return False
+            selected_bank, current_index = target
+            if selected_slot is None:
+                selected_slot = current_index
+
+        # Refuse before any safety-backup reads when the write gate is locked
+        # or this is not a real writable unit.
+        if not self._has_real_port():
+            self._set_status("init refused: no real MIDI port; nothing sent")
+            return False
+        if not self.profile_obj.writes_allowed:
+            self._set_status(
+                f"init refused: writes are disabled for profile {self.profile_obj.name}"
+            )
+            return False
+        gate = self.gate if isinstance(self.gate, SessionGate) else None
+        if gate is None or not gate.armed:
+            self._set_status("init refused: write gate is not armed (press w first)")
+            return False
+
+        device = self.device
+        if device is None:  # pragma: no cover - _has_real_port checked
+            self._set_status("init refused: no real MIDI port; nothing sent")
+            return False
+        try:
+            profile_bank = self._init_bank_for(selected_bank, kind, bank_key)
+            index = 0 if selected_slot is None else int(selected_slot)
+            if not 0 <= index < profile_bank.count:
+                raise ValueError(
+                    f"{profile_bank.label} has {profile_bank.count} slot(s), "
+                    f"so {index} is outside 0..{profile_bank.count - 1}"
+                )
+            memory_type = profile_bank.memory_type
+            if memory_type is None:  # pragma: no cover - checked in _init_bank_for
+                raise ValueError(f"{profile_bank.label} has no memory type")
+            record = initial.initial_record(
+                profile_bank.kind,
+                mt=memory_type,
+                mn=profile_bank.first + index,
+                kit=kit if profile_bank.kind == banks.Kind.DRUM else None,
+                key=key if profile_bank.kind == banks.Kind.DRUM else None,
+            )
+            if record.fmt != profile_bank.format:
+                raise ValueError(
+                    f"initial {record.kind} record format {record.fmt!r} "
+                    f"does not match {profile_bank.label} "
+                    f"({profile_bank.format!r})"
+                )
+            if record.mt != memory_type or record.mn != profile_bank.first + index:
+                raise ValueError(
+                    "initial record target does not match the selected slot"
+                )
+        except (ValueError, KeyError) as exc:
+            self._set_status(f"init refused: {exc}")
+            return False
+
+        label = f"{profile_bank.label} {index:03d}"
+        action = f"init {label}"
+        safety_destination = Path(tempfile.mkdtemp(prefix="pre-init-"))
+        try:
+            safety = backup.backup_all(device, safety_destination)  # type: ignore[arg-type]
+            self.backup = safety
+            gate.arm(safety)
+            try:
+                device.gate = gate  # type: ignore[attr-defined]
+            except Exception:
+                pass
+            session = self.session
+            if not isinstance(session, WriteSession) or (
+                getattr(session, "bridge", None) is not device
+            ):
+                session = WriteSession(device)  # type: ignore[arg-type]
+                self.session = session
+            session.bridge.gate = gate
+            try:
+                self.undo_screen.session = session
+                self.undo_screen.log = session.log
+            except Exception:
+                pass
+            written = session.write(record, action=action)
+        except Exception as exc:
+            self._set_status(
+                f"init failed: {exc}; undo inverse is kept if the write was sent"
+            )
+            return False
+
+        # Keep the browser cache in step with the verified read-back.
+        try:
+            selected_slots = getattr(selected_bank, "slots", None)
+            if isinstance(selected_slots, list) and 0 <= index < len(selected_slots):
+                selected_slots[index].name = written.name
+            self._populate_slots()
+            self._update_detail()
+        except Exception:
+            pass
+        self._set_status(
+            f"init {label}; read-back verified; safety backup at {safety.directory}; "
+            "undo available"
+        )
+        return True
+
+    # aliases
+    init_record = _do_init
+    do_init = _do_init
 
     def _default_backup_dir(self, prefix: str = "") -> Path:
         stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")

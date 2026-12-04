@@ -42,6 +42,7 @@ HELP_TEXT = """tg500ed keys
   u              undo last write
   U              undo all writes
   w              arm write gate
+  N              init voice/drum/performance/multi (needs w)
   b              backup selection
   R              restore (two confirmations; needs w)
   ?              this help
