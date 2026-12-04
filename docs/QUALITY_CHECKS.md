@@ -92,9 +92,11 @@ needs an exception.
 ## Hardware is opt-in
 
 `make check` and CI never open a MIDI port. `make hardware-test` refuses to
-start unless `TG500ED_HARDWARE=1` is set and `tests/test_hardware.py` exists;
-both are deliberate locks, because only the orchestrator runs the hardware
-cards. The software suite uses `DemoDevice` and fake transports.
+start unless `TG500ED_HARDWARE=1` is set; `tests/test_hardware.py` is read-only
+and covers profile detection, the setup/key records against the reference
+backup, the PC-table shape and the measured effect map. Writes stay in the
+hardware-card tools, where the backup/gate/read-back/restore contract lives.
+The default suite uses `DemoDevice` and fake transports.
 
 The same rule applies to every test in `tests/`: a test that opens a real port
 is not a unit test and must not be added to the default suite. `tests/test_app.py`

@@ -1075,3 +1075,19 @@ use the ladder, fix the test, or record the gap.
   `backups/2026-12-04-autonomous-final6/` (212 records). Every stored record still
   matches H02 by SHA-256; only the volatile multi edit buffer differs. Bulk protect is 1.
   This supersedes the earlier H08 `final5` snapshot and closes the post-H04 regression.
+- 2026-12-04 — H07 PC table, switches and init: **DONE**. With the unit in VCE PLAY
+  (INT1 000), wrote PC entry 127 from bank 3/program 63 to 0/0 through the gated setup
+  write, read it back, then restored the setup record byte-identically. Wrote one init
+  record for voice 000, performance 000, multi 000 and drum 063, read each back, and
+  restored the H02 bytes. Pressed/released all 12 panel switches with EXIT after each;
+  stored records still match H02. Bulk protect was toggled off for the write window and
+  restored to 1 in every `finally`. No corruption recurred.
+- 2026-12-04 — H08 post-H07: **PASS with volatile edit-buffer drift**. A resilient read
+  comparison of all 212 reference records found 210/210 readable stored records match
+  H02; only the voice and multi edit buffers differ. `backups/2026-12-04-autonomous-final9/`
+  has 208 records with 5 read timeouts, so the full read comparison is authoritative.
+  Bulk protect is 1.
+- 2026-12-04 — Hardware test suite: added read-only `tests/test_hardware.py` (5 tests)
+  for profile detection, setup/key records against H02, PC-table shape and effect-map
+  completeness. `TG500ED_HARDWARE=1 make hardware-test` passes 5/5; `make check` skips
+  the module. Commit `46d96dc`.
