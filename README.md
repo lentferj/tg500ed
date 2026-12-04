@@ -9,15 +9,20 @@ generator, with a best-effort **SY85** profile.
 Sibling to rxved, p2ked, emorphed, kwsed, x5ded, nanosyned and ensqsqed; it
 follows the family's conventions.
 
-**This repository is at the skeleton stage.** The licence, packaging,
-configuration template, the demo device and the application shell exist:
-`tg500ed --demo` opens a two-pane browser on invented names, and
-`tg500cli ports` lists the MIDI ports it can see. The protocol layer, the
-editors and the library are not implemented yet, so nothing can read from or
-write to an instrument. The feature list below is the target, not a
-description of shipped behaviour. `docs/IMPLEMENTATION-PROMPT.md` is the plan.
+## What ships in v1
 
-## ⚠️ Use at your own risk — back up first
+- `tg500ed` — a Textual two-pane browser/editor for voices, performances,
+  multis, drum kits and setup, with library browsing, backup/restore/undo and
+  a demo mode on invented names (`--demo`, no hardware, no port).
+- `tg500cli` — the command line: port probe, status, backup/restore, import/
+  export/send/store, init, sysex library (`db-*`), render/spec/JSON.
+- Safety: full backup before any write, an armed `SessionGate`, write plus
+  read-back, bulk-protect restore in `finally`. ROM/preset banks and the
+  SY85 are never written.
+- Protocol notes and confirmed-vs-inferred-vs-unknown record in
+  `docs/RESOLUTION_NOTES.md`.
+
+## Use at your own risk — back up first
 
 tg500ed is provided **as is, with absolutely no warranty and no
 liability** for data loss or **hardware damage**. You assume all risk.
@@ -38,7 +43,8 @@ line, `w` in the browser).
 
 The **TG500 is the verified target**. Every protocol claim is checked
 against Yamaha's TG500 manuals or measured on the author's own unit, and
-the measured facts are labelled with their date.
+the measured facts are labelled with their date in
+`docs/RESOLUTION_NOTES.md`.
 
 The **SY85 is best effort and unverified**. It shares the TG500's model ID
 (`0x29`), but its setup bulk format is `0065SY` where the TG500's is
@@ -54,9 +60,7 @@ SY85.
 - Sample import and export.
 - Sequencer editing.
 
-They are recorded in [TODO.md](TODO.md). The TG500 sample-dump
-documentation is read for the protocol notes, but no code is written for
-it in v1.
+They are recorded in [TODO.md](TODO.md).
 
 ## Install and run
 
@@ -79,10 +83,6 @@ tg500ed               # the browser, using the configured port
 tg500cli ports        # list the MIDI ports
 tg500cli --help       # the command line
 ```
-
-Only `tg500cli ports` and the demo browser are implemented so far. Every
-other CLI verb reports that it is not implemented in this card and exits 2.
-The TUI does not read or write an instrument yet.
 
 ## Configuration
 
