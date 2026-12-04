@@ -38,6 +38,7 @@ from tg500ed.screens.help import HELP_TEXT
 from tg500ed.screens.undo import UndoScreen
 from tg500ed.ui.legend import Legend
 from vinsynlib.midi import bidirectional_ports
+from vinsynlib.ui.prompt import PromptScreen
 
 __all__ = ["KEY_HINTS", "HelpModal", "Tg500edApp", "main"]
 
@@ -192,6 +193,9 @@ class Tg500edApp(App):
         Binding("j", "cursor_down", "Move down", priority=True),
         Binding("k", "cursor_up", "Move up", priority=True),
         Binding("enter", "select", "Select", priority=True),
+        Binding("left_square_bracket", "channel_down", "Channel -"),
+        Binding("right_square_bracket", "channel_up", "Channel +"),
+        Binding("c", "pick_channel", "Set channel"),
         Binding("f", "toggle_favourite", "Favourite"),
         Binding("u", "undo", "Undo"),
         Binding("w", "arm_write", "Arm write"),
@@ -207,17 +211,30 @@ class Tg500edApp(App):
         demo: bool = False,
         profile: str = "tg500",
         device: DemoDevice | None = None,
+        config_path: str | None = None,
     ) -> None:
         super().__init__()
         self.port = port
         self.demo = demo or (port == "")
         self.profile = profile
         self.profile_obj = banks.SY85 if profile == "sy85" else banks.TG500
+        self._config_path = (
+            config_path if config_path is not None else config.DEFAULT_PATH
+        )
+        self.channel = 0
+        remembered = config.load_channel(self._config_path)
+        if remembered is not None:
+            self.channel = remembered
         self.device: DemoDevice | None
         if device is not None:
             self.device = device
         else:
-            self.device = DemoDevice() if self.demo else None
+            self.device = DemoDevice(channel=self.channel) if self.demo else None
+        if self.device is not None and hasattr(self.device, "channel"):
+            try:
+                self.device.channel = self.channel
+            except Exception:
+                pass
         self.banks: list[_Bank] = (
             _demo_banks() if self.demo or not port else cached_banks(self.profile_obj)
         )
@@ -266,6 +283,7 @@ class Tg500edApp(App):
                 RtMidiTransport(self.port),
                 device_number=config.device_number(),
             )
+            bridge.channel = self.channel  # type: ignore[attr-defined]
             loaded = load_banks(self.profile_obj, bridge)
             self.call_from_thread(
                 self._show_loaded_banks, loaded, f"online ({self.port})"
@@ -320,7 +338,8 @@ class Tg500edApp(App):
         name = slots[index].name if slots else ""
         detail = (
             f"Bank: {_literal(bank.name)}  Kind: {_literal(bank.kind)}  "
-            f"Index: {index}  Name: {_literal(name)}"
+            f"Index: {index}  Name: {_literal(name)}  "
+            f"Channel: {self.channel + 1}"
         )
         self.query_one("#detail", Static).update(detail)
 
@@ -348,7 +367,8 @@ class Tg500edApp(App):
             slot = slots[row]
             detail = (
                 f"Bank: {_literal(bank.name)}  Kind: {_literal(bank.kind)}  "
-                f"Index: {row}  Name: {_literal(slot.name)}"
+                f"Index: {row}  Name: {_literal(slot.name)}  "
+                f"Channel: {self.channel + 1}"
             )
             self.query_one("#detail", Static).update(detail)
 
@@ -427,6 +447,52 @@ class Tg500edApp(App):
             slots[row].favourite = not slots[row].favourite
             self._populate_slots()
             self._update_detail_for_cursor(row)
+
+    def _channel(self) -> int:
+        return self.channel
+
+    def _set_channel(self, channel: int) -> None:
+        channel = max(0, min(15, channel))
+        try:
+            if self.device is not None:
+                self.device.channel = channel
+        except Exception:
+            self._set_status("this device has no settable channel")
+            return
+        self.channel = channel
+        self._remember_channel(channel)
+        self._update_detail()
+        self._set_status(f"sending on MIDI channel {channel + 1}")
+
+    def _remember_channel(self, channel: int) -> None:
+        try:
+            config.save_channel(channel, self._config_path)
+        except OSError:
+            pass
+
+    def action_channel_up(self) -> None:
+        self._set_channel(self.channel + 1)
+
+    def action_channel_down(self) -> None:
+        self._set_channel(self.channel - 1)
+
+    def action_pick_channel(self) -> None:
+        def apply(text: str | None) -> None:
+            if not text:
+                return
+            try:
+                value = int(text)
+            except ValueError:
+                self._set_status(f"{text!r} is not a number")
+                return
+            if not 1 <= value <= 16:
+                self._set_status("MIDI channels are 1-16")
+                return
+            self._set_channel(value - 1)
+
+        self.push_screen(
+            PromptScreen("MIDI channel (1-16):", str(self.channel + 1)), apply
+        )
 
     def action_undo(self) -> None:
         # The undo log is owned by the shared session; keep the binding safe

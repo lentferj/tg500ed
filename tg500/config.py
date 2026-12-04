@@ -43,3 +43,19 @@ def device_number(path: str | None = None) -> int:
     if not 0 <= value <= 15:
         return 15
     return value
+
+
+def load_channel(path: str | None = None) -> int | None:
+    """The persisted MIDI channel, zero-based, or None when unset."""
+    return _settings.load_channel(path)
+
+
+def save_channel(channel: int, path: str | None = None) -> None:
+    """Persist a zero-based MIDI channel."""
+    _settings.save_channel(channel, path)
+
+
+def channel(path: str | None = None) -> int:
+    """The persisted MIDI channel as a 1-based number, defaulting to 1."""
+    value = load_channel(path)
+    return 1 if value is None else value + 1
