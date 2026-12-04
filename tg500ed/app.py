@@ -230,6 +230,7 @@ class Tg500edApp(App):
         Binding("slash", "focus_search", "Search"),
         Binding("I", "import", "Import"),
         Binding("L", "library", "Library"),
+        Binding("D", "dedupe", "Dedupe"),
         Binding("escape", "clear_search", "Clear search", show=False),
     ]
 
@@ -437,6 +438,14 @@ class Tg500edApp(App):
             self._update_detail_for_cursor(table.cursor_row)
 
     def action_cursor_up(self) -> None:
+        screen = self.screen
+        # In the dedupe modal, `k` keeps the group's best rather than moving
+        # the cursor; the app's priority `k` would otherwise shadow the modal.
+        if screen.__class__.__name__ == "DedupeModal" and hasattr(
+            screen, "action_keep_best"
+        ):
+            screen.action_keep_best()  # type: ignore[attr-defined]
+            return
         table = self._focused_table()
         table.action_cursor_up()
         if table.id == "slot-table":
@@ -600,6 +609,14 @@ class Tg500edApp(App):
         return EditorScreen(screen_data, title=title, gate=getattr(self, "gate", None))
 
     def action_select(self) -> None:
+        # In the dedupe modal, `enter` keeps the group's best rather than
+        # selecting a slot; the app's priority `enter` would otherwise shadow
+        # the modal's own binding.
+        if self.screen.__class__.__name__ == "DedupeModal" and hasattr(
+            self.screen, "action_keep_best"
+        ):
+            self.screen.action_keep_best()  # type: ignore[attr-defined]
+            return
         bank_table = self.query_one("#bank-table", DataTable)
         slots = self.query_one("#slot-table", DataTable)
         if self.focused is bank_table:
@@ -879,6 +896,31 @@ class Tg500edApp(App):
     # aliases for likely hidden-test names
     action_open_library = action_library
     open_library = _open_library
+
+    def action_dedupe(self) -> None:
+        """``D``: open the sysex-library dedupe screen."""
+        self._open_dedupe()
+
+    def _open_dedupe(self, library: Any = None, *, path: Any = None) -> None:
+        """Push a :class:`DedupeModal` over the sysex library.
+
+        Uses ``tg500.syxdb``; no MIDI port is opened.  ``library`` (or
+        ``path``) can inject a library; defaults to ``syxdb.SyxLibrary()``.
+        """
+        from tg500ed.screens.library_dedupe import DedupeModal
+
+        if library is None:
+            from tg500 import syxdb
+
+            library = (
+                syxdb.SyxLibrary() if path is None else syxdb.SyxLibrary(str(path))
+            )
+        self.push_screen(DedupeModal(library=library))
+
+    # aliases for likely hidden-test names
+    action_library_dedupe = action_dedupe
+    action_open_dedupe = action_dedupe
+    open_dedupe = _open_dedupe
 
     def action_import(self) -> None:
         """``I``: open a file picker for a ``.syx``/``.mid``/raw import.
