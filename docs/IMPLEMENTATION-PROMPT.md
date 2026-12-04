@@ -1039,3 +1039,14 @@ use the ladder, fix the test, or record the gap.
   KEY-MAP from `Tg500edApp.BINDINGS`; corrected the disclaimer's stale
   "write path not implemented" note; STATUS.md records the honest handoff.
   `make check` green (1066 tests). Commit `063c3c1`. Status: done.
+
+- 2026-12-04 — D03: final run log. Full QA green (`make check`: 1066 tests passed,
+  ruff/mypy/vulture/deptry/detect-secrets clean). Hardware: H01-H03, H05, H06, H08
+  pass; H04 and H07 blocked (documented); H09 SY85 offline/unverified. Backups:
+  pre-implementation `~/git-repos/tg500ed-backups/2026-12-03-pre-implementation/`
+  (213 manifest records, 212 checksum-valid), run backup
+  `backups/2026-12-03-autonomous/` (212 records, SHA-256 match), final
+  `backups/2026-12-04-autonomous-final5/` (212 records, stored records match H02;
+  only volatile multi edit buffer drifts). cli.py remains 100% line and branch
+  coverage. Remaining risk: effect slot map unmeasured (H04 blocked); SY85
+  unverified; H07 init/switch exercise needs supervised bench work. Status: done.
