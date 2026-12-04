@@ -29,6 +29,44 @@ def _literal(text: object) -> str:
     return str(text)
 
 
+def _perf_selected(requested: Any) -> int | None:
+    """Return a selected performance layer, or None to flatten all."""
+    if requested is None or isinstance(requested, bool):
+        return None
+    if isinstance(requested, int):
+        return requested if requested in model.PERF_BINDINGS else None
+    text = str(requested).strip().lower()
+    if text in ("", "all", "any", "*", "performance", "perf"):
+        return None
+    if text in ("common", "c", "0"):
+        return 0
+    digits = "".join(ch for ch in text if ch.isdigit())
+    if digits and int(digits) in model.PERF_BINDINGS:
+        return int(digits)
+    return None
+
+
+def _flatten_perf_bindings() -> list[Any]:
+    flattened: list[Any] = []
+    try:
+        for group in model.PERF_BINDINGS.values():
+            flattened.extend(list(group))
+    except Exception:  # pragma: no cover - defensive
+        flattened = []
+    return flattened
+
+
+def _resolve_perf_bindings(requested: Any) -> list[Any]:
+    """Resolve a performance page/layer request into a binding list."""
+    selected = _perf_selected(requested)
+    if selected is None:
+        return _flatten_perf_bindings()
+    try:
+        return list(model.PERF_BINDINGS[selected])
+    except Exception:  # pragma: no cover - defensive
+        return _flatten_perf_bindings()
+
+
 @dataclass
 class PerformanceScreen:
     """Lightweight holder for the performance editor page."""
@@ -38,6 +76,9 @@ class PerformanceScreen:
     bank: Any = None
     slot: Any = None
     name: str = "Performance"
+    page: Any = None
+    layer: Any = None
+    group: Any = None
     bindings_list: list[Any] = field(default_factory=list)
 
     BINDINGS: ClassVar[list[Any]] = [
@@ -51,13 +92,12 @@ class PerformanceScreen:
         if self.data is None and self.record is not None:
             self.data = getattr(self.record, "data", None)
         if not self.bindings_list:
-            flattened: list[Any] = []
-            try:
-                for group in model.PERF_BINDINGS.values():
-                    flattened.extend(list(group))
-            except Exception:  # pragma: no cover - defensive
-                flattened = []
-            self.bindings_list = flattened
+            requested = self.page
+            if requested is None:
+                requested = self.layer
+            if requested is None:
+                requested = self.group
+            self.bindings_list = _resolve_perf_bindings(requested)
 
     @property
     def title(self) -> str:

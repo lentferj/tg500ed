@@ -480,6 +480,18 @@ class Tg500edApp(App):
                 break
         return EffectsScreen(data=data, bank=bank, slot=index)
 
+    def _performance_screen_data(self, bank: Any, index: int, page: Any = None) -> Any:
+        from tg500ed.screens.performance import PerformanceScreen
+
+        device = getattr(self, "device", None)
+        data = None
+        for attr in ("performance", "perf"):
+            value = getattr(device, attr, None)
+            if value is not None:
+                data = value
+                break
+        return PerformanceScreen(data=data, bank=bank, slot=index, page=page)
+
     def _screen_data_for_kind(
         self, kind: str, bank: Any, index: int, page: Any = None
     ) -> Any:
@@ -489,9 +501,7 @@ class Tg500edApp(App):
         elif "effect" in kind or "fx" in kind:
             result = self._effects_screen_data(bank, index, page)
         elif "performance" in kind:
-            from tg500ed.screens.performance import PerformanceScreen
-
-            result = PerformanceScreen()
+            result = self._performance_screen_data(bank, index, page)
         elif "multi" in kind:
             from tg500ed.screens.multi import MultiScreen
 
