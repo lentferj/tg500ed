@@ -3,7 +3,7 @@
 #
 # This file is part of tg500ed.
 
-"""Library import, capture and dedupe smoke tests."""
+"""Library import, capture and dedupe tests."""
 
 from __future__ import annotations
 
@@ -31,10 +31,16 @@ def test_library_import_literal_and_rows() -> None:
             lib.insert_record(_record(), kind=dumps.VOICE, name="Alpha")
             screen = LibraryImportScreen(library=lib)
             assert _literal("abc") == "abc"
-            assert screen.rows()
-            assert screen.values()
+            assert screen.rows() == ["import"]
+            assert screen.values() == [0]
         finally:
             lib.close()
+
+
+def test_library_import_empty_state() -> None:
+    screen = LibraryImportScreen()
+    assert screen.rows() == ["import"]
+    assert screen.values() == [0]
 
 
 def test_library_import_bindings() -> None:
@@ -49,10 +55,18 @@ def test_library_dedupe_literal_and_rows() -> None:
             lib.insert_record(_record(), kind=dumps.VOICE, name="Alpha")
             screen = LibraryDedupeScreen(library=lib)
             assert dedupe_literal("abc") == "abc"
-            assert screen.rows()
-            assert screen.values()
+            rows = screen.rows()
+            values = screen.values()
+            assert rows and values
+            assert len(rows) == len(values)
         finally:
             lib.close()
+
+
+def test_library_dedupe_empty_state() -> None:
+    screen = LibraryDedupeScreen()
+    assert screen.rows() == ["dedupe"]
+    assert screen.values() == [0]
 
 
 def test_library_dedupe_bindings() -> None:

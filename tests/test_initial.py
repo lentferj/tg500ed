@@ -96,3 +96,117 @@ def test_initial_setup_is_refused() -> None:
 def test_initial_kit_names_are_refused() -> None:
     with pytest.raises(ValueError, match="drum kit"):
         initial.initial_record(dumps.DRUM, kit="nope")
+
+
+def test_initial_drum_key_is_refused() -> None:
+    """An unknown drum key number is refused."""
+    with pytest.raises(ValueError, match="drum key"):
+        initial.initial_record(dumps.DRUM, kit="kit", key=999)
+
+
+class TestDrumKitBoundaries:
+    """All four drum kits at every key boundary (36, 84, and a middle key)."""
+
+    @pytest.mark.parametrize("kit", ["kit", "zones", "gmidi", "efect"])
+    def test_drum_kit_key_36_lower_boundary(self, kit: str) -> None:
+        record = initial.initial_record(dumps.DRUM, kit=kit, key=36)
+        assert record.fmt == dumps.FMT_DRUM
+        assert len(record.data) == 675
+        # Key 36 is the first valid drum key
+        key_table = model.DRUM_BINDINGS[36]
+        assert key_table.get(record.data, "wave_number") >= 0
+        assert key_table.get(record.data, "volume") >= 0
+
+    @pytest.mark.parametrize("kit", ["kit", "zones", "gmidi", "efect"])
+    def test_drum_kit_key_84_upper_boundary(self, kit: str) -> None:
+        record = initial.initial_record(dumps.DRUM, kit=kit, key=84)
+        assert record.fmt == dumps.FMT_DRUM
+        assert len(record.data) == 675
+        # Key 84 is the last valid drum key
+        key_table = model.DRUM_BINDINGS[84]
+        assert key_table.get(record.data, "wave_number") >= 0
+        assert key_table.get(record.data, "volume") >= 0
+
+    @pytest.mark.parametrize("kit", ["kit", "zones", "gmidi", "efect"])
+    def test_drum_kit_key_60_middle_boundary(self, kit: str) -> None:
+        record = initial.initial_record(dumps.DRUM, kit=kit, key=60)
+        assert record.fmt == dumps.FMT_DRUM
+        assert len(record.data) == 675
+        # Key 60 (Middle C) is a valid middle key
+        key_table = model.DRUM_BINDINGS[60]
+        assert key_table.get(record.data, "wave_number") >= 0
+        assert key_table.get(record.data, "volume") >= 0
+
+
+class TestInitialRecordRefusals:
+    """Refusal paths for unknown kind/kit/key."""
+
+    def test_unknown_kind_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="unknown initial record kind"):
+            initial.initial_record("notakind")
+
+    def test_unknown_drum_kit_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="drum kit"):
+            initial.initial_record(dumps.DRUM, kit="unknown")
+
+    def test_unknown_drum_key_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="drum key"):
+            initial.initial_record(dumps.DRUM, kit="kit", key=35)  # Below range
+        with pytest.raises(ValueError, match="drum key"):
+            initial.initial_record(dumps.DRUM, kit="kit", key=85)  # Above range
+        with pytest.raises(ValueError, match="drum key"):
+            initial.initial_record(dumps.DRUM, kit="kit", key=999)  # Way out
+
+    def test_setup_kind_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="no documented initial setup"):
+            initial.initial_record(dumps.SETUP)
+
+
+class TestBindingTableDecodesCleanly:
+    """A record whose binding table decodes cleanly for every kind."""
+
+    def test_voice_binding_table_decodes_all_set_fields(self) -> None:
+        record = initial.initial_record(dumps.VOICE)
+        table = model.VOICE_BINDINGS
+        # All fields we set in initial_record should decode cleanly
+        assert table.get(record.data, "voice_total_level") == 127
+        assert table.get(record.data, "volume_low_limit") == 0
+        assert table.get(record.data, "effect_mode") == 2
+        assert table.get(record.data, "effect1_type") == 6
+        assert table.get(record.data, "effect2_type") == 57
+        assert table.get(record.data, "effect_send_level") == 127
+        assert table.get(record.data, "effect1_level_a") == 100
+        assert table.get(record.data, "effect2_level_b") == 100
+
+    def test_performance_binding_table_decodes_all_set_fields(self) -> None:
+        record = initial.initial_record(dumps.PERFORMANCE)
+        common = model.PERF_BINDINGS[0]
+        assert common.get(record.data, "performance_total_level") == 80
+        assert common.get(record.data, "effect_mode") == 2
+        assert common.get(record.data, "effect1_type") == 6
+        assert common.get(record.data, "effect2_type") == 57
+        assert common.get(record.data, "effect1_level_a") == 100
+        assert common.get(record.data, "effect2_level_b") == 100
+        for layer in (1, 2, 3, 4):
+            assert model.PERF_BINDINGS[layer].get(record.data, "layer_volume") == 127
+
+    def test_multi_binding_table_decodes_all_set_fields(self) -> None:
+        record = initial.initial_record(dumps.MULTI)
+        table0 = model.MULTI_BINDINGS[0]
+        assert table0.get(record.data, "effect_mode") == 2
+        assert table0.get(record.data, "effect1_type") == 6
+        assert table0.get(record.data, "effect2_type") == 57
+        assert table0.get(record.data, "effect1_level_a") == 100
+        assert table0.get(record.data, "effect2_level_b") == 100
+        assert model.MULTI_BINDINGS[1].get(record.data, "inst_volume") == 127
+        assert model.MULTI_BINDINGS[16].get(record.data, "inst_voice_number") == 63
+
+    @pytest.mark.parametrize("kit", ["kit", "zones", "gmidi", "efect"])
+    def test_drum_binding_table_decodes_all_set_fields(self, kit: str) -> None:
+        record = initial.initial_record(dumps.DRUM, kit=kit, key=36)
+        common = model.DRUM_BINDINGS[0]
+        _kit_name, _page, effect1_type, wave_number, volume = initial._DRUM_KITS[kit]
+        assert common.get(record.data, "effect1_type") == effect1_type
+        key_table = model.DRUM_BINDINGS[36]
+        assert key_table.get(record.data, "wave_number") == wave_number
+        assert key_table.get(record.data, "volume") == volume

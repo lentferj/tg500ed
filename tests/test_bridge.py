@@ -23,6 +23,7 @@ import pytest
 from fake_midi import FakeTransport
 
 from tg500 import banks, bridge, dumps, messages
+from tg500.bridge import DeviceTimeout, DumpChecksumError, WriteRefused, WrongRecord
 
 
 def _setup_frame(fmt: str = dumps.FMT_SETUP) -> bytes:
@@ -76,6 +77,33 @@ class TestDetect:
         transport = FakeTransport([])
         b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=0.01)
         assert b.detect() is None
+
+    def test_detect_returns_none_on_unrecognized_frame(self):
+        # Send a voice frame instead of setup
+        record = _record()
+        transport = FakeTransport([record.raw])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        assert b.detect() is None
+
+    def test_detect_updates_bridge_profile(self):
+        transport = FakeTransport([_setup_frame(dumps.FMT_SY85_SETUP)])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        assert b.profile is banks.TG500  # Initial profile
+        found = b.detect()
+        assert found is banks.SY85
+        assert b.profile is banks.SY85  # Profile updated
+
+    def test_detect_skips_duplicate_format(self):
+        # Both profiles share the same format in some edge case; detect uses `seen` set
+        # This test ensures the seen set prevents duplicate attempts
+        transport = FakeTransport([_setup_frame(dumps.FMT_SETUP)])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        # First call consumes the frame
+        assert b.detect() is banks.TG500
+        # Second call with empty transport returns None (no more frames)
+        transport2 = FakeTransport([])
+        b2 = bridge.Bridge(banks.TG500, transport2, device_number=15, timeout=0.01)
+        assert b2.detect() is None
 
 
 class TestReadRecord:
@@ -139,6 +167,24 @@ class TestSend:
         assert slept == [bridge.SEND_GAP]
 
     def test_send_param_bytes(self):
+        transport = FakeTransport([])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        b.send_param(group=2, subgroup=0, param=0x0123, value=0x0456)
+        expected = messages.parameter_change(
+            device=15, group=2, subgroup=0, param=0x0123, value=0x0456
+        )
+        assert transport.sent == [expected]
+
+    def test_send_param_on_sy85_raises_write_refused(self):
+        """SY85 profile has writes_allowed=False; send_param must refuse."""
+        transport = FakeTransport([])
+        b = bridge.Bridge(banks.SY85, transport, device_number=15, timeout=1.0)
+        with pytest.raises(WriteRefused, match="writes are disabled for profile sy85"):
+            b.send_param(group=2, subgroup=0, param=0x0123, value=0x0456)
+        assert transport.sent == []
+
+    def test_send_param_on_tg500_sends_documented_frame(self):
+        """TG500 profile allows writes; send_param sends the parameter-change frame."""
         transport = FakeTransport([])
         b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
         b.send_param(group=2, subgroup=0, param=0x0123, value=0x0456)
@@ -238,3 +284,160 @@ class TestTransportProtocol:
     def test_fake_transport_is_transport(self):
         t = FakeTransport([])
         assert isinstance(t, bridge.Transport)
+
+
+class TestStreamReassembly:
+    """_extract_frames and _receive_frames: split reads, multi-frame chunks, garbage."""
+
+    def test_leading_garbage_before_f0_is_discarded(self):
+        record = _record()
+        raw = record.raw
+        # Prepend garbage bytes (not F0, not real-time). FE is real-time,
+        # ignored by split_sysex.
+        garbage = b"\x00\x80\x90\xfe"
+        chunk1 = garbage + raw[:10]
+        chunk2 = raw[10:]
+        transport = FakeTransport([chunk1, chunk2])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        got = b.read_record(record.fmt, record.mt, record.mn)
+        assert got.data == record.data
+
+    def test_multiple_frames_in_one_read_returns_first_matching(self):
+        record = _record()
+        other = _record(fmt=dumps.FMT_VOICE, mt=1, mn=2)
+        # Both frames arrive in a single chunk
+        chunk = record.raw + other.raw
+        transport = FakeTransport([chunk])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        got = b.read_record(record.fmt, record.mt, record.mn)
+        assert got.data == record.data
+
+    def test_multiple_frames_in_one_read_skips_non_matching(self):
+        record = _record()
+        other = _record(fmt=dumps.FMT_VOICE, mt=1, mn=2)
+        # Non-matching frame first, then matching
+        chunk = other.raw + record.raw
+        transport = FakeTransport([chunk])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        got = b.read_record(record.fmt, record.mt, record.mn)
+        assert got.data == record.data
+
+    def test_split_sysex_across_three_reads(self):
+        record = _record()
+        raw = record.raw
+        # Split into three chunks
+        chunk1 = raw[:5]
+        chunk2 = raw[5:15]
+        chunk3 = raw[15:]
+        transport = FakeTransport([chunk1, chunk2, chunk3])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        got = b.read_record(record.fmt, record.mt, record.mn)
+        assert got.data == record.data
+
+    def test_real_time_bytes_interleaved_are_ignored(self):
+        record = _record()
+        raw = record.raw
+        # Interleave FE (Active Sensing) and F8 (Timing Clock) BETWEEN frames,
+        # not inside a frame - split_sysex ignores real-time bytes anywhere,
+        # but a frame split across reads must not have real-time bytes inside
+        # it in this test because we're chunking arbitrarily.
+        # Instead, put real-time bytes between complete frames.
+        rt = bytes([0xFE, 0xF8, 0xFE])  # Real-time bytes between frames
+        chunk1 = raw[:50] + rt
+        chunk2 = raw[50:]
+        transport = FakeTransport([chunk1, chunk2])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        got = b.read_record(record.fmt, record.mt, record.mn)
+        assert got.data == record.data
+
+    def test_real_time_bytes_between_frames_in_one_chunk(self):
+        """Real-time bytes between two frames in a single read are ignored."""
+        record = _record()
+        other = _record(fmt=dumps.FMT_VOICE, mt=1, mn=2)
+        rt = bytes([0xFE, 0xF8])
+        chunk = record.raw + rt + other.raw
+        transport = FakeTransport([chunk])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        got = b.read_record(record.fmt, record.mt, record.mn)
+        assert got.data == record.data
+
+
+class TestChecksumAndWrongRecord:
+    """Checksum validation and wrong-record handling."""
+
+    def test_checksum_failure_raises_with_record(self):
+        record = _record()
+        frame = bytearray(record.raw)
+        # Corrupt the checksum byte (second-to-last)
+        frame[-2] = (frame[-2] + 1) & 0x7F
+        transport = FakeTransport([bytes(frame)])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        with pytest.raises(DumpChecksumError) as exc:
+            b.read_record(record.fmt, record.mt, record.mn)
+        assert exc.value.record.checksum_ok is False
+        assert exc.value.record.fmt == record.fmt
+
+    def test_wrong_record_then_correct_record_in_same_chunk(self):
+        record = _record()
+        wrong = _record(fmt=dumps.FMT_VOICE, mt=1, mn=2)
+        # Wrong record first, then correct record in same read
+        chunk = wrong.raw + record.raw
+        transport = FakeTransport([chunk])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        got = b.read_record(record.fmt, record.mt, record.mn)
+        assert got.data == record.data
+
+    def test_wrong_record_raises_when_no_correct_record_follows(self):
+        record = _record()
+        wrong = _record(fmt=dumps.FMT_VOICE, mt=1, mn=2)
+        transport = FakeTransport([wrong.raw])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        with pytest.raises(WrongRecord) as exc:
+            b.read_record(record.fmt, record.mt, record.mn)
+        assert exc.value.record.fmt == wrong.fmt
+
+    def test_unparseable_frame_is_skipped(self):
+        record = _record()
+        # A frame that parse_dump will reject (not a bulk dump)
+        garbage_frame = b"\xf0\x43\x10\x29\x00\x00\x00\x00\xf7"  # Too short for bulk
+        chunk = garbage_frame + record.raw
+        transport = FakeTransport([chunk])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        got = b.read_record(record.fmt, record.mt, record.mn)
+        assert got.data == record.data
+
+
+class TestTimeoutRetry:
+    """Timeout and retry logic in read_record."""
+
+    def test_retry_on_timeout_succeeds_on_second_attempt(self):
+        record = _record()
+        # First receive returns None (timeout), second returns the frame.
+        transport = FakeTransport([None, record.raw])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        got = b.read_record(record.fmt, record.mt, record.mn)
+        assert got.data == record.data
+
+    def test_two_timeouts_raises_device_timeout(self):
+        transport = FakeTransport([None, None])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=0.01)
+        with pytest.raises(DeviceTimeout):
+            b.read_record(dumps.FMT_VOICE, 0, 7)
+
+    def test_timeout_then_wrong_record_raises_wrong_record(self):
+        record = _record()
+        wrong = _record(fmt=dumps.FMT_VOICE, mt=1, mn=2)
+        # First attempt: timeout. Second attempt: wrong record only.
+        transport = FakeTransport([None, wrong.raw])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=0.01)
+        with pytest.raises(WrongRecord):
+            b.read_record(record.fmt, record.mt, record.mn)
+
+    def test_two_timeouts_then_wrong_record_raises_wrong_record(self):
+        record = _record()
+        wrong = _record(fmt=dumps.FMT_VOICE, mt=1, mn=2)
+        # Two timeouts, then wrong record on third (but only 2 attempts)
+        transport = FakeTransport([None, None, wrong.raw])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=0.01)
+        with pytest.raises(DeviceTimeout):
+            b.read_record(record.fmt, record.mt, record.mn)

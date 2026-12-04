@@ -55,3 +55,15 @@ def test_capture_screenshots_helpers() -> None:
     assert "browser" in names
     assert svg_filename("browser") == "browser.svg"
     assert png_filename("browser") == "browser.png"
+
+
+class TestDemoApp:
+    async def test_demo_app_renders_browser_shell(self) -> None:
+        from tg500ed.app import Tg500edApp
+
+        app = Tg500edApp(device=DemoDevice(), demo=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app.query_one("#bank-table") is not None
+            assert app.query_one("#slot-table") is not None
+            assert len(app.banks) == 6

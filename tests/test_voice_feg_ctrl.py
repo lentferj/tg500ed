@@ -8,7 +8,7 @@
 # Foundation, either version 2 of the License, or (at your option) any later
 # version.
 
-"""Voice filter EG and controller page smoke tests."""
+"""Voice filter EG and controller page tests."""
 
 from __future__ import annotations
 
@@ -21,8 +21,18 @@ def test_voice_feg_literal_and_rows() -> None:
     record = initial.initial_record(dumps.VOICE)
     screen = VoiceFegScreen(record=record)
     assert _literal("abc") == "abc"
-    assert screen.rows()
-    assert screen.values()
+    rows = screen.rows()
+    values = screen.values()
+    assert len(rows) == len(values) == 129
+    assert rows[0] == "effect mode"
+    assert values[0] == 2
+    assert screen.title == "Voice filter EG"
+
+
+def test_voice_feg_empty_state() -> None:
+    screen = VoiceFegScreen()
+    assert len(screen.rows()) == 129
+    assert screen.values() == []
 
 
 def test_voice_ctrl_bindings() -> None:

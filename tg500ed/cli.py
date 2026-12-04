@@ -710,6 +710,8 @@ def _cmd_db_list(_device: Bridge | None, args: argparse.Namespace) -> None:
 def _cmd_db_rate(_device: Bridge | None, args: argparse.Namespace) -> None:
     path = _db_path(args)
     with syxdb.SyxLibrary(path) as lib:
+        if lib.get(args.id) is None:
+            raise CliError(f"library has no record {args.id}", code=2)
         lib.set_rating(args.id, args.stars)
     print(f"rated {args.id} = {args.stars}")
 
@@ -717,6 +719,8 @@ def _cmd_db_rate(_device: Bridge | None, args: argparse.Namespace) -> None:
 def _cmd_db_tag(_device: Bridge | None, args: argparse.Namespace) -> None:
     path = _db_path(args)
     with syxdb.SyxLibrary(path) as lib:
+        if lib.get(args.id) is None:
+            raise CliError(f"library has no record {args.id}", code=2)
         lib.set_tags(args.id, args.tags)
     print(f"tagged {args.id}")
 
@@ -724,6 +728,8 @@ def _cmd_db_tag(_device: Bridge | None, args: argparse.Namespace) -> None:
 def _cmd_db_note(_device: Bridge | None, args: argparse.Namespace) -> None:
     path = _db_path(args)
     with syxdb.SyxLibrary(path) as lib:
+        if lib.get(args.id) is None:
+            raise CliError(f"library has no record {args.id}", code=2)
         lib.set_note(args.id, args.note)
     print(f"noted {args.id}")
 

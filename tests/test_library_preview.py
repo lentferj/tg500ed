@@ -3,7 +3,7 @@
 #
 # This file is part of tg500ed.
 
-"""Library send, preview and audition smoke tests."""
+"""Library send, preview and audition tests."""
 
 from __future__ import annotations
 
@@ -29,11 +29,21 @@ def test_library_preview_literal_and_rows() -> None:
             lib.insert_record(_record(), kind=dumps.VOICE, name="Alpha")
             screen = LibrarySendScreen(library=lib)
             assert _literal("abc") == "abc"
-            assert screen.rows()
-            assert screen.values()
-            assert "preview:" in screen.preview()
+            assert screen.rows() == ["Alpha"]
+            assert screen.values() == [0]
+            assert screen.preview() == "preview: Alpha (voice)"
+            assert screen.send() is None
+            assert screen.audition() is None
+            assert screen.BINDINGS
         finally:
             lib.close()
+
+
+def test_library_preview_empty_state() -> None:
+    screen = LibrarySendScreen()
+    assert screen.rows() == ["send"]
+    assert screen.values() == [0]
+    assert screen.preview() == "preview: (none)"
 
 
 def test_library_preview_bindings() -> None:

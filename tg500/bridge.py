@@ -319,19 +319,18 @@ class Bridge:
         """Split complete frames off the front of ``data``.
 
         Bytes before the first ``F0`` are discarded; a partial trailing frame
-        stays in the returned leftover.
+        stays in the returned leftover.  Real-time bytes (F8..FF) inside frames
+        are ignored by the parser, so we use ``with_positions=True`` to advance
+        the buffer by the exact raw byte count consumed.
         """
         remaining = bytearray(data)
         frames: list[bytes] = []
         while True:
-            found = messages.split_sysex(bytes(remaining))
+            found = messages.split_sysex(bytes(remaining), with_positions=True)
             if not found:
                 break
-            frame = found[0]
-            index = bytes(remaining).find(frame)
-            if index < 0:  # pragma: no cover - split_sysex guarantees this
-                break
-            del remaining[: index + len(frame)]
+            frame, end_index = found[0]
+            del remaining[:end_index]
             frames.append(frame)
         return frames, bytes(remaining)
 

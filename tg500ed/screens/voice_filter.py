@@ -76,7 +76,7 @@ class VoiceAmpScreen:
         out: list[int] = []
         for binding in self.bindings_list:
             try:
-                out.append(int(binding.get(self.data, binding.key)))
+                out.append(int(binding.get(self.data)))
             except Exception:  # pragma: no cover - defensive
                 out.append(0)
         return out

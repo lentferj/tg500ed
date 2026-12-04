@@ -24,6 +24,12 @@ import pytest
 from fake_midi import FakeTransport
 
 from tg500 import backup, banks, dumps, messages
+from tg500.backup import (
+    BackupChecksumError,
+    ManifestError,
+    RestoreError,
+    RestoreMismatchError,
+)
 from tg500.bridge import Bridge, ClosedGate, OpenGate, WriteGate, WriteRefused
 
 
@@ -448,3 +454,268 @@ def test_manifest_rejects_a_missing_required_field(tmp_path: Path) -> None:
     write_manifest(source.directory, document)
     with pytest.raises(backup.ManifestError, match="sha256"):
         backup.read_manifest(source.directory)
+
+
+# --- skipped targets ----------------------------------------------------------
+
+
+class TimeoutOnOneDevice(FakeTransport):
+    """A device that times out on one specific target (edit buffer drum)."""
+
+    def __init__(self, records: list[dumps.Record], timeout_key: tuple[str, int, int]):
+        super().__init__([])
+        self.records = {
+            (record.fmt, record.mt, record.mn): record.raw for record in records
+        }
+        self.timeout_key = timeout_key
+
+    def send(self, frame: bytes) -> None:
+        self.sent.append(bytes(frame))
+        parsed = messages.parse(frame)
+        if parsed.kind == messages.KIND_BULK_REQUEST:
+            # Bulk request always has fmt, mt, mn populated.
+            assert parsed.fmt is not None
+            assert parsed.mt is not None
+            assert parsed.mn is not None
+            key = (parsed.fmt, parsed.mt, parsed.mn)
+            if key == self.timeout_key:
+                # Simulate timeout by not enqueueing a reply.
+                return
+            stored = self.records.get(key)
+            if stored is not None:
+                self.enqueue(stored)
+
+
+def test_backup_skips_timed_out_target_and_writes_manifest(tmp_path: Path) -> None:
+    """One target raises DeviceTimeout; backup writes the rest and records the skip."""
+    records = all_records()
+    # The drum edit buffer is the last edit buffer (index 3 in EDIT_BUFFER_FORMATS).
+    timeout_key = (dumps.FMT_DRUM, backup.EDIT_BUFFER_MT, 0)
+    device = TimeoutOnOneDevice(records, timeout_key)
+    bridge = make_bridge(device)
+    result = backup.backup_all(bridge, tmp_path / "backup")
+
+    # 212 entries written, 1 skipped.
+    assert len(result.entries) == 212
+    assert len(result.skipped) == 1
+    skipped_target = result.skipped[0]
+    assert skipped_target.fmt == dumps.FMT_DRUM
+    assert skipped_target.mt == backup.EDIT_BUFFER_MT
+    assert skipped_target.bank == backup.EDIT_BUFFER_BANK
+
+    # Manifest contains skipped_count and skipped list.
+    document = manifest_document(result.directory)
+    assert document["record_count"] == 212
+    assert document["skipped_count"] == 1
+    assert len(document["skipped"]) == 1
+    skipped_entry = document["skipped"][0]
+    assert skipped_entry["fmt"] == dumps.FMT_DRUM
+    assert skipped_entry["mt"] == backup.EDIT_BUFFER_MT
+    assert skipped_entry["bank"] == backup.EDIT_BUFFER_BANK
+
+
+def test_read_manifest_round_trips_skipped(tmp_path: Path) -> None:
+    """read_manifest reads back the skipped list correctly."""
+    records = all_records()
+    timeout_key = (dumps.FMT_DRUM, backup.EDIT_BUFFER_MT, 0)
+    device = TimeoutOnOneDevice(records, timeout_key)
+    bridge = make_bridge(device)
+    result = backup.backup_all(bridge, tmp_path / "backup")
+
+    manifest = backup.read_manifest(result.directory)
+    assert len(manifest.records) == 212
+    assert len(manifest.skipped) == 1
+    assert manifest.skipped[0].fmt == dumps.FMT_DRUM
+    assert manifest.skipped[0].mt == backup.EDIT_BUFFER_MT
+    assert manifest.skipped[0].bank == backup.EDIT_BUFFER_BANK
+
+
+def test_read_manifest_refuses_malformed_skipped_entry(tmp_path: Path) -> None:
+    """A malformed skipped entry (missing required field) is rejected."""
+    records = all_records()
+    timeout_key = (dumps.FMT_DRUM, backup.EDIT_BUFFER_MT, 0)
+    device = TimeoutOnOneDevice(records, timeout_key)
+    bridge = make_bridge(device)
+    result = backup.backup_all(bridge, tmp_path / "backup")
+
+    document = manifest_document(result.directory)
+    # Corrupt the skipped entry by removing a required field.
+    document["skipped"][0].pop("fmt")
+    write_manifest(result.directory, document)
+
+    with pytest.raises(backup.ManifestError, match="fmt"):
+        backup.read_manifest(result.directory)
+
+
+class TestRestoreRefusals:
+    """Restore-time validation: tampered files, manifest mismatches,
+    path traversal, wrong profile, bad checksum gating."""
+
+    def test_restore_refuses_tampered_file_sha256(self, tmp_path: Path) -> None:
+        source = backup.backup_all(
+            make_bridge(MemoryDevice(all_records())), tmp_path / "backup"
+        )
+        # Tamper with a record file
+        (source.directory / "int1-voices" / "000.syx").write_bytes(b"tampered")
+
+        replay = MemoryDevice(all_records())
+        with pytest.raises(ManifestError, match="SHA-256"):
+            backup.restore_all(make_bridge(replay), source.directory)
+        assert replay.sent == []
+
+    def test_restore_refuses_manifest_record_count(self, tmp_path: Path) -> None:
+        source = backup.backup_all(
+            make_bridge(MemoryDevice(all_records())), tmp_path / "backup"
+        )
+        document = manifest_document(source.directory)
+        document["record_count"] = 999  # Wrong count
+        write_manifest(source.directory, document)
+
+        replay = MemoryDevice(all_records())
+        with pytest.raises(ManifestError, match="record_count"):
+            backup.restore_all(make_bridge(replay), source.directory)
+        assert replay.sent == []
+
+    def test_restore_refuses_traversing_file_path(self, tmp_path: Path) -> None:
+        source = backup.backup_all(
+            make_bridge(MemoryDevice(all_records())), tmp_path / "backup"
+        )
+        document = manifest_document(source.directory)
+        document["records"][0]["file"] = "../escape.syx"
+        write_manifest(source.directory, document)
+
+        replay = MemoryDevice(all_records())
+        with pytest.raises(ManifestError, match=r"relative|escapes"):
+            backup.restore_all(make_bridge(replay), source.directory)
+        assert replay.sent == []
+
+    def test_restore_refuses_wrong_profile(self, tmp_path: Path) -> None:
+        source = backup.backup_all(
+            make_bridge(MemoryDevice(all_records())), tmp_path / "backup"
+        )
+        document = manifest_document(source.directory)
+        document["profile"] = "sy85"
+        write_manifest(source.directory, document)
+
+        replay = MemoryDevice(all_records())
+        with pytest.raises(RestoreError, match="backup was made for"):
+            backup.restore_all(make_bridge(replay), source.directory)
+        assert replay.sent == []
+
+    def test_restore_refuses_checksum_failed_backup(self, tmp_path: Path) -> None:
+        # Create a backup with a checksum failure
+        records = all_records()
+        frame = bytearray(records[0].raw)
+        frame[-2] ^= 0x01
+        records[0] = dumps.parse_dump(bytes(frame))
+        device = MemoryDevice(records)
+
+        with pytest.raises(BackupChecksumError) as exc:
+            backup.backup_all(make_bridge(device), tmp_path / "bad_backup")
+
+        bad_backup = exc.value.backup
+        assert bad_backup.checksum_failures
+
+        # Try to restore it - the restore should fail at manifest validation
+        # because the manifest records checksum_ok=False
+        replay = MemoryDevice(all_records())
+        with pytest.raises(ManifestError, match="record checksum is bad"):
+            backup.restore_all(make_bridge(replay), bad_backup.directory)
+        assert replay.sent == []
+
+
+class TestSkippedRecordPaths:
+    """Cover skipped-record and restore-mismatch paths not already covered."""
+
+    def test_backup_skips_multiple_timeouts(self, tmp_path: Path) -> None:
+        """Multiple targets time out; all are recorded in skipped."""
+        records = all_records()
+        # Time out on two edit buffers: drum and multi
+        timeout_keys = [
+            (dumps.FMT_DRUM, backup.EDIT_BUFFER_MT, 0),
+            (dumps.FMT_MULTI, backup.EDIT_BUFFER_MT, 0),
+        ]
+
+        class MultiTimeoutDevice(FakeTransport):
+            def __init__(
+                self,
+                records: list[dumps.Record],
+                timeout_keys: list[tuple[str, int, int]],
+            ):
+                super().__init__([])
+                self.records = {
+                    (record.fmt, record.mt, record.mn): record.raw for record in records
+                }
+                self.timeout_keys = set(timeout_keys)
+
+            def send(self, frame: bytes) -> None:
+                self.sent.append(bytes(frame))
+                parsed = messages.parse(frame)
+                if parsed.kind == messages.KIND_BULK_REQUEST:
+                    assert parsed.fmt is not None
+                    assert parsed.mt is not None
+                    assert parsed.mn is not None
+                    key = (parsed.fmt, parsed.mt, parsed.mn)
+                    if key in self.timeout_keys:
+                        return  # Simulate timeout
+                    stored = self.records.get(key)
+                    if stored is not None:
+                        self.enqueue(stored)
+
+        device = MultiTimeoutDevice(records, timeout_keys)
+        bridge = make_bridge(device)
+        result = backup.backup_all(bridge, tmp_path / "backup")
+
+        assert len(result.entries) == 211
+        assert len(result.skipped) == 2
+        skipped_fmts = {t.fmt for t in result.skipped}
+        assert skipped_fmts == {dumps.FMT_DRUM, dumps.FMT_MULTI}
+
+        document = manifest_document(result.directory)
+        assert document["skipped_count"] == 2
+        assert len(document["skipped"]) == 2
+
+    def test_restore_mismatch_collects_all_before_raising(self, tmp_path: Path) -> None:
+        """Multiple read-back mismatches are all reported, not just the first."""
+        records = all_records()
+        source = backup.backup_all(
+            make_bridge(MemoryDevice(records)), tmp_path / "backup"
+        )
+
+        replay = MemoryDevice(records)
+        # Corrupt three different records on write-back
+        replay.corrupt_on_write.add((dumps.FMT_VOICE, 0, 0))
+        replay.corrupt_on_write.add((dumps.FMT_PERF, 0, 0))
+        replay.corrupt_on_write.add((dumps.FMT_MULTI, 0, 0))
+
+        with pytest.raises(RestoreMismatchError) as exc:
+            backup.restore_all(make_bridge(replay), source.directory)
+
+        report = exc.value.report
+        assert len(report.mismatches) == 3
+        assert report.ok is False
+        # All three should be in mismatches
+        mismatch_labels = {m.label for m in report.mismatches}
+        assert "Int1 voices 000" in mismatch_labels
+        assert "Int1 performances 000" in mismatch_labels
+        assert "Multi 000" in mismatch_labels
+
+    def test_restore_partial_success_before_mismatch(self, tmp_path: Path) -> None:
+        """Records before a mismatch are still written; only mismatches are reported."""
+        records = all_records()
+        source = backup.backup_all(
+            make_bridge(MemoryDevice(records)), tmp_path / "backup"
+        )
+
+        replay = MemoryDevice(records)
+        # Corrupt only the last record (multi 015)
+        replay.corrupt_on_write.add((dumps.FMT_MULTI, 0, 15))
+
+        with pytest.raises(RestoreMismatchError) as exc:
+            backup.restore_all(make_bridge(replay), source.directory)
+
+        report = exc.value.report
+        # 212 restored, 1 mismatch
+        assert len(report.restored) == 212
+        assert len(report.mismatches) == 1
+        assert report.mismatches[0].label == "Multi 015"

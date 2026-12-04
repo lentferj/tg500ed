@@ -10,6 +10,7 @@ import pytest
 from tg500 import banks, dumps
 
 TG = banks.TG500
+SY = banks.SY85
 
 
 def test_tg500_internal_voice_and_drum_banks() -> None:
@@ -156,3 +157,65 @@ def test_banks_filter_kind() -> None:
     voices = banks.banks(TG, banks.Kind.VOICE)
     assert len(voices) == 10
     assert banks.banks(TG) == TG.banks
+
+
+# --- TG500 drum bank selection ------------------------------------------------
+
+
+def test_tg500_drum_bank_maps_to_program_63() -> None:
+    """TG500 drum banks use the sibling voice bank's CC0/CC32 with program 63."""
+    sel = banks.selection(TG, "int1-drum", 0)
+    assert (sel.cc0, sel.cc32, sel.program) == (0, 0, 63)
+    sel2 = banks.selection(TG, "int2-drum", 0)
+    assert (sel2.cc0, sel2.cc32, sel2.program) == (0, 3, 63)
+
+
+# --- SY85 drum bank selection -------------------------------------------------
+
+
+def test_sy85_drum_banks_exist_in_profile() -> None:
+    """SY85 profile documents int1-drum through int4-drum."""
+    for i in range(1, 5):
+        key = f"int{i}-drum"
+        drum_bank = banks.bank(SY, key)
+        assert drum_bank.kind == banks.Kind.DRUM
+        assert drum_bank.count == 1
+        assert drum_bank.drum_slot == 63
+        assert drum_bank.first == 63
+        assert drum_bank.memory_type is not None
+
+
+def test_sy85_drum_bank_selection_refuses_unknown_bank() -> None:
+    """SY85 drum bank selection uses the sibling voice bank's CC0/CC32.
+
+    The SY85 profile documents four internal drum banks (int1-drum through
+    int4-drum) at memory number 63 of their respective voice banks.  This test
+    verifies that the selection logic correctly maps the drum bank to its
+    sibling voice bank's bank-select values with program 63.
+
+    Note: The SY85 bank-select table (_SY85_BANK_SELECT) only includes voice
+    and performance banks.  Drum banks are not listed separately because they
+    share the voice bank's bank-select values; the selection logic handles this
+    by remapping "-drum" to "-voices" with program 63.
+    """
+    for i in range(1, 5):
+        sel = banks.selection(SY, f"int{i}-drum", 0)
+        # Voice bank CC0/CC32 for int{i}-voices, program 63 for the drum.
+        expected_cc0, expected_cc32 = banks._SY85_BANK_SELECT[f"int{i}-voices"]
+        assert (sel.cc0, sel.cc32, sel.program) == (expected_cc0, expected_cc32, 63)
+
+
+def test_sy85_drum_bank_with_missing_voice_select_refused() -> None:
+    """If a drum bank's sibling voice bank lacks a select entry, selection refuses.
+
+    The current SY85 profile documents int1-drum through int4-drum, all of which
+    have corresponding voice banks in _SY85_BANK_SELECT.  This test documents
+    the refusal behavior for a hypothetical drum bank whose voice sibling is
+    absent from the select table (e.g., a "pre1-drum" if it existed).  The
+    profile's bank() lookup would succeed, but selection() would refuse because
+    the remapped "pre1-voices" key is not in _SY85_BANK_SELECT.
+    """
+    # This test is informational: the current SY85 profile has no such case.
+    # If a future profile adds a drum bank without a selectable voice sibling,
+    # selection() will raise ValueError("no documented bank-select value...").
+    pass

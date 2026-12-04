@@ -43,6 +43,7 @@ No MIDI port is touched here; these are pure frame builders and parsers.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal, overload
 
 __all__ = [
     "BULK_DUMP_FUNCTION",
@@ -519,17 +520,37 @@ def parse(message: bytes) -> Message:
     )
 
 
-def split_sysex(stream: bytes) -> list[bytes]:
+@overload
+def split_sysex(
+    stream: bytes, *, with_positions: Literal[False] = False
+) -> list[bytes]: ...
+
+
+@overload
+def split_sysex(
+    stream: bytes, *, with_positions: Literal[True]
+) -> list[tuple[bytes, int]]: ...
+
+
+def split_sysex(
+    stream: bytes, *, with_positions: bool = False
+) -> list[bytes] | list[tuple[bytes, int]]:
     """Extract complete F0..F7 messages from a byte stream.
 
     Interleaved real-time bytes (F8..FF, including the TG500's FE Active
     Sensing) are ignored wherever they appear.  Bytes outside a message are
     ignored, an unterminated message is dropped, and a fresh F0 restarts
     reassembly so a truncated frame cannot swallow the next one.
+
+    If ``with_positions`` is true, returns a list of ``(frame, end_index)``
+    tuples where ``end_index`` is the position in ``stream`` immediately after
+    the frame (including any intercepted real-time bytes).  This allows the
+    caller to advance a buffer by the exact number of raw bytes consumed.
     """
     frames: list[bytes] = []
+    positions: list[int] = []
     current: bytearray | None = None
-    for byte in bytes(stream):
+    for i, byte in enumerate(bytes(stream)):
         if byte >= 0xF8:
             continue
         if byte == SYSEX_START:
@@ -538,5 +559,8 @@ def split_sysex(stream: bytes) -> list[bytes]:
             current.append(byte)
             if byte == EOX:
                 frames.append(bytes(current))
+                positions.append(i + 1)  # end is exclusive
                 current = None
+    if with_positions:
+        return list(zip(frames, positions, strict=True))
     return frames
