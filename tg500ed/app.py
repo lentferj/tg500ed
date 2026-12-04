@@ -468,30 +468,56 @@ class Tg500edApp(App):
             cls = VoiceFilterScreen
         return cls(data=data, bank=bank, slot=index)
 
+    def _effects_screen_data(self, bank: Any, index: int, page: Any = None) -> Any:
+        from tg500ed.screens.effects import EffectsScreen
+
+        device = getattr(self, "device", None)
+        data = None
+        for attr in ("effects", "effect", "fx"):
+            value = getattr(device, attr, None)
+            if value is not None:
+                data = value
+                break
+        return EffectsScreen(data=data, bank=bank, slot=index)
+
+    def _screen_data_for_kind(
+        self, kind: str, bank: Any, index: int, page: Any = None
+    ) -> Any:
+        result: Any = None
+        if "voice" in kind:
+            result = self._voice_screen_data(bank, index, page)
+        elif "effect" in kind or "fx" in kind:
+            result = self._effects_screen_data(bank, index, page)
+        elif "performance" in kind:
+            from tg500ed.screens.performance import PerformanceScreen
+
+            result = PerformanceScreen()
+        elif "multi" in kind:
+            from tg500ed.screens.multi import MultiScreen
+
+            result = MultiScreen()
+        elif "drum" in kind:
+            from tg500ed.screens.drum import DrumScreen
+
+            result = DrumScreen()
+        elif "setup" in kind:
+            from tg500ed.screens.setup import SetupScreen
+
+            result = SetupScreen()
+        return result
+
     def _editor_screen_for(
         self, bank: Any, index: int, page: Any = None, screen: Any = None
     ) -> EditorScreen:
         kind = str(getattr(bank, "kind", "") or "").lower()
+        page_name = str(page).lower().strip() if page is not None else ""
         screen_data: Any = screen
+        if screen_data is None and (
+            "effect" in page_name or "fx" in page_name or page_name in ("x",)
+        ):
+            screen_data = self._effects_screen_data(bank, index, page)
         if screen_data is None:
-            if "voice" in kind:
-                screen_data = self._voice_screen_data(bank, index, page)
-            elif "performance" in kind:
-                from tg500ed.screens.performance import PerformanceScreen
-
-                screen_data = PerformanceScreen()
-            elif "multi" in kind:
-                from tg500ed.screens.multi import MultiScreen
-
-                screen_data = MultiScreen()
-            elif "drum" in kind:
-                from tg500ed.screens.drum import DrumScreen
-
-                screen_data = DrumScreen()
-            elif "setup" in kind:
-                from tg500ed.screens.setup import SetupScreen
-
-                screen_data = SetupScreen()
+            screen_data = self._screen_data_for_kind(kind, bank, index, page)
         title = None
         if screen_data is not None and hasattr(screen_data, "title"):
             try:
