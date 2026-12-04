@@ -1099,3 +1099,9 @@ use the ladder, fix the test, or record the gap.
   edit buffer was restored from H02. Added `protect status|off|on` to the CLI for
   the bulk-protect write window. Map raw ranges were re-measured for all two-slot
   rows (0..measured maximum). Tests and gate green (1227 tests). Commit `c9586f5`.
+- 2026-12-04 — External review fixes. Gated `protect off/on` behind the write tier
+  (`--allow-write --yes`), showed unmeasured effect parameters as `-` in `fx` instead of
+  failing, refused one- and two-slot effect values that do not fit their shape, reopened
+  the MIDI port between fxsweep retries, and made the hardware all-record test reopen the
+  port after a dropped reply. `make check` green (1237 tests); hardware suite 6/6 with
+  `TG500ED_HARDWARE=1`. Commits `31b6d63`, `dd8d88a`, `cf0a0e4`, `acdd06d`, `1887e56`.
