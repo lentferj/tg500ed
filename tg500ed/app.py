@@ -100,6 +100,15 @@ _INIT_KINDS: frozenset[str] = frozenset(
     {banks.Kind.VOICE, banks.Kind.DRUM, banks.Kind.PERFORMANCE, banks.Kind.MULTI}
 )
 
+#: Bank kind -> bulk format (same mapping as the CLI export/store commands).
+_FMT_BY_KIND: dict[str, str] = {
+    banks.Kind.VOICE: dumps.FMT_VOICE,
+    banks.Kind.DRUM: dumps.FMT_DRUM,
+    banks.Kind.PERFORMANCE: dumps.FMT_PERF,
+    banks.Kind.MULTI: dumps.FMT_MULTI,
+    banks.Kind.SETUP: dumps.FMT_SETUP,
+}
+
 #: The application name used for the shared per-platform favourites database.
 FAVOURITES_APP_NAME = "tg500ed"
 
@@ -221,6 +230,24 @@ def _target_bank(profile: banks.Profile, mt: int, mn: int) -> banks.Bank | None:
     return None
 
 
+def _profile_bank_for(profile: banks.Profile, bank: Any) -> banks.Bank | None:
+    """Resolve a TUI bank to its profile ``banks.Bank``, or ``None``."""
+    key = str(getattr(bank, "key", "") or "")
+    if key:
+        try:
+            return banks.bank(profile, key)
+        except KeyError:
+            pass
+    kind = str(getattr(bank, "kind", "") or "")
+    name = str(getattr(bank, "name", "") or "")
+    for choice in banks.banks(profile, kind or None):
+        if key and choice.key == key:
+            return choice
+        if name and name in (choice.key, choice.label):
+            return choice
+    return None
+
+
 def _source_to_record(source_record: Any) -> Any:
     from tg500 import dumps, messages
 
@@ -305,6 +332,10 @@ class Tg500edApp(App):
         Binding("I", "import", "Import"),
         Binding("L", "library", "Library"),
         Binding("D", "dedupe", "Dedupe"),
+        Binding("e", "export", "Export slot"),
+        Binding("E", "export_bank", "Export bank"),
+        Binding("s", "send", "Send file"),
+        Binding("o", "store", "Store edit buffer"),
         Binding("escape", "clear_search", "Clear search", show=False),
     ]
 
@@ -1378,6 +1409,529 @@ class Tg500edApp(App):
         except Exception as exc:
             say(f"cannot arm write gate: {exc}")
             return False
+
+    # --- A25: export / send / store UI --------------------------------------
+
+    def _armed_gate(self, label: str) -> SessionGate | None:
+        """Real port + armed shared ``SessionGate``.
+
+        A locked gate or demo/no-port session sends nothing; ``label``
+        names the action in the refusal message.
+        """
+        if not self._has_real_port():
+            self._set_status(f"{label} refused: no real MIDI port; nothing sent")
+            return None
+        gate = self.gate if isinstance(self.gate, SessionGate) else None
+        if gate is None or not gate.armed:
+            self._set_status(
+                f"{label} refused: write gate is not armed (press w first)"
+            )
+            return None
+        return gate
+
+    def _armed_gate_for_write(self, label: str) -> SessionGate | None:
+        """Real port + writes-allowed profile + armed shared ``SessionGate``.
+
+        A locked gate, demo/no-port session or read-only profile sends
+        nothing; ``label`` names the action in the refusal message.
+        """
+        gate = self._armed_gate(label)
+        if gate is None:
+            return None
+        if not self.profile_obj.writes_allowed:
+            self._set_status(
+                f"{label} refused: writes are disabled for profile "
+                f"{self.profile_obj.name}"
+            )
+            return None
+        return gate
+
+    def _shared_session(self, device: Any, gate: SessionGate) -> WriteSession:
+        """The one shared gated :class:`WriteSession`, re-armed on ``device``."""
+        try:
+            device.gate = gate
+        except Exception:
+            pass
+        session = self.session
+        if not isinstance(session, WriteSession) or (
+            getattr(session, "bridge", None) is not device
+        ):
+            session = WriteSession(device)
+            self.session = session
+        session.bridge.gate = gate
+        try:
+            self.undo_screen.session = session
+            self.undo_screen.log = session.log
+        except Exception:
+            pass
+        return session
+
+    def _fresh_safety(
+        self, device: Any, gate: SessionGate, prefix: str, label: str
+    ) -> backup.Backup | None:
+        """Fresh full ``backup_all`` first; re-arm ``gate`` on it."""
+        destination = Path(tempfile.mkdtemp(prefix=prefix))
+        try:
+            safety = backup.backup_all(device, destination)  # type: ignore[arg-type]
+            gate.arm(safety)
+        except Exception as exc:
+            self._set_status(f"{label} refused: safety backup failed: {exc}")
+            return None
+        self.backup = safety
+        return safety
+
+    # -- export (read-only; nothing is written to the unit) -----------------
+
+    def action_export(self) -> None:
+        """``e``: export the focused slot to a ``.syx`` file.
+
+        Reads the stored record through the shared bridge and re-emits it
+        with ``tg500.messages.bulk_dump``; no byte is written to the unit.
+        Requires a real port and an armed shared ``SessionGate`` (``w``);
+        a locked gate, demo or no-port session sends nothing.  An existing
+        output file is not overwritten.
+        """
+        self._export_request(whole_bank=False)
+
+    # Friendly aliases for callers/tests.
+    action_export_slot = action_export
+    action_export_record = action_export
+    export_slot = action_export
+
+    def action_export_bank(self) -> None:
+        """``E``: export the whole focused bank to one ``.syx`` file."""
+        self._export_request(whole_bank=True)
+
+    # Friendly alias.
+    export_bank = action_export_bank
+
+    def _export_request(self, whole_bank: bool) -> None:
+        if self._armed_gate("export") is None:
+            return
+        target = self._current_favourite_target()
+        if target is None:
+            self._set_status("export refused: no slot selected; nothing written")
+            return
+        bank, _slot, _bank_id, number = target
+        profile_bank = _profile_bank_for(self.profile_obj, bank)
+        if profile_bank is None:
+            self._set_status("export refused: bank has no memory type; nothing written")
+            return
+        fmt = _FMT_BY_KIND.get(profile_bank.kind, profile_bank.format)
+        if profile_bank.memory_type is None or fmt not in dumps.FORMATS:
+            self._set_status("export refused: bank has no memory type; nothing written")
+            return
+        key = str(getattr(bank, "key", "") or profile_bank.key or profile_bank.label)
+        stem = key or profile_bank.key or "export"
+        if whole_bank:
+            suggested = f"{stem}.syx"
+            info = (
+                f"{profile_bank.label}: {profile_bank.count} record(s) "
+                f"fmt={fmt} mt={profile_bank.memory_type}"
+            )
+            slot_for = 0
+        else:
+            suggested = f"{stem}-{number:03d}.syx"
+            info = (
+                f"{profile_bank.label} {number:03d} fmt={fmt} "
+                f"mt={profile_bank.memory_type} mn={profile_bank.first + number}"
+            )
+            slot_for = number
+        from tg500ed.screens.export import ExportScreen
+
+        def chosen(request: Any) -> None:
+            self._export_chosen(request)
+
+        self.push_screen(
+            ExportScreen(
+                title="Export bank" if whole_bank else "Export slot",
+                info=info,
+                suggested_output=suggested,
+                bank_key=profile_bank.key,
+                slot=slot_for,
+                whole_bank=whole_bank,
+            ),
+            chosen,
+        )
+
+    def _export_chosen(self, request: Any) -> None:
+        if request is None:
+            return
+        output = getattr(request, "output", None)
+        if not output:
+            return
+        self._do_export(
+            str(output),
+            bank_key=str(getattr(request, "bank_key", "") or ""),
+            slot=int(getattr(request, "slot", 0) or 0),
+            whole_bank=bool(getattr(request, "whole_bank", False)),
+        )
+
+    def _do_export(  # noqa: C901, PLR0911, PLR0912
+        self,
+        output: str,
+        *,
+        bank_key: str = "",
+        slot: int = 0,
+        whole_bank: bool = False,
+        force: bool = False,
+    ) -> bool:
+        """Read record(s) from the unit and write ``output`` (no writes sent)."""
+        if self._armed_gate("export") is None:
+            return False
+        device = self.device
+        if device is None:  # pragma: no cover - _has_real_port checked
+            self._set_status("export refused: no real MIDI port; nothing written")
+            return False
+        # Resolve the profile bank.
+        profile_bank: banks.Bank | None = None
+        if bank_key:
+            try:
+                profile_bank = banks.bank(self.profile_obj, bank_key)
+            except KeyError:
+                profile_bank = None
+        elif profile_bank is None:
+            target = self._current_favourite_target()
+            if target is None:
+                self._set_status("export refused: no slot selected; nothing written")
+                return False
+            profile_bank = _profile_bank_for(self.profile_obj, target[0])
+        if profile_bank is None:
+            self._set_status("export refused: bank has no memory type; nothing written")
+            return False
+        fmt = _FMT_BY_KIND.get(profile_bank.kind, profile_bank.format)
+        mt = profile_bank.memory_type
+        if mt is None or fmt not in dumps.FORMATS:
+            self._set_status("export refused: bank has no memory type; nothing written")
+            return False
+        if not profile_bank.present:
+            self._set_status(
+                f"export refused: {profile_bank.label} is not present; nothing written"
+            )
+            return False
+        if whole_bank:
+            indices = range(profile_bank.count)
+            label = profile_bank.label
+        else:
+            if not 0 <= slot < profile_bank.count:
+                self._set_status(
+                    f"export refused: {profile_bank.label} has "
+                    f"{profile_bank.count} slot(s); nothing written"
+                )
+                return False
+            indices = range(slot, slot + 1)
+            label = f"{profile_bank.label} {slot:03d}"
+        # Read every record before writing any output file.
+        records: list[dumps.Record] = []
+        try:
+            for index in indices:
+                records.append(
+                    device.read_record(  # type: ignore[attr-defined]
+                        fmt, mt, profile_bank.first + index
+                    )
+                )
+        except Exception as exc:
+            self._set_status(f"export failed reading {label}: {exc}; nothing written")
+            return False
+        # Re-emit exactly like the CLI ``export`` command (device number 0).
+        frames = [
+            messages.bulk_dump(
+                0,
+                r.fmt,
+                r.mt,
+                r.mn,
+                r.data,
+            )
+            for r in records
+        ]
+        out_path = Path(output)
+        if out_path.exists() and not force:
+            self._set_status(
+                f"export refused: {output} already exists; nothing written"
+            )
+            return False
+        try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_bytes(b"".join(frames))
+        except OSError as exc:
+            self._set_status(f"export failed writing {output}: {exc}")
+            return False
+        self._set_status(f"exported {len(frames)} record(s) from {label} to {output}")
+        return True
+
+    # Friendly aliases.
+    export = _do_export
+    action_export_to_file = _do_export
+    do_export = _do_export
+
+    # -- send a file to the unit (gated write) ------------------------------
+
+    def action_send(self) -> None:
+        """``s``: send a file (.syx/.mid/raw) to the unit — a gated write.
+
+        A file picker (shared ``PromptScreen``); records are read with
+        ``tg500.importer.read_import``, every record must target a known,
+        present, writable non-ROM bank, a fresh full safety backup is taken
+        (``pre-send-``), an armed shared ``SessionGate`` (``w``) is required,
+        writes go through ``WriteSession`` with read-back and each previous
+        record is kept as an undo inverse.  A locked gate or demo/no-port
+        session sends nothing.
+        """
+        if self._armed_gate_for_write("send") is None:
+            return
+        from vinsynlib.ui.prompt import PromptScreen
+
+        self.push_screen(
+            PromptScreen("Send file (.syx/.mid/raw):", ""), self._send_chosen
+        )
+
+    # Friendly aliases for callers/tests.
+    action_send_file = action_send
+    send_file = action_send
+    action_send_to_unit = action_send
+
+    def _send_chosen(self, path: str | None) -> None:
+        if not path:
+            return
+        self._do_send_file(str(path))
+
+    def _do_send_file(self, path: str) -> bool:  # noqa: C901, PLR0911, PLR0912
+        """Send a file's records to their own targets through ``WriteSession``."""
+        gate = self._armed_gate_for_write("send")
+        if gate is None:
+            return False
+        device = self.device
+        if device is None:  # pragma: no cover - _has_real_port checked
+            self._set_status("send refused: no real MIDI port; nothing sent")
+            return False
+        # Read + validate everything before any write; nothing is sent on error.
+        from tg500 import importer
+
+        try:
+            source = importer.read_import(path)
+        except (OSError, ValueError) as exc:
+            self._set_status(f"send refused: {exc}")
+            return False
+        source_records = list(getattr(source, "records", ()) or ())
+        if not source_records:
+            self._set_status("send refused: no records to send; nothing sent")
+            return False
+        for source_record in source_records:
+            mt = getattr(source_record, "mt", None)
+            mn = getattr(source_record, "mn", None)
+            name = getattr(source_record, "name", "?")
+            if mt is None or mn is None:
+                self._set_status(
+                    f"send refused: record {name!r} has no memory target; nothing sent"
+                )
+                return False
+            target = _target_bank(self.profile_obj, mt, mn)
+            if target is None:
+                self._set_status(
+                    f"send refused: record {name!r} target mt={mt} mn={mn} "
+                    "is unknown; nothing sent"
+                )
+                return False
+            if target.rom:
+                self._set_status(
+                    f"send refused: record {name!r} targets a read-only bank; "
+                    "nothing sent"
+                )
+                return False
+            if not target.present:
+                self._set_status(
+                    f"send refused: record {name!r} targets an absent bank; "
+                    "nothing sent"
+                )
+                return False
+            if not target.writable:
+                self._set_status(
+                    f"send refused: record {name!r} targets a non-writable bank; "
+                    "nothing sent"
+                )
+                return False
+        # Full safety backup first; re-arm the shared gate on it.
+        safety = self._fresh_safety(device, gate, "pre-send-", "send")
+        if safety is None:
+            return False
+        session = self._shared_session(device, gate)
+        sent = 0
+        for source_record in source_records:
+            record = _source_to_record(source_record)
+            try:
+                session.write(
+                    record,
+                    action=(
+                        f"send {getattr(source_record, 'kind', '?')} "
+                        f"{getattr(source_record, 'name', '?')}"
+                    ),
+                )
+            except Exception as exc:
+                self._set_status(
+                    f"send failed: {exc}; undo inverse is kept if the write was sent"
+                )
+                return False
+            sent += 1
+        self._set_status(
+            f"sent {sent} record(s); read-back verified; "
+            f"safety backup at {safety.directory}; undo available"
+        )
+        return True
+
+    # Friendly aliases.
+    send = _do_send_file
+    do_send = _do_send_file
+    send_to_unit = _do_send_file
+
+    # -- store the edit buffer to a stored slot (gated write) ---------------
+
+    def action_store(self) -> None:
+        """``o``: store the edit buffer to the focused slot — a gated write.
+
+        Reads the edit buffer (memory type 127) for the focused bank kind,
+        re-targets it to the focused stored slot, requires an armed shared
+        ``SessionGate`` (``w``), takes a fresh full safety backup
+        (``pre-store-``), writes through ``WriteSession`` with read-back and
+        keeps the previous stored record as an undo inverse.  A locked gate,
+        demo/no-port session, ROM/read-only or absent bank sends nothing.
+        """
+        self._do_store()
+
+    # Friendly aliases for callers/tests.
+    action_store_edit_buffer = action_store
+    action_store_to_slot = action_store
+    store_edit_buffer = action_store
+
+    def _do_store(  # noqa: C901, PLR0911, PLR0912, PLR0915
+        self,
+        bank: Any = None,
+        slot: int | None = None,
+        *,
+        kind: str | None = None,
+        bank_key: str | None = None,
+    ) -> bool:
+        """Store the edit buffer to one writable slot through ``WriteSession``."""
+        gate = self._armed_gate_for_write("store")
+        if gate is None:
+            return False
+        device = self.device
+        if device is None:  # pragma: no cover - _has_real_port checked
+            self._set_status("store refused: no real MIDI port; nothing sent")
+            return False
+        # Resolve the focused (or explicit) target.
+        if isinstance(bank, str):
+            if bank_key is None:
+                bank_key = bank
+            bank = None
+        selected_bank = bank
+        selected_slot = slot
+        if selected_bank is None and bank_key is None:
+            target = self._current_favourite_target()
+            if target is None:
+                self._set_status("store refused: no slot selected; nothing sent")
+                return False
+            selected_bank, _slot, _bank_id, number = target
+            if selected_slot is None:
+                selected_slot = number
+        # Resolve the profile bank and re-check writability, ROM, presence.
+        profile_bank: banks.Bank | None = None
+        if bank_key:
+            try:
+                profile_bank = banks.bank(self.profile_obj, bank_key)
+            except KeyError:
+                profile_bank = None
+        elif selected_bank is not None:
+            profile_bank = _profile_bank_for(self.profile_obj, selected_bank)
+        requested_kind = kind or str(getattr(selected_bank, "kind", "") or "") or None
+        if profile_bank is None and not bank_key and selected_bank is None:
+            for choice in banks.banks(self.profile_obj, requested_kind or None):
+                if (
+                    choice.present
+                    and choice.writable
+                    and not choice.rom
+                    and choice.memory_type is not None
+                    and choice.direct_read
+                    and choice.kind in _FMT_BY_KIND
+                ):
+                    profile_bank = choice
+                    break
+        if profile_bank is None:
+            self._set_status("store refused: no writable bank; nothing sent")
+            return False
+        fmt = _FMT_BY_KIND.get(profile_bank.kind, profile_bank.format)
+        mt = profile_bank.memory_type
+        if requested_kind and profile_bank.kind != requested_kind:
+            self._set_status(
+                f"store refused: {profile_bank.label} holds "
+                f"{profile_bank.kind}, not {requested_kind}; nothing sent"
+            )
+            return False
+        if fmt not in dumps.FORMATS:
+            self._set_status(
+                f"store refused: {profile_bank.label} has no stored "
+                "format; nothing sent"
+            )
+            return False
+        if mt is None:
+            self._set_status(
+                f"store refused: {profile_bank.label} has no memory type; nothing sent"
+            )
+            return False
+        if not profile_bank.present:
+            self._set_status(
+                f"store refused: {profile_bank.label} is not present; nothing sent"
+            )
+            return False
+        if profile_bank.rom or not profile_bank.writable:
+            self._set_status(
+                f"store refused: {profile_bank.label} is read only; nothing sent"
+            )
+            return False
+        index = 0 if selected_slot is None else int(selected_slot)
+        if not 0 <= index < profile_bank.count:
+            self._set_status(
+                f"store refused: {profile_bank.label} has "
+                f"{profile_bank.count} slot(s), so {index} is outside "
+                f"0..{profile_bank.count - 1}; nothing sent"
+            )
+            return False
+        # Read the edit buffer (memory type 127) and re-target it.
+        try:
+            edit = device.read_edit_buffer(fmt)  # type: ignore[attr-defined]
+        except Exception as exc:
+            self._set_status(f"store failed reading edit buffer: {exc}; nothing sent")
+            return False
+        target_mn = profile_bank.first + index
+        try:
+            record = dumps.parse_dump(
+                messages.bulk_dump(0, fmt, mt, target_mn, edit.data)
+            )
+        except Exception as exc:
+            self._set_status(f"store refused: {exc}; nothing sent")
+            return False
+        # Full safety backup first; re-arm the shared gate on it.
+        safety = self._fresh_safety(device, gate, "pre-store-", "store")
+        if safety is None:
+            return False
+        session = self._shared_session(device, gate)
+        label = f"{profile_bank.label} {index:03d}"
+        try:
+            session.write(record, action=f"store {label}")
+        except Exception as exc:
+            self._set_status(
+                f"store failed: {exc}; undo inverse is kept if the write was sent"
+            )
+            return False
+        self._set_status(
+            f"stored edit buffer into {label}; read-back verified; "
+            f"safety backup at {safety.directory}; undo available"
+        )
+        return True
+
+    # Friendly aliases.
+    store = _do_store
+    do_store = _do_store
+    store_to_slot = _do_store
 
     # --- A24: remote panel ---------------------------------------------------
 

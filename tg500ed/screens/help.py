@@ -44,6 +44,9 @@ HELP_TEXT = """tg500ed keys
   w              arm write gate
   N              init voice/drum/performance/multi (needs w)
   ctrl+o         remote panel: 12 panel switches (needs w; EXIT/cancel after each)
+  e / E          export focused slot / whole bank to a .syx file (needs w)
+  s              send a file (.syx/.mid/raw) to the unit (needs w)
+  o              store edit buffer to focused slot (needs w)
   b              backup selection
   R              restore (two confirmations; needs w)
   ?              this help
