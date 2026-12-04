@@ -1131,3 +1131,7 @@ use the ladder, fix the test, or record the gap.
   now treats Enter on the bank pane as "choose this bank, fill its slots and
   focus them"; Enter on the slot pane still updates the detail line. Added a
   regression test. Gate green (1245 tests). Commit `d4b0210`.
+- 2026-12-04 — TUI interaction audit. `?` now opens a real help modal instead
+  of a no-op; search filters the slot pane; favourites mark the row; Tab switches
+  panes; reload repopulates the browser; Enter on a bank focuses its slots.
+  Added pilot tests for each. Gate green (1250 tests). Commit `3d6e0d1`.
