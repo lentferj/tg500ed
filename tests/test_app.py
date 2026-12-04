@@ -20,8 +20,61 @@ from __future__ import annotations
 import pytest
 from textual.widgets import DataTable, Input, Static
 
-from tg500ed.app import Tg500edApp
+from tg500 import banks
+from tg500ed import app as app_module
+from tg500ed.app import Tg500edApp, _stable_port_name, scan_for_tg500
 from vinsynlib import midi
+
+
+def test_stable_port_name_drops_the_alsa_number() -> None:
+    assert (
+        _stable_port_name("ESI M4U XT:ESI M4U XT MIDI 4 68:3")
+        == "ESI M4U XT:ESI M4U XT MIDI 4"
+    )
+    assert _stable_port_name("plain port") == "plain port"
+
+
+def test_scan_refuses_when_no_bidirectional_ports(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(app_module, "bidirectional_ports", lambda: [])
+
+    assert scan_for_tg500() is None
+    assert "no bidirectional MIDI ports" in capsys.readouterr().err
+
+
+def test_scan_remembers_the_first_answering_port(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class FakeTransport:
+        def close(self) -> None:
+            pass
+
+    class FakeBridge:
+        def __init__(
+            self, profile: object, transport: object, **kwargs: object
+        ) -> None:
+            self.transport = transport
+
+        def detect(self) -> object:
+            return banks.TG500
+
+    saved: list[str] = []
+
+    class FakeSettings:
+        def update(self, **changes: object) -> None:
+            saved.append(str(changes["port"]))
+
+    monkeypatch.setattr(app_module, "bidirectional_ports", lambda: ["Fake:Port 1:2"])
+    monkeypatch.setattr(app_module, "RtMidiTransport", lambda name: FakeTransport())
+    monkeypatch.setattr(app_module, "Bridge", FakeBridge)
+    monkeypatch.setattr(app_module.config, "settings", FakeSettings)
+
+    assert scan_for_tg500() == "Fake:Port"
+    assert saved == ["Fake:Port"]
+    assert "found tg500" in capsys.readouterr().out
 
 
 @pytest.fixture

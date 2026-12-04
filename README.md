@@ -79,6 +79,7 @@ of `vinsynlib` installs it with
 
 ```sh
 tg500ed --demo        # the browser on invented names, no hardware
+tg500ed --scan        # probe every MIDI port and remember the unit
 tg500ed               # the browser, using the configured port
 tg500cli ports        # list the MIDI ports
 tg500cli --help       # the command line
@@ -97,12 +98,12 @@ source (no hardware, no port).
 
 ## Configuration
 
-`config.toml` ships with an empty `port` and `device_number = 15`. The
-tool matches a MIDI port by name substring, never by ALSA client number,
-because client numbers change between boots and between interfaces. The
-bench port for this project is `ESI M4U XT MIDI 4`; another machine will
-name its port differently, so leave `port` empty and let the tool list
-what is present.
+`config.toml` is a local, gitignored settings cache. `tg500ed --scan` probes
+every bidirectional MIDI port, remembers the one that answers, and strips
+ALSA's client:port number so the remembered name survives a renumber. The
+tool matches a MIDI port by name substring, never by ALSA client number.
+With no remembered port, `tg500ed` starts in demo mode; `tg500cli ports`
+lists what the host has.
 
 ## Licence
 

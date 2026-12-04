@@ -1105,3 +1105,11 @@ use the ladder, fix the test, or record the gap.
   the MIDI port between fxsweep retries, and made the hardware all-record test reopen the
   port after a dropped reply. `make check` green (1237 tests); hardware suite 6/6 with
   `TG500ED_HARDWARE=1`. Commits `31b6d63`, `dd8d88a`, `cf0a0e4`, `acdd06d`, `1887e56`.
+- 2026-12-04 — `tg500ed --scan`. Added the sibling editors' initial-setup
+  sweep: it probes every bidirectional MIDI port, detects the TG500 by its setup
+  dump, strips ALSA's `client:port` suffix, and remembers the stable port in the
+  local `config.toml`. `detect_profile` now ignores a bulk-request echo, which
+  previously made `Midi Through` look like a TG500. `config.toml` is now
+  gitignored and no longer tracked, matching the sibling tools. Hardware check:
+  scan skipped virtual/loopback ports and found `ESI M4U XT:ESI M4U XT MIDI 4`.
+  Gate green (1241 tests). Commit pending.

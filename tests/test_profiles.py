@@ -29,6 +29,12 @@ def test_detect_profile_from_raw_format_text() -> None:
     assert banks.detect_profile(b"\xf0\x43\x00\x7a\x02\x3a0065SY") is SY
 
 
+def test_detect_profile_ignores_a_bulk_request_echo() -> None:
+    request = messages.dump_request(15, dumps.FMT_SETUP, 0, 0)
+
+    assert banks.detect_profile(request) is None
+
+
 def test_tg500_verified_and_writable() -> None:
     assert TG.verified is True
     assert TG.writes_allowed is True

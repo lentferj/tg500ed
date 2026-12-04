@@ -20,6 +20,10 @@ build/
 tg500/data/*
 !tg500/data/effects.json
 
+# Local settings cache: the remembered port is machine-specific and is
+# rewritten by `tg500ed --scan`; it is disposable, not project data.
+config.toml
+
 # Backups of the user's instrument, and raw dumps in general.
 backups/
 *.syx

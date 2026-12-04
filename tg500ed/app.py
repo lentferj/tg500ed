@@ -18,6 +18,8 @@
 from __future__ import annotations
 
 import argparse
+import re
+import sys
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -26,11 +28,13 @@ from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.widgets import DataTable, Footer, Header, Input, Static
 
-from tg500 import config
+from tg500 import banks, config
+from tg500.bridge import Bridge, RtMidiTransport
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.backup import BackupScreen
 from tg500ed.screens.undo import UndoScreen
 from tg500ed.ui.legend import Legend
+from vinsynlib.midi import bidirectional_ports
 
 __all__ = ["KEY_HINTS", "Tg500edApp", "main"]
 
@@ -316,13 +320,76 @@ class Tg500edApp(App):
         pass
 
 
+def _stable_port_name(name: str) -> str:
+    """Drop ALSA's trailing ``client:port`` number from a remembered name.
+
+    The client number changes between boots; the name before it does not.
+    Matching is by substring, so the stable form still selects the port.
+    """
+    return re.sub(r"\s+\d+:\d+$", "", name).strip()
+
+
+def scan_for_tg500() -> str | None:
+    """Probe every bidirectional MIDI port and remember the one that answers.
+
+    This is the same contract as the sibling editors' ``--scan``: a port
+    remembered in ``config.toml`` may be stale after the unit moves, so a
+    deliberate sweep replaces the remembered name only when a TG500/SY85
+    actually answers.
+    """
+    try:
+        ports = bidirectional_ports()
+    except Exception as exc:
+        print(f"cannot list MIDI ports: {exc}", file=sys.stderr)
+        return None
+    if not ports:
+        print(
+            "no bidirectional MIDI ports found; connect the unit and retry",
+            file=sys.stderr,
+        )
+        return None
+    for name in ports:
+        print(f"probing {name} ...", flush=True)
+        transport = None
+        try:
+            transport = RtMidiTransport(name)
+            found = Bridge(banks.TG500, transport, device_number=15).detect()
+            if found is not None:
+                stable = _stable_port_name(name)
+                config.settings().update(port=stable)
+                print(f"found {found.name} on {stable}; remembered in config.toml")
+                return stable
+        except Exception as exc:
+            print(f"  no answer: {exc}")
+        finally:
+            if transport is not None:
+                transport.close()
+    print(
+        "no TG500 answered; check the power, the MIDI cables and the port name",
+        file=sys.stderr,
+    )
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tg500ed")
     parser.add_argument("--demo", action="store_true")
-    parser.add_argument("--port", default="")
+    ports = parser.add_mutually_exclusive_group()
+    ports.add_argument("--port", default="")
+    ports.add_argument(
+        "--scan",
+        action="store_true",
+        help="probe every bidirectional MIDI port and remember the unit",
+    )
     parser.add_argument("--profile", choices=["tg500", "sy85"], default="tg500")
     args = parser.parse_args(argv)
-    port = args.port or config.port()
+    port = args.port
+    if args.scan:
+        found = scan_for_tg500()
+        if found is None:
+            return 2
+        port = found
+    port = port or config.port()
     demo = args.demo or (port == "")
     app = Tg500edApp(port=port, demo=demo, profile=args.profile)
     app.run()

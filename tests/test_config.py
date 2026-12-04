@@ -20,9 +20,10 @@ from pathlib import Path
 from tg500 import config
 
 
-def test_defaults():
-    assert config.port() == ""
-    assert config.device_number() == 15
+def test_defaults(tmp_path: Path):
+    path = tmp_path / "config.toml"
+    assert config.port(str(path)) == ""
+    assert config.device_number(str(path)) == 15
 
 
 def test_config_read(tmp_path: Path):

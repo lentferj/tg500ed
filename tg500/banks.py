@@ -41,7 +41,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from tg500 import dumps
+from tg500 import dumps, messages
 
 __all__ = [
     "EDIT_BUFFER_MT",
@@ -462,6 +462,14 @@ def detect_profile(frame: bytes) -> Profile | None:
             return TG500
         if record.fmt == dumps.FMT_SY85_SETUP:
             return SY85
+    try:
+        message = messages.parse(frame)
+    except ValueError:
+        message = None
+    if message is not None:
+        # A well-formed bulk *request* also carries the format name; only a
+        # dump (or an unparseable partial frame below) proves a profile.
+        return None
     if dumps.FMT_SETUP.encode() in frame:
         return TG500
     if dumps.FMT_SY85_SETUP.encode() in frame:
