@@ -84,6 +84,17 @@ tg500cli ports        # list the MIDI ports
 tg500cli --help       # the command line
 ```
 
+## Screenshots
+
+Captured from the demo browser; the file names are invented and the content is
+demo data, never a real instrument.
+
+- `docs/screenshots/browser.png` — the two-pane browser in demo mode.
+- `docs/screenshots/help.png` — the help and key-map screen in demo mode.
+
+Regenerate with `tools/capture_screenshots.py`; `tg500ed --demo` is the screen
+source (no hardware, no port).
+
 ## Configuration
 
 `config.toml` ships with an empty `port` and `device_number = 16`. The

@@ -3,116 +3,154 @@
 
 # TG500 protocol notes
 
-This document summarises the wire protocol as implemented by tg500ed. Values
-are transcribed from Yamaha's *TG500 Owner's Manual* (E1) and *TG500 MIDI
-Data Format* (E2), plus the measured bench facts in
-`docs/RESOLUTION_NOTES.md`. It contains no Yamaha preset, voice or wave
-names and no ROM data.
+This document is the protocol reference implemented by tg500ed. It states the
+SysEx message layouts, the checksum rule, the bulk formats and record sizes, the
+value encoding schemes, the effect-slot method, the preset-ROM access and the
+TG500/SY85 differences, each with the citation it rests on.
 
-## Sources
+It contains no Yamaha preset, voice or wave names and no ROM data.
 
-- `docs/reference/tg500e1.txt`, `docs/reference/tg500e2.txt`
-- PDFs under `/home/lentferj/Dokumente/SYNTHS/Yamaha TG500/`
-- Code modules: `tg500/messages.py`, `tg500/dumps.py`, `tg500/banks.py`,
-  `tg500/model.py`, `tg500/params.py`, `tg500/backup.py`
+## Sources and citations
+
+- Yamaha *TG500 Owner's Manual* (E1): TOC and chapters — the play modes and bank
+  model ("384 Presets and 192 User RAM Locations", TOC pp. 16–22), the effects
+  chapters ("3-1: Effect 1" p. 176, "3-2: Effect Wet:Dry Balance" p. 177,
+  "3-3: Effect Bypass" p. 178, "4-1: Bank" p. 233, "3-3: Bulk Dump" p. 231,
+  "3-4: Program Change Table" p. 232, "1-2: Effect Bypass" p. 221).
+- Yamaha *TG500 MIDI Data Format* (E2): §3.1 Parameter change, §3.1.1 TG500 Data
+  parameter change, §3.1.2 Master Tuning parameter change, §4 Bulk dump, Table 1
+  (MIDI parameter change), §5 Sample Dump, §6 Status FE (Active Sensing).
+- Yamaha *SY85 Owner's Manual* (SY85E1) and *SY85 MIDI Data Format* (SY85E3): the
+  shared model ID `0x29`, the SY85 setup bulk `0065SY`, and the E3 program-change
+  and parameter-change tables (§1.2.1.5, §2.1).
 
 ## SysEx framing
 
-Every message starts with `F0 43` (Yamaha) and ends with `F7`. The third byte
-is the function nibble plus the device number nibble.
+Every tg500ed message is one SysEx frame from `F0` to `F7`, with Yamaha
+manufacturer ID `0x43` and — where the parameter-change layout is used — Yamaha
+model `0x29`. All data bytes are seven-bit (`0x00`–`0x7F`); a byte outside that
+range is a structural error, not a value error.
 
-- Parameter change: `F0 43 1n ... F7`
-- Master tune: group `0x04`, sub-group `0x40`
-- Switch remote: device byte `0x10`, group `0x08`, sub-group `0x00`
-- Bulk dump: `F0 43 0n 7A ... F7`
-- Bulk request: `F0 43 2n 7A ... F7`
+## Message layouts
 
-Model ID `0x29` is used by parameter changes and is shared with the SY85.
+### Parameter change — E2 §3.1.1
 
-## Bulk dump layout
+    $F0,$43,$1n,$29,$gg,$ss,$pH,$pL,$vH,$vL,$F7
 
-A bulk dump frame is:
+An eleven-byte parameter change. Byte 2 is the function nibble plus device
+number (`1n`), byte 3 the model (`29`), byte 4 the group (`gg`, 0–15), byte 5 the
+sub-group (`ss`), bytes 6–7 the parameter (`pH pL`, 14-bit, MS7 first) and bytes
+8–9 the value (`vH vL`, 14-bit, MS7 first); byte 10 is `F7`.
 
-```
-F0 43 0n 7A cH cL "LM  " fmt 00*14 mt mn data... cs F7
-```
+### Master tuning parameter change — E2 §3.1.2
 
-- `cH cL`: 14-bit count of bytes from the ASCII `L` of `"LM  "` through the
-  last data byte.
-- `fmt`: six-character ASCII data-format name.
-- 14 reserved zero bytes follow the format name.
-- `mt`: memory type; `mn`: memory number.
-- `cs`: checksum.
+    $F0,$43,$1n,$04,$40,$vv,$F7
 
-A bulk request omits count, data and checksum:
+A seven-byte master-tuning frame; group `04`, sub-group `40`, value `vv`
+(seven-bit).
 
-```
-F0 43 2n 7A "LM  " fmt 00*14 mt mn F7
-```
+### Switch remote — E2 Table 1(7)
 
-## Checksum rule
+    $F0,$43,$10,$29,$08,$00,$00,$switch,$00,$value,$F7
 
-The checksum is the seventh-bit two's complement of the sum of every byte it
-covers, so that the covered bytes plus the checksum are a multiple of 128.
+An eleven-byte frame that is a parameter change to group 8, sub-group 0, with
+the switch number in the parameter field and the state in the value field. Only
+the parameter-change range for the third byte is accepted. Switches `0x00`–`0x3F`
+are off and `0x40`–`0x7F` are on; the tool sends `0x7F` for pressed and `0x00` for
+released.
 
-## Bulk formats
+### Bulk request — E2 §4
 
-| Format | Kind | Data length |
-|---|---|---|
-| `0000DV` | normal voice | 206 bytes |
-| `0000DD` | drum voice | 675 bytes |
-| `0000DP` | performance | 256 bytes |
-| `0000DM` | multi | 254 bytes |
-| `0066SY` | TG500 setup | 288 bytes |
-| `0065SY` | SY85 setup | unverified (no fixed length) |
+    $F0,$43,$2n,$7A,"LM  ",$fmt,00*14,$mt,$mn,$F7
 
-The eight-byte name field sits at data bytes 73..80 and is seven-bit ASCII
-(`0x20..0x7F`), space padded.
+A bulk request carries no byte count, no data and no checksum; `$fmt` is the
+six-character ASCII data-format name, `00*14` the fourteen reserved zero bytes,
+`$mt` the memory type and `$mn` the memory number.
 
-## Bank table
+### Bulk dump — E2 §4
 
-Banks are listed by `tg500cli banks`. Internal banks are writable; preset and
-card banks are ROM or absent. Each 64-slot memory bank holds 63 voices plus
-one drum voice at memory number 63. Memory type 127 is the edit buffer; the
-drum edit buffer (`0065DR`) does not answer a bulk request on the bench.
+    $F0,$43,$0n,$7A,$cH,$cL,"LM  ",$fmt,00*14,$mt,$mn,$data...,$cs,$F7
 
-## Encoding schemes
+A bulk dump adds the 14-bit count (`$cH $cL`) and the checksum (`$cs`) after the
+data; the count is the byte count from the ASCII `L` of `"LM  "` through the last
+data byte, encoded MS7 first.
 
-Parameter values use the schemes in `tg500/model.py`:
+## Checksum rule — E2 §4
 
-- `offset64`: wire = value + 64, range -63..63
-- `offset128`: wire = value + 128, range -127..127
-- `offset32`: wire = value + 32, range -31..31
-- `twos7`: seven-bit two's complement, range -63..63
-- `twos8x2`: eight-bit two's complement, range -128..127
-- `signmag`: sign-magnitude, range depends on width
-- `raw`: unsigned value
+The bulk dump checksum is the seventh-bit two's complement of the sum of the
+bytes it covers, so that the covered bytes plus the checksum are a multiple of
+128; the implementation computes `(-sum) mod 128`. Bulk requests carry no
+checksum.
+
+## Bulk formats and record sizes — E2 §4
+
+| Format | Kind | Data bytes | Frame bytes |
+|---|---|---|---|
+| `0065VC` | Normal voice | 206 | 240 |
+| `0065DR` | Drum voice | 675 | 709 |
+| `0065PF` | Performance | 256 | 290 |
+| `0065MU` | Multi | 254 | 288 |
+| `0066SY` | Synthesizer setup (TG500) | 288 | 322 |
+
+The eight-character name field is at data bytes 73–80 (bulk number 73): seven-bit
+ASCII (`0x20`–`0x7F`), space padded, at most eight characters.
+
+## Value encoding schemes
+
+`tg500/model.py` selects a scheme from the parameter-table row, never from the
+parameter name. The numeric schemes are:
+
+- `offset64`: stored as `value + 64` in one seven-bit byte; display range −63…+63;
+  wire value 0 is reserved.
+- `offset128`: two-byte offset; display range −127…+127.
+- `offset32`: two-byte offset; display range −31…+31.
+- `twos7`: seven-bit two's complement; display range −63…+63; zero is valid.
+- `twos8x2`: two eight-bit two's complement; display range −128…+127; zero is
+  valid.
+- `signmag`: sign-magnitude field (nibble or five-bit).
+- `raw`: plain unsigned value.
 
 Reserved and unknown rows carry no value and are never bound.
 
-## Parameter tables
+## Effect slot method
 
-Parameter tables are transcribed from E2 into `tg500/params.py` in protocol
-order. Bindings are derived in `tg500/model.py` without guessing schemes
-from names. Reserved fields are marked and are not editable.
+The physical effect block is E2's twelve two-byte slots (24 bytes) that hold the
+eight logical effect parameters; E2 marks the logical-to-physical order "Not in
+order". The mapping is measured per type by `tools/fxsweep.py` through the edit
+buffer and parameter change, and lives in the gitignored `tg500/data/effects.json`.
+`EffectMap.param_slot` refuses — instead of guessing — when the map, type, logical
+row, slot list or ambiguity is missing. The effect sweep was blocked at H04 (91
+type entries, 0 of 712 logical parameters measured; the map was unusable), so the
+write path reports the missing map rather than inventing slots.
+
+## Preset ROM access
+
+Preset banks are ROM; they are read by selecting the bank and dumping the edit
+buffer (memory type 127), never by a direct bulk request.
+
+## TG500 and SY85 differences
+
+The TG500 and SY85 share model ID `0x29`. The TG500 setup bulk is `0066SY`; the
+SY85 setup bulk is `0065SY`. The profiles also differ in bank layout and in the
+extra SY85 bulk data (sequencer, rhythm, samples) that tg500ed does not drive; the
+SY85 profile is read-only and unverified.
+
+## Bank and parameter tables
+
+The bank map (internal and preset banks, memory numbers, play modes) follows
+Yamaha's *TG500 Owner's Manual* (E1, "384 Presets and 192 User RAM Locations",
+TOC pp. 16–22) and the program-change tables (E1 TOC, "3-4: Program Change
+Table" p. 232); the parameter tables follow E2 §3.1 and the SY85 E3 parameter
+tables. Rows the manuals mark reserved or unclear are never bound.
 
 ## Backup and restore
 
-A backup is a directory with one `.syx` file per record plus `manifest.json`.
-The manifest records bank, slot, format, memory type, memory number, length,
-SHA-256 and checksum verdict. Restore validates the whole manifest and every
-file before writing, refuses ROM/absent/read-only/unknown banks, checks the
-write gate, and reads each record back.
-
-## SY85 differences
-
-The SY85 shares model ID `0x29` but uses setup format `0065SY` instead of
-`0066SY`. It also carries sequencer, rhythm and sample data that this tool
-does not drive. The SY85 profile is read-only and unverified; no SY85
-hardware writes are performed.
+A backup is one `.syx` stream of frames plus `manifest.json` recording kind,
+format, memory type, memory number, payload length, raw-frame SHA-256 and checksum
+verdict; restore validates the manifest, checks the write gate and reads every
+record back.
 
 ## Confirmed vs inferred vs unknown
 
-See `docs/RESOLUTION_NOTES.md` for the bench findings, including confirmed
-port, device number 15, bulk protect on, record counts, and the unverified
-SY85 status.
+See `docs/RESOLUTION_NOTES.md` for the bench findings, and `docs/STATUS.md` for
+the current handoff.
