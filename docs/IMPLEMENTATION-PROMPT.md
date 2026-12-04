@@ -1113,3 +1113,10 @@ use the ladder, fix the test, or record the gap.
   gitignored and no longer tracked, matching the sibling tools. Hardware check:
   scan skipped virtual/loopback ports and found `ESI M4U XT:ESI M4U XT MIDI 4`.
   Gate green (1241 tests). Commit `b5afacf`.
+- 2026-12-04 — Live TUI data and layout. `tg500ed` now loads the unit's direct
+  banks in a Textual worker after `--scan`/`--port`, filling Int1/Int2 voices, drums,
+  Int1 performances, multi and setup with real names; ROM/card banks are listed but
+  not read without a bank select. The native Textual `Footer` was removed so the
+  shared `vinsynlib.ui.hints` legend is the only bottom bar; status height is auto.
+  Hardware load: 17 banks, 208 named slots in ~21 s. Gate green (1243 tests).
+  Commit `77d23d4`.
