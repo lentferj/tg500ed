@@ -1424,19 +1424,19 @@ def _cmd_set_fx(device: Bridge, args: argparse.Namespace) -> None:
         )
     try:
         slots = mapping.param_slots(type_number, args.param)
+        if (
+            parameter.raw_min is not None
+            and parameter.raw_max is not None
+            and not parameter.raw_min <= args.value <= parameter.raw_max
+        ):
+            raise CliError(
+                f"measured raw range is {parameter.raw_min}..{parameter.raw_max}, "
+                f"got {args.value}",
+                code=2,
+            )
+        values = effects.encode_slots(parameter, args.value)
     except effects.EffectMapError as exc:
         raise CliError(str(exc), code=2) from None
-    if (
-        parameter.raw_min is not None
-        and parameter.raw_max is not None
-        and not parameter.raw_min <= args.value <= parameter.raw_max
-    ):
-        raise CliError(
-            f"measured raw range is {parameter.raw_min}..{parameter.raw_max}, "
-            f"got {args.value}",
-            code=2,
-        )
-    values = effects.encode_slots(parameter, args.value)
     base = _FX_BASE[args.effect]
     data = bytearray(record.data)
     before = _effect_raw(record.data, base, slots)

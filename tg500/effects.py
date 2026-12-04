@@ -45,8 +45,10 @@ __all__ = [
     "DEFAULT_MAP_PATH",
     "EFFECT_TYPES",
     "MAP_VERSION",
+    "ONE_SLOT_MAX",
     "SLOTS_PER_EFFECT",
     "SLOT_COUNT",
+    "TWO_SLOT_MAX",
     "TYPE_COUNT",
     "EffectMap",
     "EffectMapError",
@@ -69,6 +71,12 @@ SLOT_COUNT = 8
 
 #: E1 prints 00 through 90 inclusive.
 TYPE_COUNT = 91
+
+#: A one-slot parameter's raw value is one 14-bit word.
+ONE_SLOT_MAX = 0x3FFF
+
+#: A two-slot parameter's raw value is 16 bits, high byte in the first slot.
+TWO_SLOT_MAX = 0xFFFF
 
 
 @dataclass(frozen=True)
@@ -1403,13 +1411,25 @@ def encode_slots(measurement: SlotMeasurement, value: int) -> tuple[int, ...]:
     A one-slot parameter carries the 14-bit value directly.  A two-slot
     parameter carries a 16-bit raw value as high byte then low byte; the
     TG500's own parameter-change path produced exactly that split in H04.
+    A value that does not fit the measured shape is refused rather than
+    truncated, so a malformed map cannot write a wrong slot silently.
     """
     if len(measurement.slots) == 1:
+        if not 0 <= value <= ONE_SLOT_MAX:
+            raise EffectMapError(
+                f"effect parameter {measurement.logical} value {value} does not "
+                f"fit one slot (0..{ONE_SLOT_MAX})"
+            )
         return (value,)
     if len(measurement.slots) == 2:
+        if not 0 <= value <= TWO_SLOT_MAX:
+            raise EffectMapError(
+                f"effect parameter {measurement.logical} value {value} does not "
+                f"fit two slots (0..{TWO_SLOT_MAX})"
+            )
         return (value >> 8, value & 0xFF)
     raise EffectMapError(
-        f"effect type {measurement.logical} parameter measured "
+        f"effect parameter {measurement.logical} measured "
         f"{len(measurement.slots)} slots; refusing to guess an encoding"
     )
 

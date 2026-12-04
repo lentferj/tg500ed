@@ -475,6 +475,72 @@ def test_set_fx_refuses_out_of_measured_range(
     assert not safety.exists()
 
 
+def test_set_fx_refuses_a_value_that_does_not_fit_two_slots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Type 2 parameter 1 has no measured range, so the slot shape bounds it."""
+    device = FakeDevice(effect_type=2)
+    fake_connect(monkeypatch, device)
+    path = write_map(tmp_path)
+
+    code = cli.main(
+        [
+            "--port",
+            "Fake",
+            "--allow-write",
+            "--yes",
+            "set-fx",
+            "stored",
+            "int1-voices",
+            "0",
+            "1",
+            "1",
+            "70000",
+            "--map",
+            str(path),
+        ]
+    )
+
+    assert code == 2
+    assert "does not fit two slots (0..65535)" in capsys.readouterr().err
+    assert device.writes == []
+
+
+def test_set_fx_refuses_a_value_that_does_not_fit_one_slot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Type 1 parameter 3 has no measured range, so the slot shape bounds it."""
+    device = FakeDevice()
+    fake_connect(monkeypatch, device)
+    path = write_map(tmp_path)
+
+    code = cli.main(
+        [
+            "--port",
+            "Fake",
+            "--allow-write",
+            "--yes",
+            "set-fx",
+            "stored",
+            "int1-voices",
+            "0",
+            "1",
+            "3",
+            "70000",
+            "--map",
+            str(path),
+        ]
+    )
+
+    assert code == 2
+    assert "does not fit one slot (0..16383)" in capsys.readouterr().err
+    assert device.writes == []
+
+
 def test_set_fx_refuses_a_missing_map_before_reading(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

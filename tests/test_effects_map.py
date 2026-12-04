@@ -129,6 +129,36 @@ def test_two_slot_measurement_round_trips_a_16_bit_value() -> None:
     assert effects.encode_slots(measurement, 400) == (1, 144)
 
 
+def test_encode_slots_refuses_a_value_that_does_not_fit() -> None:
+    one = effects.SlotMeasurement(logical=1, name="X", printed_range="0~1", slots=(5,))
+    two = effects.SlotMeasurement(
+        logical=2, name="Y", printed_range="0~1", slots=(1, 2)
+    )
+
+    assert effects.encode_slots(one, 0x3FFF) == (0x3FFF,)
+    assert effects.encode_slots(two, 0xFFFF) == (0xFF, 0xFF)
+
+    with pytest.raises(effects.EffectMapError, match="does not fit one slot"):
+        effects.encode_slots(one, 0x4000)
+    with pytest.raises(effects.EffectMapError, match="does not fit two slots"):
+        effects.encode_slots(two, 0x10000)
+    with pytest.raises(effects.EffectMapError, match="does not fit one slot"):
+        effects.encode_slots(one, -1)
+
+
+def test_encode_slots_refuses_an_unsupported_slot_count() -> None:
+    measurement = effects.SlotMeasurement(
+        logical=3, name="Z", printed_range="0~1", slots=(1, 2, 3)
+    )
+
+    with pytest.raises(
+        effects.EffectMapError, match="effect parameter 3 measured 3 slots"
+    ) as exc:
+        effects.encode_slots(measurement, 0)
+
+    assert "effect type" not in str(exc.value)
+
+
 def test_load_reads_a_map_from_disk(tmp_path: Path) -> None:
     path = write_map(tmp_path / "effects.json", document())
     mapping = effects.EffectMap.load(path)
