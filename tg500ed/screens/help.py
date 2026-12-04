@@ -34,6 +34,8 @@ HELP_TEXT = """tg500ed keys
   f              favourite
   u              undo
   w              arm write gate
+  b              backup selection
+  R              restore (two confirmations; needs w)
   ?              this help
   q              quit
 

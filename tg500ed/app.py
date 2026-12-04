@@ -20,8 +20,11 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tempfile
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, ClassVar, cast
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -30,16 +33,17 @@ from textual.containers import Horizontal
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Header, Input, Static
 
-from tg500 import backup, banks, config, livenames
+from tg500 import backup, banks, config, dumps, livenames
 from tg500.bridge import Bridge, RtMidiTransport
 from tg500.undo import SessionGate, WriteSession
 from tg500ed.demo import DemoDevice
-from tg500ed.screens.backup import BackupScreen
+from tg500ed.screens.backup import BackupModal, BackupScreen
 from tg500ed.screens.editor import EditorScreen
 from tg500ed.screens.help import HELP_TEXT
 from tg500ed.screens.undo import UndoScreen
 from tg500ed.ui.legend import Legend
 from vinsynlib.midi import bidirectional_ports
+from vinsynlib.ui.confirm import ConfirmScreen
 from vinsynlib.ui.prompt import PromptScreen
 
 __all__ = ["KEY_HINTS", "HelpModal", "Tg500edApp", "main"]
@@ -73,6 +77,9 @@ KEY_HINTS: tuple[str, ...] = (
     "⏎ select",
     "r reload",
     "/ search",
+    "w gate",
+    "b backup",
+    "R restore",
     "? help",
     "q quit",
 )
@@ -195,6 +202,23 @@ def _source_to_record(source_record: Any) -> Any:
     )
 
 
+def _backup_records(directory: Path) -> list[dumps.Record]:
+    """Parsed records from a backup directory (manifest + ``.syx`` files)."""
+    try:
+        manifest = backup.read_manifest(directory)
+    except backup.BackupError:
+        return []
+    out: list[dumps.Record] = []
+    base = Path(directory)
+    for entry in manifest.records:
+        try:
+            raw = (base / entry.file).read_bytes()
+            out.append(dumps.parse_dump(raw))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
 class Tg500edApp(App):
     """The tg500ed terminal application."""
 
@@ -226,6 +250,8 @@ class Tg500edApp(App):
         Binding("f", "toggle_favourite", "Favourite"),
         Binding("u", "undo", "Undo"),
         Binding("w", "arm_write", "Arm write"),
+        Binding("b", "backup", "Backup"),
+        Binding("R", "restore", "Restore"),
         Binding("r", "reload", "Reload"),
         Binding("slash", "focus_search", "Search"),
         Binding("I", "import", "Import"),
@@ -276,6 +302,8 @@ class Tg500edApp(App):
         self.gate: Any = None
         self.session: Any = None
         self.backup: Any = None
+        self._restore_directory: str = ""
+        self._restore_manifest: Any = None
         self.backup_screen = BackupScreen(
             backup=self.backup, session=self.session, gate=self.gate
         )
@@ -771,6 +799,197 @@ class Tg500edApp(App):
         except Exception as exc:
             say(f"cannot arm write gate: {exc}")
             return False
+
+    # --- A19: backup / restore UI -------------------------------------------
+
+    def _has_real_port(self) -> bool:
+        """A real, non-demo device on a named port; nothing else may be written."""
+        if self.demo or not self.port:
+            return False
+        device = self.device
+        return not (device is None or isinstance(device, DemoDevice))
+
+    def _default_backup_dir(self, prefix: str = "") -> Path:
+        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+        return Path("backups") / f"{prefix}{stamp}"
+
+    def action_backup(self) -> None:
+        """``b``: back up the selected unit to a directory (manifest shown)."""
+        self._open_backup_picker()
+
+    # aliases
+    action_backup_selection = action_backup
+    open_backup = action_backup
+
+    def _open_backup_picker(self) -> None:
+        default = str(self._default_backup_dir())
+        self.push_screen(
+            PromptScreen("Backup directory:", default), self._backup_dir_chosen
+        )
+
+    def _backup_dir_chosen(self, path: str | None) -> None:
+        self._do_backup(path)
+
+    def _do_backup(self, path: str | None) -> bool:
+        """Read every internal record + edit buffer; write manifest; show it."""
+        destination = str(path).strip() if path else str(self._default_backup_dir())
+        if not destination:
+            destination = str(self._default_backup_dir())
+        if not self._has_real_port():
+            self._set_status("backup needs a real MIDI port; demo sends nothing")
+            return False
+        device = self.device
+        try:
+            result = backup.backup_all(device, destination)  # type: ignore[arg-type]
+        except Exception as exc:
+            self._set_status(f"backup failed: {exc}")
+            return False
+        self.backup = result
+        # Show the manifest exactly as written to disk.
+        try:
+            manifest = backup.read_manifest(result.directory)
+            shown: Any = manifest
+        except backup.BackupError:
+            shown = result
+        self.push_screen(BackupModal(shown, title="Backup manifest"))
+        self._set_status(
+            f"backed up {len(result.entries)} record(s) to {result.directory}; "
+            f"{len(result.skipped)} skipped"
+        )
+        return True
+
+    def action_restore(self) -> None:
+        """``R``: restore a backup with two confirmations and an armed gate."""
+        self._open_restore_picker()
+
+    # aliases
+    action_restore_backup = action_restore
+    open_restore = action_restore
+
+    def _open_restore_picker(self) -> None:
+        self.push_screen(
+            PromptScreen("Restore from backup directory:", "backups/"),
+            self._restore_dir_chosen,
+        )
+
+    def _restore_dir_chosen(self, path: str | None) -> None:
+        if not path or not str(path).strip():
+            self._set_status("restore cancelled: no directory")
+            return
+        directory = str(path).strip()
+        try:
+            manifest = backup.read_manifest(directory)
+        except backup.BackupError as exc:
+            self._set_status(f"restore: cannot read backup: {exc}")
+            return
+        self._restore_directory = directory
+        self._restore_manifest = manifest
+        # Show the manifest, then require TWO explicit confirmations.
+        self.push_screen(
+            BackupModal(manifest, title="Restore manifest"),
+            lambda _r: self._restore_confirm_one(),
+        )
+
+    def _restore_confirm_one(self) -> None:
+        directory = getattr(self, "_restore_directory", "")
+        manifest = getattr(self, "_restore_manifest", None)
+        count = len(getattr(manifest, "records", ()) or ())
+        self.push_screen(
+            ConfirmScreen(
+                f"Restore {count} record(s) from {directory}?\n"
+                "This overwrites the unit's memory.",
+                confirm="Restore",
+                cancel="Cancel",
+                danger=True,
+            ),
+            self._restore_confirm_two,
+        )
+
+    def _restore_confirm_two(self, first: bool | None) -> None:
+        if not first:
+            self._set_status("restore cancelled")
+            return
+        self.push_screen(
+            ConfirmScreen(
+                "Are you sure? A full safety backup is taken first, "
+                "then every record is restored and read back.",
+                confirm="Restore now",
+                cancel="Cancel",
+                danger=True,
+            ),
+            self._restore_confirm_done,
+        )
+
+    def _restore_confirm_done(self, second: bool | None) -> None:
+        if not second:
+            self._set_status("restore cancelled")
+            return
+        directory = getattr(self, "_restore_directory", "")
+        self._do_restore(directory)
+
+    # public single-shot restore used by callers that already confirmed twice
+    def _do_restore(self, directory: str) -> bool:
+        """Gated, safe restore: safety backup first; read-back; undo kept."""
+        if not self._has_real_port():
+            self._set_status("restore refused: no real MIDI port; nothing sent")
+            return False
+        gate = self.gate if isinstance(self.gate, SessionGate) else None
+        if gate is None or not gate.armed:
+            self._set_status("restore refused: write gate is not armed (press w first)")
+            return False
+        device = self.device
+        # restore_all re-reads + validates the manifest; check early for status
+        try:
+            backup.read_manifest(directory)
+        except backup.BackupError as exc:
+            self._set_status(f"restore refused: {exc}")
+            return False
+        # full safety backup of current memory FIRST.
+        destination = Path(tempfile.mkdtemp(prefix="pre-restore-"))
+        try:
+            safety = backup.backup_all(device, destination)  # type: ignore[arg-type]
+        except Exception as exc:
+            self._set_status(f"restore refused: safety backup failed: {exc}")
+            return False
+        try:
+            cast(Any, device).gate = gate
+        except Exception:
+            pass
+        try:
+            report = backup.restore_all(device, directory)  # type: ignore[arg-type]
+        except Exception as exc:
+            self.backup = safety
+            self._set_status(f"restore failed: {exc}")
+            return False
+        self.backup = safety
+        if self.session is None:
+            self.session = WriteSession(device)  # type: ignore[arg-type]
+        self._record_restore_undo(self.session, safety.directory, directory)
+        restored = len(getattr(report, "restored", ()) or ())
+        self._set_status(
+            f"restored {restored} record(s); safety backup at {safety.directory}"
+        )
+        return True
+
+    def _record_restore_undo(
+        self, session: Any, safety_directory: Any, source_directory: Any
+    ) -> None:
+        """Keep a per-record undo inverse; a safety backup is also on disk."""
+        try:
+            safety_map = {
+                (r.fmt, r.mt, r.mn): r
+                for r in _backup_records(Path(str(safety_directory)))
+            }
+            for restored in _backup_records(Path(str(source_directory))):
+                before = safety_map.get((restored.fmt, restored.mt, restored.mn))
+                if before is not None:
+                    session.log.record(
+                        f"restore {restored.kind} {restored.name}",
+                        before,
+                        restored,
+                    )
+        except Exception:
+            pass
 
     def action_focus_search(self) -> None:
         self.query_one("#search", Input).focus()

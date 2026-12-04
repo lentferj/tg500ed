@@ -15,7 +15,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from textual.app import ComposeResult
 from textual.binding import Binding
+from textual.screen import ModalScreen
+from textual.widgets import DataTable, Static
+
+from tg500ed.ui.legend import Legend
 
 
 def _literal(text: object) -> str:
@@ -218,11 +223,168 @@ RestorePage = BackupScreen
 VerifyScreen = BackupScreen
 BackupUI = BackupScreen
 
+
+def _entries_of(obj: Any) -> list[Any]:
+    """The manifest records of a Backup / Manifest / BackupScreen."""
+    if obj is None:
+        return []
+    for attr in ("records", "entries"):
+        value = getattr(obj, attr, None)
+        if callable(value):
+            try:
+                value = value()
+            except Exception:
+                value = None
+        if value is not None:
+            try:
+                return list(value)
+            except Exception:
+                pass
+    inner = getattr(obj, "backup", None)
+    if inner is not None and inner is not obj:
+        return _entries_of(inner)
+    try:
+        return list(obj)
+    except Exception:
+        return []
+
+
+def _manifest_view(obj: Any) -> tuple[list[str], list[list[str]]]:
+    """(header lines, table rows) for any backup/manifest-like object."""
+    profile = getattr(obj, "profile", None) or getattr(
+        getattr(obj, "backup", None), "profile", None
+    )
+    created = getattr(obj, "created_utc", None) or getattr(
+        getattr(obj, "backup", None), "created_utc", None
+    )
+    directory = getattr(obj, "directory", None) or getattr(
+        getattr(obj, "backup", None), "directory", None
+    )
+    skipped = getattr(obj, "skipped", None) or getattr(
+        getattr(obj, "backup", None), "skipped", None
+    )
+    records = _entries_of(obj)
+    header = [
+        f"profile: {_literal(profile) if profile else '?'}",
+        f"created: {_literal(created) if created else '?'}",
+        f"records: {len(records)}",
+        f"skipped: {len(list(skipped or ()))}",
+    ]
+    if directory is not None:
+        header.append(f"directory: {_literal(directory)}")
+    rows: list[list[str]] = []
+    for entry in records:
+        try:
+            bank = getattr(entry, "bank", None)
+            index = getattr(entry, "index", None)
+            kind = getattr(entry, "kind", None)
+            name = getattr(entry, "name", None)
+            if name is None:
+                name = getattr(entry, "label", "")
+            length = getattr(entry, "length", None)
+            checksum_ok = getattr(entry, "checksum_ok", None)
+            sha = getattr(entry, "sha256", None) or ""
+            file = getattr(entry, "file", None) or ""
+            if bank is None and kind is None and name is None:
+                # a bare row; render it as a single label
+                rows.append([_literal(entry), "", "", "", "", "", "", ""])
+                continue
+            rows.append(
+                [
+                    _literal(bank if bank is not None else ""),
+                    _literal(f"{index:03d}" if isinstance(index, int) else index or ""),
+                    _literal(kind if kind is not None else ""),
+                    _literal(name if name is not None else ""),
+                    _literal(str(length) if length is not None else ""),
+                    ("ok" if checksum_ok else "BAD") if checksum_ok is not None else "",
+                    _literal(sha[:12]),
+                    _literal(file),
+                ]
+            )
+        except Exception:
+            rows.append([_literal(entry), "", "", "", "", "", "", ""])
+    return header, rows
+
+
+class BackupModal(ModalScreen[None]):
+    """Read-only manifest viewer; shared legend; no native ``Footer``."""
+
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
+        Binding("escape", "close", "Close", show=True),
+        Binding("q", "close", "Close", show=True),
+        Binding("backspace", "close", "Back", show=True),
+    ]
+
+    CSS = """
+    BackupModal { align: center middle; }
+    #backup-dialog { width: 90%; height: 80%; padding: 1 2; border: round $panel; }
+    #backup-title { text-style: bold; }
+    #backup-header { height: auto; padding: 0 0 1 0; }
+    DataTable { height: 1fr; }
+    """
+
+    def __init__(
+        self,
+        source: Any = None,
+        *,
+        title: str = "Backup manifest",
+        name: str = "Backup",
+    ) -> None:
+        super().__init__()
+        self._title_text = str(title)
+        self._name = name
+        header, rows = _manifest_view(source)
+        self._header = header
+        self._rows = rows
+        self.source = source
+
+    @property
+    def title_text(self) -> str:
+        return self._title_text
+
+    def compose(self) -> ComposeResult:
+        from textual.containers import Vertical
+
+        with Vertical(id="backup-dialog"):
+            yield Static(self._title_text, id="backup-title")
+            yield Static("\n".join(self._header), id="backup-header")
+            yield DataTable(id="backup-table", cursor_type="row")
+            yield Legend(("esc close", "q close", "backspace back"), cap=10)
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self._populate_table)
+
+    def _populate_table(self) -> None:
+        try:
+            table = self.query_one("#backup-table", DataTable)
+        except Exception:
+            return
+        table.add_columns(
+            "bank", "#", "kind", "name", "bytes", "checksum", "sha256", "file"
+        )
+        for row in self._rows:
+            table.add_row(*row)
+        try:
+            table.focus()
+        except Exception:
+            pass
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
+# aliases
+BackupViewer = BackupModal
+ManifestScreen = BackupModal
+BackupReport = BackupModal
+
 __all__ = [
     "Backup",
     "BackupEditor",
     "BackupEditorScreen",
+    "BackupModal",
     "BackupPage",
+    "BackupReport",
     "BackupRestore",
     "BackupRestorePage",
     "BackupRestoreScreen",
@@ -230,6 +392,8 @@ __all__ = [
     "BackupScreen",
     "BackupUI",
     "BackupView",
+    "BackupViewer",
+    "ManifestScreen",
     "RestorePage",
     "RestoreScreen",
     "RestoreView",
