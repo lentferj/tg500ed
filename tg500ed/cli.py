@@ -341,35 +341,9 @@ _FX_FORMATS = {
     "perf": dumps.FMT_PERF,
     "multi": dumps.FMT_MULTI,
 }
-#: The twelve panel switches, in E2 section (7) order.
-_SWITCHES = (
-    "SW1",
-    "SW2",
-    "SW3",
-    "SW4",
-    "SW5",
-    "SW6",
-    "SW7",
-    "SW8",
-    "SW9",
-    "SW10",
-    "SW11",
-    "SW12",
-)
-_SWITCH_LABELS = (
-    "PLAY MODE",
-    "EDIT COMPARE",
-    "STORE/COPY",
-    "UTILITY/SELECT",
-    "<",
-    ">",
-    "PAGE",
-    "MEMORY",
-    "-1/NO",
-    "+1/YES",
-    "ENTER",
-    "EXIT",
-)
+#: The twelve panel switches, in E2 section (7) order (shared `tg500.messages`).
+_SWITCHES = messages.PANEL_SWITCHES
+_SWITCH_LABELS = messages.PANEL_SWITCH_LABELS
 
 
 def _default_backup_dir(prefix: str = "") -> Path:

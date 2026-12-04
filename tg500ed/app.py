@@ -34,13 +34,14 @@ from textual.containers import Horizontal
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Header, Input, Static
 
-from tg500 import backup, banks, catalog, config, dumps, initial, livenames
+from tg500 import backup, banks, catalog, config, dumps, initial, livenames, messages
 from tg500.bridge import Bridge, RtMidiTransport, WriteRefused
 from tg500.undo import SessionGate, UndoError, WriteSession
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.backup import BackupModal, BackupScreen
 from tg500ed.screens.editor import EditorScreen
 from tg500ed.screens.help import HELP_TEXT
+from tg500ed.screens.remote import RemoteScreen
 from tg500ed.screens.undo import UndoScreen
 from tg500ed.ui.legend import Legend
 from vinsynlib.favorites import Favorites
@@ -296,6 +297,7 @@ class Tg500edApp(App):
         Binding("U", "undo_all", "Undo all"),
         Binding("w", "arm_write", "Arm write"),
         Binding("N", "init", "Init record"),
+        Binding("ctrl+o", "remote", "Remote panel"),
         Binding("b", "backup", "Backup"),
         Binding("R", "restore", "Restore"),
         Binding("r", "reload", "Reload"),
@@ -1376,6 +1378,96 @@ class Tg500edApp(App):
         except Exception as exc:
             say(f"cannot arm write gate: {exc}")
             return False
+
+    # --- A24: remote panel ---------------------------------------------------
+
+    def action_remote(self) -> None:
+        """``ctrl+o``: open the remote panel (the 12 panel switches).
+
+        The screen sends nothing itself.  Every panel press is gated: a
+        real (non-demo) MIDI port and an armed :class:`SessionGate`
+        (``w``, which itself required a checksum-clean full backup) are
+        required; a locked gate or demo session sends nothing.  The
+        ``--yes`` equivalent in the CLI ``switch`` command is the TUI
+        gate.  Panel switches change what plays, not stored memory, so no
+        record read-back or undo inverse is possible; safe EXIT/cancel is
+        sent after each press.  No port is opened by opening the screen.
+        """
+        if isinstance(self.screen, RemoteScreen):
+            return
+        self.push_screen(
+            RemoteScreen(on_press=self._remote_panel_press, title="Remote panel")
+        )
+
+    # Friendly aliases for callers/tests.
+    action_switch = action_remote
+    action_remote_panel = action_remote
+    action_panel = action_remote
+    action_open_remote = action_remote
+
+    def _remote_panel_press(self, number: int) -> str:
+        """Send one gated panel-switch sequence; return a status string.
+
+        ``number`` is the 0-based panel switch.  Nothing is sent unless
+        not in demo/no-port mode, a real device is present and the shared
+        :class:`SessionGate` is armed.  Press + release, then EXIT (SW12)
+        press + release to cancel any dialog, via
+        :func:`tg500.messages.panel_switch_frames`.  No stored record is
+        written, so no backup/read-back/undo applies; no port is opened.
+        """
+        count = len(messages.PANEL_SWITCHES)
+        if not (0 <= number < count):
+            msg = f"remote panel refused: no switch {number}; nothing sent"
+            self._set_status(msg)
+            return msg
+        name = messages.PANEL_SWITCHES[number]
+        label = messages.PANEL_SWITCH_LABELS[number]
+        device = self.device
+        if (
+            self.demo
+            or not self.port
+            or device is None
+            or isinstance(device, DemoDevice)
+            or not hasattr(device, "send")
+        ):
+            msg = (
+                f"remote panel refused in demo/no-port mode "
+                f"({name} {label}); nothing sent"
+            )
+            self._set_status(msg)
+            return msg
+        gate = self.gate if isinstance(self.gate, SessionGate) else None
+        if gate is None or not gate.armed:
+            msg = (
+                f"remote panel refused: arm the write gate with w first "
+                f"({name} {label}); nothing sent"
+            )
+            self._set_status(msg)
+            return msg
+        try:
+            frames = messages.panel_switch_frames(number)
+        except ValueError as exc:
+            msg = f"remote panel refused: {exc}; nothing sent"
+            self._set_status(msg)
+            return msg
+        try:
+            for frame in frames:
+                device.send(frame)
+        except Exception as exc:
+            msg = f"remote panel {name} ({label}) failed: {exc}"
+            self._set_status(msg)
+            return msg
+        msg = (
+            f"pressed {name} ({label}); released; EXIT/cancel sent; "
+            f"{len(frames)} messages on gated session"
+        )
+        self._set_status(msg)
+        return msg
+
+    # Friendly aliases for callers/tests.
+    remote_press = _remote_panel_press
+    action_remote_press = _remote_panel_press
+    _remote_press = _remote_panel_press
 
     # --- A19: backup / restore UI -------------------------------------------
 

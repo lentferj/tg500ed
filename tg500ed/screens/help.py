@@ -43,6 +43,7 @@ HELP_TEXT = """tg500ed keys
   U              undo all writes
   w              arm write gate
   N              init voice/drum/performance/multi (needs w)
+  ctrl+o         remote panel: 12 panel switches (needs w; EXIT/cancel after each)
   b              backup selection
   R              restore (two confirmations; needs w)
   ?              this help

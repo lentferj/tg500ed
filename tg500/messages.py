@@ -62,6 +62,9 @@ __all__ = [
     "MAX_7BIT",
     "MAX_14BIT",
     "MODEL",
+    "PANEL_SWITCHES",
+    "PANEL_SWITCH_LABELS",
+    "SWITCH_EXIT",
     "SWITCH_REMOTE_DEVICE",
     "SWITCH_REMOTE_GROUP",
     "SWITCH_REMOTE_SUBGROUP",
@@ -76,6 +79,7 @@ __all__ = [
     "encode_14bit",
     "is_sysex",
     "master_tune",
+    "panel_switch_frames",
     "parameter_change",
     "parse",
     "split_sysex",
@@ -118,6 +122,39 @@ SWITCH_REMOTE_DEVICE = 0x10
 SWITCH_REMOTE_GROUP = 0x08
 #: Sub-group number of the switch-remote parameter change.
 SWITCH_REMOTE_SUBGROUP = 0x00
+
+#: The twelve panel switches, in E2 section (7) order.
+PANEL_SWITCHES: tuple[str, ...] = (
+    "SW1",
+    "SW2",
+    "SW3",
+    "SW4",
+    "SW5",
+    "SW6",
+    "SW7",
+    "SW8",
+    "SW9",
+    "SW10",
+    "SW11",
+    "SW12",
+)
+#: The label printed on each panel switch, in :data:`PANEL_SWITCHES` order.
+PANEL_SWITCH_LABELS: tuple[str, ...] = (
+    "PLAY MODE",
+    "EDIT COMPARE",
+    "STORE/COPY",
+    "UTILITY/SELECT",
+    "<",
+    ">",
+    "PAGE",
+    "MEMORY",
+    "-1/NO",
+    "+1/YES",
+    "ENTER",
+    "EXIT",
+)
+#: Panel-switch number of EXIT (SW12); sent after each switch to cancel.
+SWITCH_EXIT = len(PANEL_SWITCHES) - 1
 
 #: Largest value a single wire byte can carry.
 MAX_7BIT = 0x7F
@@ -382,6 +419,24 @@ def switch_remote(
             0x7F if pressed else 0x00,
             EOX,
         ]
+    )
+
+
+def panel_switch_frames(switch: int) -> tuple[bytes, bytes, bytes, bytes]:
+    """The safe remote-panel sequence for one panel switch.
+
+    A real key tap is a press then a release; afterwards EXIT (SW12,
+    :data:`SWITCH_EXIT`) is pressed and released to cancel any dialog the
+    switch opened, leaving the panel in a safe state.  ``switch`` is the
+    0-based panel number 0..len(PANEL_SWITCHES)-1; the frames are built by
+    :func:`switch_remote`, not duplicated.
+    """
+    _require_range(switch, 0, len(PANEL_SWITCHES) - 1, "switch")
+    return (
+        switch_remote(switch, True),
+        switch_remote(switch, False),
+        switch_remote(SWITCH_EXIT, True),
+        switch_remote(SWITCH_EXIT, False),
     )
 
 
