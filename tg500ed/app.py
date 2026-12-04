@@ -430,13 +430,20 @@ class Tg500edApp(App):
 
     def _voice_screen_data(self, bank: Any, index: int, page: Any) -> Any:
         from tg500ed.screens.voice_common import VoiceCommonScreen
+        from tg500ed.screens.voice_lfo import VoiceLfoScreen
         from tg500ed.screens.voice_osc import VoiceOscScreen
+        from tg500ed.screens.voice_pitch import VoicePitchScreen
 
         device = getattr(self, "device", None)
         data = getattr(device, "voice", None)
-        page_name = str(page).lower() if page is not None else "common"
-        if page_name in ("osc", "oscillator", "1", "true"):
+        page_name = str(page).lower().strip() if page is not None else "common"
+        norm = page_name.replace("_", " ").replace("-", " ")
+        if "osc" in norm or norm in ("1", "true"):
             return VoiceOscScreen(data=data, bank=bank, slot=index)
+        if "pitch" in norm or norm in ("2", "p"):
+            return VoicePitchScreen(data=data, bank=bank, slot=index)
+        if "lfo" in norm or norm in ("3", "l"):
+            return VoiceLfoScreen(data=data, bank=bank, slot=index)
         return VoiceCommonScreen(data=data, bank=bank, slot=index)
 
     def _editor_screen_for(

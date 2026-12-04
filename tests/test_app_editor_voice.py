@@ -9,7 +9,9 @@ from textual.widgets import DataTable
 from tg500ed.app import EditorScreen, Tg500edApp
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.voice_common import VoiceCommonScreen
+from tg500ed.screens.voice_lfo import VoiceLfoScreen
 from tg500ed.screens.voice_osc import VoiceOscScreen
+from tg500ed.screens.voice_pitch import VoicePitchScreen
 
 
 @pytest.mark.asyncio
@@ -50,4 +52,32 @@ async def test_voice_editor_osc_page_no_port() -> None:
         assert isinstance(screen, EditorScreen)
         assert isinstance(screen.screen_data, VoiceOscScreen)
         assert len(screen.screen_data.rows()) == 129
+        assert screen.armed is False
+
+
+@pytest.mark.asyncio
+async def test_voice_editor_pitch_page() -> None:
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = app._editor_screen_for(app.banks[0], 0, page="pitch")
+        assert isinstance(screen, EditorScreen)
+        assert isinstance(screen.screen_data, VoicePitchScreen)
+        sd = screen.screen_data
+        assert len(sd.rows()) == len(sd.values())
+        assert len(sd.rows()) == 129
+        assert screen.armed is False
+
+
+@pytest.mark.asyncio
+async def test_voice_editor_lfo_page() -> None:
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = app._editor_screen_for(app.banks[0], 0, page="lfo")
+        assert isinstance(screen, EditorScreen)
+        assert isinstance(screen.screen_data, VoiceLfoScreen)
+        sd = screen.screen_data
+        assert len(sd.rows()) == len(sd.values())
+        assert len(sd.rows()) == 129
         assert screen.armed is False
