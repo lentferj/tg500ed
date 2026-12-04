@@ -1135,3 +1135,14 @@ use the ladder, fix the test, or record the gap.
   of a no-op; search filters the slot pane; favourites mark the row; Tab switches
   panes; reload repopulates the browser; Enter on a bank focuses its slots.
   Added pilot tests for each. Gate green (1250 tests). Commit `ad59a70`.
+- 2026-12-04 — Live-name cache at startup. The TUI still opened on invented
+  demo banks while the worker read the unit. It now builds the bank structure
+  from the gitignored live-name sidecar first, shows cached names (or slot
+  numbers when the cache is empty), then refreshes from the unit and saves the
+  new names. The demo banks are used only in demo mode. Gate green (1252
+  tests). Commit `875b8be`.
+- 2026-12-04 — Sibling parity matrix. Added `docs/SIBLING-PARITY-MATRIX.md`
+  comparing ensqsqed, nanosyned and tg500ed across connection, browse/select,
+  editing, import/library, backup/undo and TUI/CLI functions. The main gaps are
+  selection/channel in the TUI, then the missing Import and Sysex-library UI,
+  then editor entry and the write/undo gate. Commit `7c98ef6`.

@@ -9,7 +9,7 @@ Update after every atomic task.
   cards H01-H09 are done. H04 measured the full effect map; H07 exercised the PC table,
   all 12 switches and one init record of each kind, restoring everything. H08's post-H07
   read comparison found every stored record matches H02; only the two volatile edit
-  buffers differ. The final gate is green with 1250 tests + 1 skipped hardware module,
+  buffers differ. The final gate is green with 1252 tests + 1 skipped hardware module,
   86% overall coverage. `make hardware-test` passes 6/6.
 - Next action: none. Optional follow-ups are listed below.
 - Last completed card: H07/H08 hardware close-out (hardware suite commit `f900720`)
@@ -53,7 +53,7 @@ RUN COMPLETE
 | D01 documentation | done | 063c3c1 | PROTOCOL, STATUS, KEY-MAP, DISCLAIMER, QUALITY_CHECKS, TODO, LICENSE reviewed; gate green |
 | D02 full QA | done | — | make check green; no defects found |
 | D03 final run log | done | ffcd0be | final run log appended; hardware result, backups, coverage, model usage, risks recorded |
-| Branch review | done | 2986c08 | 3 review streams; 41 findings fixed or covered; final gate 1250 tests |
+| Branch review | done | 2986c08 | 3 review streams; 41 findings fixed or covered; final gate 1252 tests |
 
 ## T26b atomic tasks
 
@@ -110,5 +110,5 @@ RUN COMPLETE
 | TUI screens at 0% coverage | high | fixed: `tests/test_screens_coverage.py` (16) + flows (27) | 5640dd8/8d048d8 |
 | init variants/regressions untested | high | fixed: kit/key/refusal and backup/bridge/banks tests | 5640dd8 |
 | Tautological TUI tests | medium | strengthened in place + `test_app_nav.py` | 5640dd8 |
-| Stale test counts in docs | medium | updated to 1250 | final docs commit |
+| Stale test counts in docs | medium | updated to 1252 | final docs commit |
 | Remaining low UI coverage | low | accepted: defensive/UI branches, no known defect | — |
