@@ -1168,3 +1168,7 @@ use the ladder, fix the test, or record the gap.
   matching screen with device data, bank/slot context, and a gate; added
   `gate`/`armed` support to `EditorScreen`. 4 focused tests; `make check`
   green. Commit `be5285f`. Status: done.
+- 2026-12-04 — A5: Voice pitch/LFO pages. Wired `voice_pitch` and `voice_lfo`
+  into the editor stack via `_voice_screen_data` page selection (aliases for
+  pitch/lfo and numeric shortcuts); both show rows/values. 2 focused tests;
+  `make check` green (1266 passed, 1 skipped). Commit `024a597`. Status: done.
