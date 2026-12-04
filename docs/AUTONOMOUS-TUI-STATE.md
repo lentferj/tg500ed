@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: A — selection, channel and shell
-- Next task: **A18 — Library send/preview/audition**
-- Last completed: A17
-- Gate: last `make check` green at 1302 tests (this run)
+- Phase: D — safety and persistence
+- Next task: **A19 — Backup/restore UI**
+- Last completed: A18
+- Gate: last `make check` green at 1312 tests (this run)
 
 ## Tasks
 
@@ -31,7 +31,7 @@ Update after every atomic task.
 | A15 Library browser | done | opencode-go/beam-contributor | aaeca7e | L opens vinsynlib LibraryScreen; 1 test |
 | A16 Library import/capture | done | opencode-go/beam-contributor | 9cf18ec | import_source + capture_source wired; 3 tests |
 | A17 Library dedupe | done | not-disclosed | 2385401 | reachable `DedupeModal` (`D`); duplicate groups; keep-best/merge/discard via `SyxLibrary.discard`; `duplicate_groups`/`keep_best`/`merge`/`discard`/`dedupe`; `db-dedupe` parity; shared Legend; no MIDI; 5 tests |
-| A18 Library send/preview/audition | todo | — | — | |
+| A18 Library send/preview/audition | done | not-disclosed | 800e80d | LibraryScreen send_handler + previewer + write-gate shim; preview loads edit buffer (mt 127) + verifies + audition; send to stored slot gated + backup + WriteSession read-back + undo; `w` arms SessionGate with full backup; 10 tests |
 | A19 Backup/restore UI | todo | — | — | |
 | A20 Undo and write gate | todo | — | — | |
 | A21 Favourites DB | todo | — | — | |
@@ -62,6 +62,7 @@ Update after every atomic task.
 | A15 | opencode-go/beam-contributor | done |
 | A16 | opencode-go/beam-contributor | done |
 | A17 | not-disclosed | done |
+| A18 | not-disclosed | done |
 
 ## Known constraints
 
