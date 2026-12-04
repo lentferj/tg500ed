@@ -34,7 +34,7 @@ from textual.containers import Horizontal
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Header, Input, Static
 
-from tg500 import backup, banks, config, dumps, livenames
+from tg500 import backup, banks, catalog, config, dumps, livenames
 from tg500.bridge import Bridge, RtMidiTransport, WriteRefused
 from tg500.undo import SessionGate, UndoError, WriteSession
 from tg500ed.demo import DemoDevice
@@ -46,7 +46,12 @@ from tg500ed.ui.legend import Legend
 from vinsynlib.favorites import Favorites
 from vinsynlib.midi import bidirectional_ports
 from vinsynlib.ui.confirm import ConfirmScreen
-from vinsynlib.ui.modals import RatingFilter, RatingFilterScreen
+from vinsynlib.ui.modals import (
+    CategoryScreen,
+    RatingFilter,
+    RatingFilterScreen,
+    SearchScreen,
+)
 from vinsynlib.ui.prompt import PromptScreen
 
 __all__ = ["KEY_HINTS", "HelpModal", "Tg500edApp", "main"]
@@ -79,10 +84,10 @@ KEY_HINTS: tuple[str, ...] = (
     "⏎ select",
     "f fav/* rate",
     "t/n tag/note",
-    "v/V view/filter",
+    "v/V/C filter",
     "w gate",
     "b/R backup/restore",
-    "/ search",
+    "/ search/S fields",
     "? help",
     "q quit",
 )
@@ -109,6 +114,10 @@ class _Slot:
     name: str
     marker: str = ""
     favourite: bool = False
+    #: Printed (catalog) name for this slot, when known; ``name`` is the
+    #: live name read from the unit (or the cached live name). Search
+    #: matches either.
+    printed: str = ""
 
 
 @dataclass
@@ -271,6 +280,8 @@ class Tg500edApp(App):
         Binding("v", "cycle_favourites", "View"),
         Binding("F", "cycle_favourites", "View"),
         Binding("V", "rating_filter", "Rating filter"),
+        Binding("C", "pick_categories", "Categories"),
+        Binding("S", "search_fields", "Search fields"),
         Binding("u", "undo", "Undo"),
         Binding("U", "undo_all", "Undo all"),
         Binding("w", "arm_write", "Arm write"),
@@ -322,6 +333,20 @@ class Tg500edApp(App):
         )
         self.current_bank_index = 0
         self.search_query = ""
+        # A22: which fields a search matches; printed/live name, tags, note.
+        self.search_fields: dict[str, bool] = {
+            "printed": True,
+            "live": True,
+            "tags": True,
+            "note": True,
+        }
+        # A22: optional category (bank-kind) filter; empty/None = no filter.
+        self.category_filter: set[str] | None = None
+        # A22: printed-name catalog (empty when no generated file exists).
+        try:
+            self._catalog = catalog.load()
+        except Exception:
+            self._catalog = catalog.empty()
         # A21: persistent favourites / ratings / tags / notes.
         self.view_mode: str = VIEW_ALL
         self.rating_filter: RatingFilter | None = None
@@ -414,35 +439,133 @@ class Tg500edApp(App):
     def _populate_banks(self) -> None:
         table = self.query_one("#bank-table", DataTable)
         table.clear()
-        for bank in self.banks:
+        for bank in self._visible_banks():
             table.add_row(_literal(bank.name))
+        self._clamp_bank_index()
+
+    # --- A22: search fields + category filter -----------------------------
+
+    def _visible_banks(self) -> list[_Bank]:
+        """Banks to list; ``category_filter`` keeps only matching kinds."""
+        if self.category_filter:
+            return [b for b in self.banks if b.kind in self.category_filter]
+        return list(self.banks)
+
+    def _clamp_bank_index(self) -> None:
+        """Keep ``current_bank_index`` valid and on a visible bank.
+
+        A category filter can hide the bank that was selected. Rather than
+        leave the slot pane blank, move to the first bank the filter shows.
+        """
+        if not self.banks:
+            self.current_bank_index = 0
+            return
+        visible = self._visible_banks()
+        if not visible:
+            self.current_bank_index = max(
+                0, min(self.current_bank_index, len(self.banks) - 1)
+            )
+            return
+        if 0 <= self.current_bank_index < len(self.banks):
+            current = self.banks[self.current_bank_index]
+            if any(bank is current for bank in visible):
+                return
+        for index, bank in enumerate(self.banks):
+            if bank is visible[0]:
+                self.current_bank_index = index
+                return
+        self.current_bank_index = 0
+
+    def _bank_index_for_row(self, row: int) -> int:
+        """Map a displayed bank-table row back to an index in ``self.banks``."""
+        visible = self._visible_banks()
+        if not (0 <= row < len(visible)):
+            return self.current_bank_index
+        target = visible[row]
+        for index, bank in enumerate(self.banks):
+            if bank is target:
+                return index
+        return self.current_bank_index
+
+    def _printed_name(self, bank_id: str, number: int, slot: _Slot) -> str:
+        """Printed (catalog) name for a slot, or empty if unknown."""
+        if slot.printed:
+            return slot.printed
+        try:
+            return self._catalog.name(bank_id, number) or ""
+        except Exception:
+            return ""
+
+    def _slot_matches(self, bank: _Bank, slot: _Slot, needle: str) -> bool:
+        """Case-insensitive substring over selected fields; no field = no match.
+
+        Printed name, live name, favourite tags and favourite note. With no
+        needle every slot matches. Simple substring is always the fallback.
+        """
+        query = needle.strip().lower()
+        if not query:
+            return True
+        fields = self.search_fields
+        haystacks: list[str] = []
+        bank_id = self._favourite_bank_id(bank)
+        number = self._slot_number(bank, slot)
+        if fields.get("live", True):
+            haystacks.append(slot.name or "")
+        if fields.get("printed", True):
+            printed = self._printed_name(bank_id, number, slot)
+            if printed:
+                haystacks.append(printed)
+        fav = None
+        try:
+            fav = self.favourites.get(bank_id, number)
+        except Exception:
+            fav = None
+        if fields.get("tags", True) and fav is not None:
+            haystacks.append(getattr(fav, "tags", "") or "")
+        if fields.get("note", True) and fav is not None:
+            haystacks.append(getattr(fav, "note", "") or "")
+        return any(query in (text or "").lower() for text in haystacks)
+
+    def _search_slots(self, bank: _Bank, slots: list[_Slot]) -> list[_Slot]:
+        """A22: keep slots matching the current search fields."""
+        if not self.search_query:
+            return slots
+        query = self.search_query
+        return [slot for slot in slots if self._slot_matches(bank, slot, query)]
+
+    def _view_slots(self, slots: list[_Slot]) -> list[_Slot]:
+        """A21: apply the favourites view cycle."""
+        if self.view_mode == VIEW_FAVS:
+            return [slot for slot in slots if slot.favourite]
+        if self.view_mode == VIEW_NON_FAVS:
+            return [slot for slot in slots if not slot.favourite]
+        return slots
+
+    def _rating_slots(self, bank: _Bank, slots: list[_Slot]) -> list[_Slot]:
+        """A21: apply the star-rating filter (0 stars / ``None`` = off)."""
+        flt = self.rating_filter
+        if flt is None or flt.stars <= 0:
+            return slots
+        bank_id = self._favourite_bank_id(bank)
+
+        def rating(slot: _Slot) -> int:
+            return self._slot_rating(bank_id, self._slot_number(bank, slot))
+
+        if flt.at_least:
+            return [slot for slot in slots if rating(slot) >= flt.stars]
+        return [slot for slot in slots if rating(slot) == flt.stars]
 
     def _filtered_slots(self) -> list[_Slot]:
+        if not self.banks:
+            return []
+        self._clamp_bank_index()
         bank = self.banks[self.current_bank_index]
-        slots = list(bank.slots)
-        if self.search_query:
-            q = self.search_query.lower()
-            slots = [s for s in slots if q in s.name.lower()]
-        # A21: favourites view cycle.
-        if self.view_mode == VIEW_FAVS:
-            slots = [s for s in slots if s.favourite]
-        elif self.view_mode == VIEW_NON_FAVS:
-            slots = [s for s in slots if not s.favourite]
-        # A21: rating filter (0 stars / None = no filter).
-        flt = self.rating_filter
-        if flt is not None and flt.stars > 0:
-            bank_id = self._favourite_bank_id(bank)
-            kept: list[_Slot] = []
-            for slot in slots:
-                number = self._slot_number(bank, slot)
-                rating = self._slot_rating(bank_id, number)
-                if flt.at_least:
-                    if rating >= flt.stars:
-                        kept.append(slot)
-                elif rating == flt.stars:
-                    kept.append(slot)
-            slots = kept
-        return slots
+        # A22: category (bank-kind) filter.
+        if self.category_filter and bank.kind not in self.category_filter:
+            return []
+        slots = self._search_slots(bank, list(bank.slots))
+        slots = self._view_slots(slots)
+        return self._rating_slots(bank, slots)
 
     def _populate_slots(self) -> None:
         table = self.query_one("#slot-table", DataTable)
@@ -455,8 +578,11 @@ class Tg500edApp(App):
             table.add_row(_literal(slot.name), _literal(marker))
 
     def _update_detail(self) -> None:
-        bank = self.banks[self.current_bank_index]
+        if not self.banks:
+            self.query_one("#detail", Static).update("")
+            return
         slots = self._filtered_slots()
+        bank = self.banks[self.current_bank_index]
         index = 0
         if slots:
             # best effort: keep first selected
@@ -480,7 +606,7 @@ class Tg500edApp(App):
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         table = event.data_table
         if table.id == "bank-table":
-            self.current_bank_index = event.cursor_row
+            self.current_bank_index = self._bank_index_for_row(event.cursor_row)
             self.search_query = self.query_one("#search", Input).value
             self._populate_slots()
             self._update_detail()
@@ -488,6 +614,8 @@ class Tg500edApp(App):
             self._update_detail_for_cursor(event.cursor_row)
 
     def _update_detail_for_cursor(self, row: int) -> None:
+        if not self.banks:
+            return
         bank = self.banks[self.current_bank_index]
         slots = self._filtered_slots()
         if 0 <= row < len(slots):
@@ -502,7 +630,7 @@ class Tg500edApp(App):
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         if event.data_table.id == "bank-table":
-            self.current_bank_index = event.cursor_row
+            self.current_bank_index = self._bank_index_for_row(event.cursor_row)
             self._populate_slots()
             self._update_detail()
             self.query_one("#slot-table", DataTable).focus()
@@ -757,7 +885,7 @@ class Tg500edApp(App):
         bank_table = self.query_one("#bank-table", DataTable)
         slots = self.query_one("#slot-table", DataTable)
         if self.focused is bank_table:
-            self.current_bank_index = bank_table.cursor_row
+            self.current_bank_index = self._bank_index_for_row(bank_table.cursor_row)
             self._populate_slots()
             self._update_detail()
             slots.focus()
@@ -765,10 +893,10 @@ class Tg500edApp(App):
         if slots.cursor_row is None:
             return
         row = slots.cursor_row
-        bank = self.banks[self.current_bank_index]
         filtered = self._filtered_slots()
-        if not (0 <= row < len(filtered)):
+        if not filtered or not (0 <= row < len(filtered)):
             return
+        bank = self.banks[self.current_bank_index]
         slot = filtered[row]
         try:
             index = bank.slots.index(slot)
@@ -837,7 +965,7 @@ class Tg500edApp(App):
 
     def _favourites_detail(self, bank: Any, slot: _Slot | None) -> str:
         """Favourite / rating / tags / note for the detail line."""
-        if slot is None or not getattr(self, "favourites", None):
+        if slot is None or getattr(self, "favourites", None) is None:
             return ""
         bank_id = self._favourite_bank_id(bank)
         number = self._slot_number(bank, slot)
@@ -857,6 +985,12 @@ class Tg500edApp(App):
         if self.rating_filter is not None and self.rating_filter.stars > 0:
             sign = "≥" if self.rating_filter.at_least else "="
             parts.append(f"  Filter: {sign}{self.rating_filter.stars}★")
+        if self.category_filter:
+            parts.append(
+                f"  Category: {_literal('/'.join(sorted(self.category_filter)))}"
+            )
+        if self.search_query:
+            parts.append(f"  Search: {_literal(self.search_query)}")
         return "".join(parts)
 
     def _current_favourite_target(self) -> tuple[Any, _Slot, str, int] | None:
@@ -1009,6 +1143,69 @@ class Tg500edApp(App):
                 self._set_status("rating filter cleared")
 
         self.push_screen(RatingFilterScreen(current), apply)
+
+    def action_pick_categories(self) -> None:
+        """``C``: narrow the view by category (bank kind) via shared picker."""
+        counts: dict[str, int] = {}
+        for bank in self.banks:
+            counts[bank.kind] = counts.get(bank.kind, 0) + 1
+        if not counts:
+            self._set_status("nothing to categorise here")
+            return
+        categories = {kind: (kind, counts[kind]) for kind in sorted(counts)}
+        current = set(self.category_filter) if self.category_filter else set()
+
+        def apply(chosen: set[str] | None) -> None:
+            if chosen is None:
+                return
+            self.category_filter = set(chosen) or None
+            self.current_bank_index = 0
+            self._populate_banks()
+            self._populate_slots()
+            self._update_detail()
+            shown = len(self._filtered_slots())
+            if self.category_filter:
+                names = "/".join(sorted(self.category_filter))
+                self._set_status(f"{names} category filter ({shown} shown)")
+            else:
+                self._set_status("category filter cleared")
+
+        self.push_screen(CategoryScreen("Categories", categories, current), apply)
+
+    def action_search_fields(self) -> None:
+        """``S``: choose which fields search matches via shared search form."""
+        fields = {
+            "printed": self.search_fields.get("printed", True),
+            "live": self.search_fields.get("live", True),
+            "tags": self.search_fields.get("tags", True),
+            "note": self.search_fields.get("note", True),
+        }
+
+        def apply(result: tuple[str, dict[str, bool]] | None) -> None:
+            if result is None:
+                return
+            needle, chosen = result
+            # Keep only known fields; default anything unspecified to on.
+            self.search_fields = {
+                key: bool(chosen.get(key, fields.get(key, True)))
+                for key in ("printed", "live", "tags", "note")
+            }
+            self.search_query = needle.strip()
+            inp = self.query_one("#search", Input)
+            inp.value = self.search_query
+            self._populate_slots()
+            self._update_detail()
+            active = "/".join(k for k, v in self.search_fields.items() if v)
+            self._set_status(f"search fields: {active or 'none'}")
+
+        self.push_screen(
+            SearchScreen(
+                "Search fields",
+                fields,
+                current_needle=self.search_query,
+            ),
+            apply,
+        )
 
     def _channel(self) -> int:
         return self.channel

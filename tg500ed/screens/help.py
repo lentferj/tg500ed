@@ -30,13 +30,15 @@ HELP_TEXT = """tg500ed keys
   tab / h l      switch pane
   enter          select on the unit
   r              reload
-  /              search
+  /              search (printed/live name, tags, notes)
   f              favourite (persisted)
   *              rating 0-5
   t              tags
   n              note
   v / F          view: all / favourites / non-favourites
   V              rating filter
+  C              category filter (bank kind)
+  S              search fields (printed / live / tags / note)
   u              undo last write
   U              undo all writes
   w              arm write gate
