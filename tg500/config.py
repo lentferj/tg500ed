@@ -36,10 +36,10 @@ def port(path: str | None = None) -> str:
 
 
 def device_number(path: str | None = None) -> int:
-    """The configured device number, defaulting to 16."""
+    """The configured device number, defaulting to 15."""
     value = _settings.read(path)[0].get("device_number")
     if isinstance(value, bool) or not isinstance(value, int):
-        return 16
-    if not 0 <= value <= 16:
-        return 16
+        return 15
+    if not 0 <= value <= 15:
+        return 15
     return value

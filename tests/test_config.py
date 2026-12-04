@@ -22,7 +22,7 @@ from tg500 import config
 
 def test_defaults():
     assert config.port() == ""
-    assert config.device_number() == 16
+    assert config.device_number() == 15
 
 
 def test_config_read(tmp_path: Path):
@@ -40,4 +40,4 @@ def test_config_read(tmp_path: Path):
 def test_missing_file_fallback(tmp_path: Path):
     path = tmp_path / "nope.toml"
     assert config.port(str(path)) == ""
-    assert config.device_number(str(path)) == 16
+    assert config.device_number(str(path)) == 15

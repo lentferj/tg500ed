@@ -51,13 +51,13 @@ one block instead of splitting them from the project's own.
 
 ## Temporary deptry ignores
 
-deptry's `DEP002` ("declared but unused") is ignored for exactly two names in
+deptry's `DEP002` ("declared but unused") is ignored for exactly one name in
 `[tool.deptry.per_rule_ignores]`:
 
 | Name | Used by | Remove the ignore when |
 |---|---|---|
 | `rich` | the Textual TUI | the first real `rich` import lands in a TUI module |
-| `python-rtmidi` | the MIDI bridge (T14) | `tg500/bridge.py` first imports `rtmidi` |
+
 
 Both dependencies are declared now because they are part of the package's
 runtime surface, but their first imports are in later cards. Remove each name

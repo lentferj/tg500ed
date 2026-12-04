@@ -85,6 +85,19 @@ def _profile(args: argparse.Namespace) -> banks.Profile:
     return banks.SY85 if args.profile == "sy85" else banks.TG500
 
 
+def _require_writable_bank(bank: banks.Bank, profile: banks.Profile) -> None:
+    if bank.rom:
+        raise CliError(f"{bank.label} is read only", code=2)
+    if not bank.present:
+        raise CliError(f"{bank.label} is not present", code=2)
+    if not bank.writable:
+        raise CliError(f"{bank.label} is not writable", code=2)
+    if not profile.writes_allowed:
+        raise CliError("writes are disabled for this profile", code=2)
+    if bank.memory_type is None:
+        raise CliError(f"{bank.label} has no memory type", code=2)
+
+
 def _bank(args: argparse.Namespace, key: str) -> banks.Bank:
     profile = _profile(args)
     try:
@@ -507,12 +520,7 @@ def _cmd_import(device: Bridge | None, args: argparse.Namespace) -> None:
             "import --to writes to the unit; pass --allow-write and --yes", code=2
         )
     bank = _bank(args, to_bank)
-    if bank.rom:
-        raise CliError(f"{bank.label} is read only", code=2)
-    if not bank.present:
-        raise CliError(f"{bank.label} is not present", code=2)
-    if bank.memory_type is None:
-        raise CliError(f"{bank.label} has no memory type", code=2)
+    _require_writable_bank(bank, _profile(args))
     destination = _safety_dir(args, "pre-import-")
     safety = _safety_gate(device, destination)
     gate = device.gate
@@ -523,8 +531,11 @@ def _cmd_import(device: Bridge | None, args: argparse.Namespace) -> None:
     slot = bank.first
     for source_record in source.records:
         record = _source_to_record(source_record)
+        mt = bank.memory_type
+        if mt is None:
+            raise CliError(f"{bank.label} has no memory type", code=2)
         record = dumps.parse_dump(
-            messages.bulk_dump(0, record.fmt, bank.memory_type, slot, record.data)
+            messages.bulk_dump(0, record.fmt, mt, slot, record.data)
         )
         session.write(record, action=f"import {bank.label} {slot:03d}")
         slot += 1
@@ -618,6 +629,10 @@ def _cmd_send(device: Bridge, args: argparse.Namespace) -> None:
         if not bank.present:
             raise CliError(
                 f"record {source_record.index} targets an absent bank", code=2
+            )
+        if not bank.writable or not _profile(args).writes_allowed:
+            raise CliError(
+                f"record {source_record.index} targets a non-writable bank", code=2
             )
     if not (args.allow_write and args.yes):
         raise CliError("send writes to the unit; pass --allow-write and --yes", code=2)
@@ -799,13 +814,10 @@ def _cmd_db_send(device: Bridge, args: argparse.Namespace) -> None:
     if bank_key is None or slot is None:
         raise CliError("db-send needs BANK and SLOT", code=2)
     bank = _bank(args, bank_key)
-    if bank.rom:
-        raise CliError(f"{bank.label} is read only", code=2)
-    if not bank.present:
-        raise CliError(f"{bank.label} is not present", code=2)
-    if bank.memory_type is None:
-        raise CliError(f"{bank.label} has no memory type", code=2)
+    _require_writable_bank(bank, _profile(args))
     mt = bank.memory_type
+    if mt is None:
+        raise CliError(f"{bank.label} has no memory type", code=2)
     record = dumps.parse_dump(
         messages.bulk_dump(0, fmt, mt, bank.first + slot, rec.record)
     )
@@ -1549,7 +1561,11 @@ def _connect(args: argparse.Namespace) -> Bridge:
     port = args.port or config.port(args.config)
     if not port:
         raise CliError("no MIDI port: pass --port or set 'port' in config.toml", code=2)
-    device_number = 15 if args.device_number is None else args.device_number
+    device_number = (
+        config.device_number(args.config)
+        if args.device_number is None
+        else args.device_number
+    )
     if not 0 <= device_number <= 15:
         raise CliError("--device-number is 0-15", code=2)
     transport = RtMidiTransport(port)

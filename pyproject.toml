@@ -139,4 +139,4 @@ extend_exclude = [".venv"]
 # cairosvg is an optional screenshot converter: tools/capture_screenshots.py
 # imports it inside a try/except and writes SVG when it is absent.
 DEP001 = ["cairosvg"]
-DEP002 = ["rich", "python-rtmidi"]
+DEP002 = ["rich"]

@@ -97,7 +97,7 @@ source (no hardware, no port).
 
 ## Configuration
 
-`config.toml` ships with an empty `port` and `device_number = 16`. The
+`config.toml` ships with an empty `port` and `device_number = 15`. The
 tool matches a MIDI port by name substring, never by ALSA client number,
 because client numbers change between boots and between interfaces. The
 bench port for this project is `ESI M4U XT MIDI 4`; another machine will

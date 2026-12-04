@@ -10,4 +10,4 @@ port = ""
 # Device number on the wire is 0-15; the unit is set to "all" (17) and
 # answers any value. The tool sends 16 ("device 16") unless a probe shows
 # otherwise.
-device_number = 16
+device_number = 15
