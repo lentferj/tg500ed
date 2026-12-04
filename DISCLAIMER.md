@@ -23,9 +23,10 @@ command line, `w` in the browser), every write will name what it replaces,
 and every write will be followed by a read-back and recorded for undo. If
 the backup cannot be taken, nothing is written. If a read-back does not
 match, the write is reported as a failure, not as a success. The write
-path is not implemented in the current skeleton; this is the rule it must
-meet, not a description of shipped behaviour.
-
+path follows exactly this rule in the shipped code: a full backup is taken
+first, the `SessionGate` is armed, the record is written through
+`WriteSession`, and it is read back and compared; bulk protect is restored
+in `finally`. ROM and preset banks and the SY85 are never written.
 **Test on a spare unit first** if you have one. Do not point a new version
 of this software at irreplaceable work until you have seen it read, write
 and restore a record you do not mind losing.

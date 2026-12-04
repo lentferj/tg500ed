@@ -1030,3 +1030,7 @@ use the ladder, fix the test, or record the gap.
   read-only; no SY85 hardware used. `make check` green (1066 tests). Commit `b1d7707`.
   Status: done.
 - 2026-12-04 — D01 (partial): README.md rewritten to describe shipped v1 (browser, CLI, safety gate, protocol notes). Remaining D01 docs (PROTOCOL, QUALITY_CHECKS, KEY-MAP, STATUS, TODO, DISCLAIMER, LICENSE) pending. `make check` green. Commit `35ce173`. Status: in progress.
+- 2026-12-04 — D01 (partial): completed `docs/STATUS.md` and regenerated
+  `docs/KEY-MAP.md` from `Tg500edApp.BINDINGS`; updated `docs/DISCLAIMER.md`
+  and `docs/PROTOCOL.md`; fixed `make check` audit path to use an absolute
+  path. `make check` green (1066 tests). Status: in progress.

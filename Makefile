@@ -156,11 +156,11 @@ audit: audit-vulns audit-dead audit-deps audit-secrets
 audit-vulns:
 	$(PYTHON) -c "import pathlib, tomllib; \
 	    data = tomllib.load(open('pyproject.toml', 'rb')); \
-	    pathlib.Path('.audit-runtime-req.txt').write_text(\
+	    pathlib.Path('$(CURDIR)/.audit-runtime-req.txt').write_text(\
 	        ''.join(r + chr(10) for r in data['project']['dependencies'] \
 	            if not r.lower().startswith('vinsynlib')))"
-	@$(PIP_AUDIT) --progress-spinner=off -r .audit-runtime-req.txt; \
-	    status=$$?; rm -f .audit-runtime-req.txt; exit $$status
+	@$(PIP_AUDIT) --progress-spinner=off -r $(CURDIR)/.audit-runtime-req.txt; \
+	    status=$$?; rm -f $(CURDIR)/.audit-runtime-req.txt; exit $$status
 	$(PIP_AUDIT) --progress-spinner=off --no-deps -r requirements-dev.txt
 
 audit-dead:
@@ -213,6 +213,6 @@ check:
 
 clean:
 	rm -rf .coverage .pytest_cache .mypy_cache .ruff_cache htmlcov
-	rm -f .audit-runtime-req.txt .secrets-scan.json
+	rm -f $(CURDIR)/.audit-runtime-req.txt .secrets-scan.json
 	rm -f $(MYPY_REPORT) $(MYPY_NEW)
 	find . -name __pycache__ -type d -prune -not -path './.venv/*' -exec rm -rf {} +
