@@ -1191,3 +1191,16 @@ use the ladder, fix the test, or record the gap.
 - 2026-12-04 — A14: Import target mapping/write. Added `_import_write` (aliases `_import_to`, `_import_to_bank`, `_perform_import`, `_do_import`, `import_write`, `action_import_write`): maps source records to a writable bank/slot, shows old→new, requires armed gate, takes a full safety backup first, writes through `WriteSession` with read-back and keeps an undo inverse; demo/no-port sends nothing. `LibraryImportScreen.target_mapping()`/`old_to_new()`. 2 focused tests; `make check` green (1294 passed, 1 skipped). Commit `273491f`. Status: done.
 - 2026-12-04 — A15: Library browser. Added `L` binding and `action_library`/`_open_library`: opens `vinsynlib.ui.library.LibraryScreen` over `tg500.syxdb.SyxLibrary()` (default path) with list/search/rate/tag/note; no MIDI port opened. 1 focused test; make check green (1294 passed, 1 skipped). Commit `aaeca7e`. Status: done.
 - 2026-12-04 — A16: Library import and capture. Wired `import_source` (push-based file picker via PromptScreen + stage_import) and `_CaptureSource` (demo + read_record) into `_open_library`'s LibraryScreen; write gate passed. 3 focused tests; make check green (1297 passed, 1 skipped). Commit `9cf18ec`. Status: done.
+- 2026-12-04 — A17: Library dedupe. Added reachable `DedupeModal`
+  (`tg500ed/screens/library_dedupe.py`, `D` in `tg500ed/app.py`,
+  `_open_dedupe`/`action_dedupe` aliases `action_library_dedupe`/
+  `action_open_dedupe`/`open_dedupe`): lists sysex-library duplicate groups
+  (kind + sound digest, survivor marked, tier shown) via shared
+  `vinsynlib.syxdb` grouping/tiering; keep-best `k`/`b`/`enter`, merge `m`,
+  discard `d` (each hard delete asks danger `ConfirmScreen`); `r` reload,
+  `esc`/`q` close; shared `Legend`, no native `Footer`; no MIDI port opened.
+  Module helpers `duplicate_groups`/`keep_best`/`merge`/`discard`/`dedupe`
+  reuse `SyxLibrary.discard(merge_into=...)`; `dedupe` is CLI `db-dedupe`
+  parity. Existing `LibraryDedupeScreen` dataclass unchanged. 5 focused
+  tests; make check green (1302 passed, 1 skipped). Commit `2385401`. Status:
+  done.

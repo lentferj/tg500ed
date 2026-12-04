@@ -6,9 +6,9 @@ Update after every atomic task.
 ## Current position
 
 - Phase: A — selection, channel and shell
-- Next task: **A17 — Library dedupe**
-- Last completed: A16
-- Gate: last `make check` green at 1292 tests (this run)
+- Next task: **A18 — Library send/preview/audition**
+- Last completed: A17
+- Gate: last `make check` green at 1302 tests (this run)
 
 ## Tasks
 
@@ -30,7 +30,7 @@ Update after every atomic task.
 | A14 Import target mapping/write | done | opencode-go/beam-contributor | 273491f | map source records to bank/slot, gated WriteSession with backup/read-back/undo; 2 tests |
 | A15 Library browser | done | opencode-go/beam-contributor | aaeca7e | L opens vinsynlib LibraryScreen; 1 test |
 | A16 Library import/capture | done | opencode-go/beam-contributor | 9cf18ec | import_source + capture_source wired; 3 tests |
-| A17 Library dedupe | todo | — | — | |
+| A17 Library dedupe | done | not-disclosed | 2385401 | reachable `DedupeModal` (`D`); duplicate groups; keep-best/merge/discard via `SyxLibrary.discard`; `duplicate_groups`/`keep_best`/`merge`/`discard`/`dedupe`; `db-dedupe` parity; shared Legend; no MIDI; 5 tests |
 | A18 Library send/preview/audition | todo | — | — | |
 | A19 Backup/restore UI | todo | — | — | |
 | A20 Undo and write gate | todo | — | — | |
@@ -61,6 +61,7 @@ Update after every atomic task.
 | A14 | opencode-go/beam-contributor | done |
 | A15 | opencode-go/beam-contributor | done |
 | A16 | opencode-go/beam-contributor | done |
+| A17 | not-disclosed | done |
 
 ## Known constraints
 
