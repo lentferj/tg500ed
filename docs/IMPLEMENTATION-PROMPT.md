@@ -1126,3 +1126,8 @@ use the ladder, fix the test, or record the gap.
   are now `cursor_type="row"`. Hardware pilot: Int1 voices → down → Int1 drum
   changed the slot pane from `AP Brite` to `DR Revrs` and updated the detail
   line. Added a demo regression test. Gate green (1244 tests). Commit `d956bf6`.
+- 2026-12-04 — TUI Enter behavior. The app-level priority `Enter` binding
+  selected the slot pane even when the bank pane was focused. `action_select`
+  now treats Enter on the bank pane as "choose this bank, fill its slots and
+  focus them"; Enter on the slot pane still updates the detail line. Added a
+  regression test. Gate green (1245 tests). Commit `d4b0210`.
