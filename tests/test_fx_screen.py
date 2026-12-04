@@ -34,9 +34,9 @@ def _synthetic_map(path: Path) -> Path:
     return path
 
 
-def test_effects_literal_and_refusal() -> None:
+def test_effects_literal_and_refusal(tmp_path: Path) -> None:
     record = initial.initial_record(dumps.VOICE)
-    screen = EffectsScreen(record=record)
+    screen = EffectsScreen(record=record, map_path=tmp_path / "absent.json")
     assert _literal("abc") == "abc"
     assert screen.refused is True
     assert "no measured" in screen.refusal

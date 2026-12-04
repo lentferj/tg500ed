@@ -476,6 +476,7 @@ def test_set_fx_refuses_out_of_measured_range(
 
 
 def test_set_fx_refuses_a_missing_map_before_reading(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -495,6 +496,8 @@ def test_set_fx_refuses_a_missing_map_before_reading(
             "1",
             "1",
             "1",
+            "--map",
+            str(tmp_path / "absent.json"),
         ]
     )
 

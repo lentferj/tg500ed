@@ -44,6 +44,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -96,6 +97,7 @@ class Target:
     group: int = 2
     subgroup: int = 0
     mode: int = 1
+    settle: float = 0.15
 
     @property
     def first_bulk(self) -> int:
@@ -139,15 +141,20 @@ def _probe_slots(
     bridge: Bridge,
     target: Target,
     param: int,
-    baseline: bytes,
 ) -> tuple[int, ...]:
-    """Which physical slots respond to one logical parameter number."""
+    """Which physical slots respond to one logical parameter number.
+
+    The buffer is read fresh before each parameter.  Using the measurement's
+    initial baseline here would make every later parameter inherit the slots
+    changed by earlier parameters.
+    """
     changed: set[int] = set()
-    before = baseline
+    before = _read_edit_buffer(bridge, target.fmt, target.mt)
     for value in PROBES:
         if bridge.gate:
             bridge.gate.check(f"probe parameter {param}")
         bridge.send_param(target.group, target.subgroup, param, value)
+        time.sleep(target.settle)
         after = _read_edit_buffer(bridge, target.fmt, target.mt)
         changed.update(_changed_slots(before, after, target.first_bulk))
         before = after
@@ -166,6 +173,7 @@ def _probe_raw_range(
         if bridge.gate:
             bridge.gate.check(f"probe range of parameter {param}")
         bridge.send_param(target.group, target.subgroup, param, value)
+        time.sleep(target.settle)
         data = _read_edit_buffer(bridge, target.fmt, target.mt)
         observed.append(_words(data, target.first_bulk)[slot - 1])
     return min(observed), max(observed)
@@ -176,7 +184,9 @@ def _set_effect(bridge: Bridge, target: Target, type_number: int) -> None:
     if bridge.gate:
         bridge.gate.check(f"select effect {target.effect} type {type_number}")
     bridge.send_param(target.group, target.subgroup, 1, target.mode)
+    time.sleep(target.settle)
     bridge.send_param(target.group, target.subgroup, target.effect + 1, type_number)
+    time.sleep(target.settle)
 
 
 def measure_type(
@@ -187,14 +197,29 @@ def measure_type(
     """Measure one effect type's logical-to-physical slot map and raw range."""
     effect_type = effects.effect_type(type_number)
     _set_effect(bridge, target, type_number)
-    baseline = _read_edit_buffer(bridge, target.fmt, target.mt)
+    first = next(
+        (
+            logical
+            for logical in range(1, effects.SLOT_COUNT + 1)
+            if not effect_type.parameter(logical).reserved
+        ),
+        None,
+    )
+    if first is not None:
+        probe = _probe_slots(bridge, target, target.first_param + first - 1)
+        if not probe:
+            raise RuntimeError(
+                "no edit-buffer response to a parameter change; put the TG500 in "
+                "the play mode matching the format/group (VCE, PFM or MLT) and "
+                "retry with --settle if needed"
+            )
     parameters: dict[str, Any] = {}
     for logical in range(1, effects.SLOT_COUNT + 1):
         metadata = effect_type.parameter(logical)
         if metadata.reserved:
             continue
         param = target.first_param + logical - 1
-        slots = _probe_slots(bridge, target, param, baseline)
+        slots = _probe_slots(bridge, target, param)
         if not slots:
             parameters[str(logical)] = {
                 "name": metadata.name,
@@ -241,6 +266,16 @@ def measure(
         "slots_per_effect": SLOTS_PER_EFFECT,
         "types": measured,
     }
+
+
+def _empty_parameters(document: dict[str, Any]) -> list[tuple[str, str]]:
+    """Logical parameters that were measured with no physical slot."""
+    return [
+        (type_number, logical)
+        for type_number, entry in document["types"].items()
+        for logical, row in entry["parameters"].items()
+        if not row["slots"]
+    ]
 
 
 def _parse_type(value: str) -> int:
@@ -290,6 +325,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--group", type=int, help="parameter-change group")
     parser.add_argument("--subgroup", type=int, default=0)
+    parser.add_argument(
+        "--settle",
+        type=float,
+        default=0.15,
+        help="seconds to wait after a parameter change (default: %(default)s)",
+    )
     parser.add_argument("--mt", type=int, default=127, help="edit-buffer memory type")
     parser.add_argument("--mode", type=int, choices=(0, 1, 2), help="effect mode")
     parser.add_argument("--timeout", type=float, default=2.0)
@@ -347,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
             group=group,
             subgroup=args.subgroup,
             mode=mode,
+            settle=args.settle,
         )
         document = measure(
             bridge,
@@ -359,6 +401,13 @@ def main(argv: list[str] | None = None) -> int:
 
     # The loader is the consumer; refuse to write a map it cannot read.
     EffectMap.from_document(document)
+    empty = _empty_parameters(document)
+    if empty:
+        raise SystemExit(
+            "refusing to write an incomplete effect map; "
+            f"{len(empty)} logical parameter(s) have no slot, starting with "
+            f"{empty[:5]}"
+        )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
