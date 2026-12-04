@@ -6,9 +6,9 @@ Update after every atomic task.
 ## Current position
 
 - Phase: D — safety and persistence
-- Next task: **A21 — Favourites DB**
-- Last completed: A20
-- Gate: last `make check` green at 1334 tests (this run)
+- Next task: **A22 — Search fields and filters**
+- Last completed: A21
+- Gate: last `make check` green at 1341 tests (this run)
 
 ## Tasks
 
@@ -34,7 +34,7 @@ Update after every atomic task.
 | A18 Library send/preview/audition | done | not-disclosed | 800e80d | LibraryScreen send_handler + previewer + write-gate shim; preview loads edit buffer (mt 127) + verifies + audition; send to stored slot gated + backup + WriteSession read-back + undo; `w` arms SessionGate with full backup; 10 tests |
 | A19 Backup/restore UI | done | not-disclosed | 93b66a0 | `b` backup selection via `backup.backup_all` + `BackupModal` manifest; `R` restore via `backup.restore_all` with two `ConfirmScreen`s + armed `w` `SessionGate` + full pre-restore safety backup + read-back + per-record undo inverse; demo/locked sends nothing; help/legend updated; 9 tests |
 | A20 Undo and write gate | done | opencode-go/deepseek-v4.1-flash | 5ff73b1 | shared `SessionGate`+`WriteSession`; `u`/`U` via `undo`/`undo_all`; locked/demo no-op; editors/import/restore share gate; 13 tests |
-| A21 Favourites DB | todo | — | — | |
+| A21 Favourites DB | done | opencode-go/deepseek-v4.1-flash | 9537f90 | `vinsynlib.favorites` keyed bank+index; `f`, `*`, `t`, `n`; `v`/`F` view cycle; `V` rating filter; demo `:memory:`; `--favorites`; 7 tests |
 | A22 Search fields/filters | todo | — | — | |
 | A23 Init UI | todo | — | — | |
 | A24 Remote panel | todo | — | — | |
@@ -65,6 +65,7 @@ Update after every atomic task.
 | A18 | not-disclosed | done |
 | A19 | not-disclosed | done |
 | A20 | opencode-go/deepseek-v4.1-flash | done |
+| A21 | opencode-go/deepseek-v4.1-flash | done |
 
 ## Known constraints
 
