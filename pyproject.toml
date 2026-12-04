@@ -30,6 +30,7 @@ include = ["tg500*", "tg500ed*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = ["hardware: opt-in checks against a real TG500"]
 # term-missing shows which lines are untested. No fail-under yet: the project
 # has no agreed floor, and inventing one here would be a claim about coverage
 # that nothing here has measured.

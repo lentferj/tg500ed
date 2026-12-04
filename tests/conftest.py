@@ -20,6 +20,15 @@ import pytest
 from tg500ed.demo import DemoDevice
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--hardware",
+        action="store_true",
+        default=False,
+        help="also run the opt-in hardware tests",
+    )
+
+
 @pytest.fixture
 def demo_device() -> DemoDevice:
     return DemoDevice()
