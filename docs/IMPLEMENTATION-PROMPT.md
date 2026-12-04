@@ -1157,3 +1157,9 @@ use the ladder, fix the test, or record the gap.
   channel; refuses without a real port (demo shows status, sends nothing); shows
   bytes/program in status. Drum bank maps to voice bank program 63. 4 focused
   tests; `make check` green (1260 passed, 1 skipped). Commit `7742a61`. Status: done.
+- 2026-12-04 — A3: Editor screen stack. Added reusable `EditorScreen`
+  ModalScreen rendering a screen dataclass's `rows()`/`values()` in a
+  DataTable with title, close/back binding and shared legend. Wired `Enter`
+  on a slot to the matching kind (voice/performance/multi/drum/setup). 2
+  focused tests; `make check` green (1262 passed, 1 skipped). Commit `4d91146`.
+  Status: done.

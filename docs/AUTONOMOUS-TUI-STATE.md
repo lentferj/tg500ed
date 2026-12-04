@@ -6,8 +6,8 @@ Update after every atomic task.
 ## Current position
 
 - Phase: A — selection, channel and shell
-- Next task: **A3 — Editor screen stack**
-- Last completed: A2
+- Next task: **A4 — Voice common/osc pages**
+- Last completed: A3
 - Gate: last `make check` green at 1260 tests (this run)
 
 ## Tasks
@@ -16,7 +16,7 @@ Update after every atomic task.
 |---|---|---|---|---|
 | A1 MIDI channel state and picker | done | opencode-go/beam-contributor | e79ea6c | persisted channel, `[`/`]`/`c`, status |
 | A2 Select focused slot on Enter | done | opencode-go/beam-contributor | 7742a61 | Bank Select + PC via `banks.selection` |
-| A3 Editor screen stack | todo | — | — | reusable read-only screen |
+| A3 Editor screen stack | done | opencode-go/beam-contributor | 4d91146 | reusable read-only screen; 2 tests |
 | A4 Voice common/osc | todo | — | — | |
 | A5 Voice pitch/LFO | todo | — | — | |
 | A6 Voice amp/filter | todo | — | — | |
@@ -47,6 +47,7 @@ Update after every atomic task.
 |---|---|---|
 | A1 | opencode-go/beam-contributor | done |
 | A2 | opencode-go/beam-contributor | done |
+| A3 | opencode-go/beam-contributor | done |
 
 ## Known constraints
 
