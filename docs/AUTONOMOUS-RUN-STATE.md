@@ -44,7 +44,7 @@ Update after every atomic task.
 | H06 bulk protect round-trip | done | 3e3b61c | voice 000 restored; protect 1 |
 | H07 PC table/switches/init | blocked (partial) | — | PC table read verified; SW1 remote sent; init write caused transient corruption, restored from H02 |
 | H08 final regression | done | — | final5: 212 records, stored records match H02; multi edit buffer drift only |
-| H09 SY85 | done | — | offline; differences documented in RESOLUTION_NOTES.md H09; profile stays read-only/unverified |
+| H09 SY85 | done | b1d7707 | offline; differences documented in RESOLUTION_NOTES.md H09; profile stays read-only/unverified |
 | D01 documentation | todo | — | |
 | D02 full QA | todo | — | |
 | D03 final run log | todo | — | |
