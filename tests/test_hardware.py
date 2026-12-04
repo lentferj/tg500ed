@@ -27,6 +27,7 @@ a port.  Override the port or the reference backup with ``TG500ED_PORT`` and
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -132,12 +133,16 @@ def test_all_stored_records_match_the_reference_backup() -> None:
                 continue
             original = backup._load_record(BACKUP_DIR, entry)
             current = None
-            for _attempt in range(3):
+            for _attempt in range(4):
                 try:
                     current = device.read_record(entry.fmt, entry.mt, entry.mn)
                     break
                 except Exception:
-                    continue
+                    # A dropped reply can leave this bridge's stream out of phase;
+                    # reopen a fresh one before retrying the same record.
+                    device.transport.close()
+                    time.sleep(0.2)
+                    device = _bridge()
             if current is None:
                 failures.append(f"{entry.kind} mt={entry.mt} mn={entry.mn}: no reply")
             elif current.data != original.data:
