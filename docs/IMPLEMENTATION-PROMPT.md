@@ -1146,3 +1146,8 @@ use the ladder, fix the test, or record the gap.
   editing, import/library, backup/undo and TUI/CLI functions. The main gaps are
   selection/channel in the TUI, then the missing Import and Sysex-library UI,
   then editor entry and the write/undo gate. Commit `7c98ef6`.
+
+- 2026-12-04 — A1: MIDI channel state and picker. Persisted zero-based channel via
+  `tg500.config` (default 1), `[`/`]` step with bounds, `c` picker via
+  `PromptScreen`, channel shown in detail/status. 4 focused tests; `make check`
+  green (1255 passed, 1 skipped). Commit `e79ea6c`. Status: done.
