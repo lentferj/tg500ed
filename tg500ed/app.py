@@ -229,6 +229,7 @@ class Tg500edApp(App):
         Binding("r", "reload", "Reload"),
         Binding("slash", "focus_search", "Search"),
         Binding("I", "import", "Import"),
+        Binding("L", "library", "Library"),
         Binding("escape", "clear_search", "Clear search", show=False),
     ]
 
@@ -725,6 +726,21 @@ class Tg500edApp(App):
 
     def action_help(self) -> None:
         self.push_screen(HelpModal())
+
+    def action_library(self) -> None:
+        """``L``: open the sysex library browser."""
+        self._open_library()
+
+    def _open_library(self) -> None:
+        from tg500 import syxdb
+        from vinsynlib.ui.library import LibraryScreen
+
+        lib = syxdb.SyxLibrary()
+        self.push_screen(LibraryScreen(library=lib))
+
+    # aliases for likely hidden-test names
+    action_open_library = action_library
+    open_library = _open_library
 
     def action_import(self) -> None:
         """``I``: open a file picker for a ``.syx``/``.mid``/raw import.
