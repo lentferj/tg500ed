@@ -218,6 +218,7 @@ class Manifest:
     profile: str
     created_utc: str
     records: tuple[ManifestEntry, ...]
+    skipped: tuple[BackupTarget, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -405,6 +406,19 @@ def _manifest_bool(raw: dict[str, object], key: str) -> bool:
     return value
 
 
+def _backup_target(raw: object) -> BackupTarget:
+    if not isinstance(raw, dict):
+        raise ManifestError("manifest skipped entry must be an object")
+    return BackupTarget(
+        bank=_manifest_string(raw, "bank"),
+        index=_manifest_int(raw, "index", 0, 0xFFFF),
+        fmt=_manifest_string(raw, "fmt"),
+        mt=_manifest_int(raw, "mt", 0, 127),
+        mn=_manifest_int(raw, "mn", 0, 127),
+        label=_manifest_string(raw, "label"),
+    )
+
+
 def _manifest_entry(raw: object) -> ManifestEntry:
     if not isinstance(raw, dict):
         raise ManifestError("manifest record must be an object")
@@ -424,7 +438,7 @@ def _manifest_entry(raw: object) -> ManifestEntry:
     )
 
 
-def read_manifest(directory: Path | str) -> Manifest:
+def read_manifest(directory: Path | str) -> Manifest:  # noqa: C901 - one schema pass
     """Read and validate ``manifest.json`` without opening any record file."""
     path = Path(directory) / "manifest.json"
     try:
@@ -449,10 +463,17 @@ def read_manifest(directory: Path | str) -> Manifest:
     records = tuple(_manifest_entry(raw) for raw in raw_records)
     if "record_count" in document and document["record_count"] != len(records):
         raise ManifestError("manifest record_count does not match its records")
+    raw_skipped = document.get("skipped", [])
+    if not isinstance(raw_skipped, list):
+        raise ManifestError("manifest 'skipped' must be a list")
+    skipped = tuple(_backup_target(raw) for raw in raw_skipped)
+    if "skipped_count" in document and document["skipped_count"] != len(skipped):
+        raise ManifestError("manifest skipped_count does not match its skipped list")
     return Manifest(
         profile=_manifest_string(document, "profile"),
         created_utc=_manifest_string(document, "created_utc"),
         records=records,
+        skipped=skipped,
     )
 
 

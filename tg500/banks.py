@@ -522,7 +522,7 @@ def selection(profile: Profile, bank_key: str, index: int) -> Selection:
     table = _select_table(profile)
     key = bank_key
     program = index
-    if profile is TG500 and bank_key.endswith("-drum"):
+    if profile in (TG500, SY85) and bank_key.endswith("-drum"):
         key = bank_key.removesuffix("-drum") + "-voices"
         program = 63
     if key not in table:

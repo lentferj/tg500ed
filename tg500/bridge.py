@@ -400,6 +400,8 @@ class Bridge:
 
     def send_param(self, group: int, subgroup: int, param: int, value: int) -> None:
         """Send one parameter change."""
+        if not self.profile.writes_allowed:
+            raise WriteRefused(f"writes are disabled for profile {self.profile.name}")
         self.send(
             messages.parameter_change(self.device_number, group, subgroup, param, value)
         )

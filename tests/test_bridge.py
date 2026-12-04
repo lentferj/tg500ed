@@ -181,6 +181,16 @@ class TestGate:
         )
         assert transport.sent == [expected]
 
+    def test_writes_disabled_profile_refuses(self):
+        record = _record()
+        transport = FakeTransport([])
+        gate = bridge.OpenGate()
+        b = bridge.Bridge(
+            banks.SY85, transport, device_number=15, timeout=1.0, gate=gate
+        )
+        with pytest.raises(bridge.WriteRefused):
+            b.write_record(record)
+
 
 class TestReadBack:
     def test_successful_write_and_read_back(self):
