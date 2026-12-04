@@ -1271,3 +1271,20 @@ use the ladder, fix the test, or record the gap.
   fake in-memory `MemoryDevice`/`FakeTransport`, invented names, no MIDI port
   opened, no hardware writes); `make check` green (1394 passed, 1 skipped).
   Commit `8c9d996`. Status: done.
+- 2026-12-04 — A26a review fixes part 1 (safety + UX blockers): three review
+  subagents (safety, tests, UX/parity) run; all safety majors fixed
+  (`_import_write` refuses out-of-range slots instead of clamping to slot 0,
+  re-arms the shared gate on the fresh `pre-import-` backup via
+  `_fresh_safety`/`_shared_session`, routes through `_armed_gate_for_write`
+  for the writes-allowed profile check). UX blockers fixed (browser
+  pane/cursor/undo keys ignore a pushed modal with the `DedupeModal` keep-best
+  exception preserved; `action_select` sends Bank Select/PC before pushing the
+  editor and surfaces the result on the editor status line via
+  `_pending_status`; `action_help` no longer stacks; backup help wording and
+  `docs/KEY-MAP.md` modal scope corrected; detail line shows the true stored
+  slot). 12 focused tests (`tests/test_app_review_fixes.py`; `run_test()`,
+  fake Bridge/transport/`MemoryDevice`, invented names, no MIDI port opened,
+  no hardware writes); `make check` green (1424 collected; lint/typecheck/
+  audit clean). Hardware: read-only `ports` listing only — no ESI M4U XT/TG500
+  present, no unit read or written. Commit `7b76cc3`. Status: done (A26b split
+  off for the key-driven test rewrites and residual minors).

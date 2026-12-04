@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: D — safety and persistence (complete); next A26 review
-- Next task: **A26 — Review and fixes**
-- Last completed: A25
-- Gate: last `make check` green at 1394 tests, 1 skipped (this run)
+- Phase: D — safety and persistence (complete); A26 review split (part 1 done)
+- Next task: **A26b — Review follow-ups (test-drive rewrites, residual minors)**
+- Last completed: A26a
+- Gate: last `make check` green at 1424 collected, 12 review tests (this run)
 
 ## Tasks
 
@@ -39,7 +39,8 @@ Update after every atomic task.
 | A23 Init UI | done | opencode-go/deepseek-v4.1-flash | 9de283d | `N` init voice/drum/performance/multi via `tg500.initial`; armed gate + full `pre-init-*` backup + `WriteSession` read-back + undo inverse; setup/ROM/demo refused; 8 tests |
 | A24 Remote panel | done | opencode-go/deepseek-v4.1-flash | 6266564 | `ctrl+o` `RemoteScreen`; shared `tg500.messages` table/frames; press+release+EXIT/cancel; armed gate required; demo/no-port/locked no-op; 18 tests |
 | A25 Export/send/store UI | done | not-disclosed | 8c9d996 | `e` export slot / `E` export bank (read-only re-emit via `messages.bulk_dump`, no overwrite, nothing written to unit); `s` send file (.syx/.mid/raw) via `importer.read_import`, targets validated known/present/writable/non-ROM; `o` store edit buffer (mt 127) to focused slot, re-targeted; export requires real port + armed `SessionGate`; send/store gated + writes-allowed profile + fresh full `pre-send-`/`pre-store-` `backup_all` + shared `WriteSession` read-back + undo inverse; locked/demo/no-port/ROM/absent/unknown sends nothing; `ExportScreen` + shared legend, no native `Footer`; help updated; 17 tests |
-| A26 Review and fixes | todo | — | — | |
+| A26a Review fixes part 1 (safety + UX blockers) | done | not-disclosed | 7b76cc3 | 3 safety majors + modal/select/help/detail fixes; 12 focused tests; `make check` green; hardware offline (ports listed, no ESI/TG500) |
+| A26b Review follow-ups (key-driven test rewrites, residual minors) | todo | — | — | Tests-review key-drive rewrites across ~22 files; UX minors 4-14; split per no-step-limit-heroics |
 
 ## Model ledger
 
@@ -70,6 +71,7 @@ Update after every atomic task.
 | A23 | opencode-go/deepseek-v4.1-flash | done |
 | A24 | opencode-go/deepseek-v4.1-flash | done |
 | A25 | not-disclosed | done |
+| A26a | not-disclosed | done |
 
 ## Known constraints
 
