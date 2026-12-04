@@ -34,8 +34,8 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Header, Input, Static
 
 from tg500 import backup, banks, config, dumps, livenames
-from tg500.bridge import Bridge, RtMidiTransport
-from tg500.undo import SessionGate, WriteSession
+from tg500.bridge import Bridge, RtMidiTransport, WriteRefused
+from tg500.undo import SessionGate, UndoError, WriteSession
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.backup import BackupModal, BackupScreen
 from tg500ed.screens.editor import EditorScreen
@@ -249,6 +249,7 @@ class Tg500edApp(App):
         Binding("c", "pick_channel", "Set channel"),
         Binding("f", "toggle_favourite", "Favourite"),
         Binding("u", "undo", "Undo"),
+        Binding("U", "undo_all", "Undo all"),
         Binding("w", "arm_write", "Arm write"),
         Binding("b", "backup", "Backup"),
         Binding("R", "restore", "Restore"),
@@ -634,7 +635,12 @@ class Tg500edApp(App):
                 title = None
         if title is None:
             title = str(getattr(bank, "kind", "Editor") or "Editor").title()
-        return EditorScreen(screen_data, title=title, gate=getattr(self, "gate", None))
+        return EditorScreen(
+            screen_data,
+            title=title,
+            gate=getattr(self, "gate", None),
+            session=getattr(self, "session", None),
+        )
 
     def action_select(self) -> None:
         # In the dedupe modal, `enter` keeps the group's best rather than
@@ -749,10 +755,58 @@ class Tg500edApp(App):
         )
 
     def action_undo(self) -> None:
-        # The undo log is owned by the shared session; keep the binding safe
-        # when no session is attached (demo mode).
-        if self.session is not None:
-            UndoScreen(session=self.session).undo()
+        """``u``: undo the most recent gated write.
+
+        The undo inverse is itself a gated write with read-back; a locked
+        gate or demo/no-port session sends nothing.  Safe when no session
+        is attached.  Undo state is owned by the shared ``WriteSession``.
+        """
+        session = self.session
+        if not isinstance(session, WriteSession):
+            self._set_status("undo: nothing to undo")
+            return
+        try:
+            entry = session.undo()
+        except WriteRefused as exc:
+            self._set_status(f"undo refused: {exc}")
+            return
+        except UndoError as exc:
+            self._set_status(f"undo failed: {exc}")
+            return
+        except Exception as exc:  # read-back / transport failure: keep entry
+            self._set_status(f"undo failed: {exc}")
+            return
+        if entry is None:
+            self._set_status("undo: nothing to undo")
+        else:
+            self._set_status(f"undid {entry.action}; restored previous record")
+
+    def action_undo_all(self) -> None:
+        """``U``: undo every recorded write, newest first.
+
+        Each inverse is a gated write with read-back; a locked gate sends
+        nothing.  Safe when no session is attached.  Stops at the first
+        failure, leaving that entry on the undo log.
+        """
+        session = self.session
+        if not isinstance(session, WriteSession):
+            self._set_status("undo all: nothing to undo")
+            return
+        try:
+            count = session.undo_all()
+        except WriteRefused as exc:
+            self._set_status(f"undo all refused: {exc}")
+            return
+        except UndoError as exc:
+            self._set_status(f"undo all failed: {exc}")
+            return
+        except Exception as exc:
+            self._set_status(f"undo all failed: {exc}")
+            return
+        if count == 0:
+            self._set_status("undo all: nothing to undo")
+        else:
+            self._set_status(f"undid {count} write(s); restored previous records")
 
     def action_arm_write(self) -> None:
         """``w``: arm the shared ``SessionGate`` — only with a full backup.
@@ -763,7 +817,7 @@ class Tg500edApp(App):
         """
         self._arm_write_gate()
 
-    def _arm_write_gate(self) -> bool:
+    def _arm_write_gate(self) -> bool:  # noqa: C901
         def say(text: str) -> None:
             try:
                 self._set_status(text)
@@ -792,8 +846,21 @@ class Tg500edApp(App):
                 device.gate = gate  # type: ignore[attr-defined]
             except Exception:
                 pass
-            if self.session is None:
+            # One shared gate + session for editors, import, restore, undo.
+            if not isinstance(self.session, WriteSession) or (
+                getattr(self.session, "bridge", None) is not device
+            ):
                 self.session = WriteSession(device)
+            try:
+                self.session.bridge.gate = gate
+            except Exception:
+                pass
+            # Keep the undo view pointed at the shared session.
+            try:
+                self.undo_screen.session = self.session
+                self.undo_screen.log = self.session.log
+            except Exception:
+                pass
             say(f"write gate armed; safety backup at {safety.directory}")
             return True
         except Exception as exc:
@@ -1223,7 +1290,12 @@ class Tg500edApp(App):
             file=path, source=source, records=list(records)
         )
         self.push_screen(
-            EditorScreen(screen_data, title="Import preview", gate=self.gate)
+            EditorScreen(
+                screen_data,
+                title="Import preview",
+                gate=self.gate,
+                session=self.session,
+            )
         )
         self._set_status(
             f"import: {getattr(source, 'container', '?')}, "
@@ -1279,6 +1351,12 @@ class Tg500edApp(App):
                 bank = banks.bank(self.profile_obj, bank)
             except Exception:
                 bank = None
+        # No write without an armed shared SessionGate (press `w` first): a
+        # locked gate sends nothing.
+        gate = self.gate if isinstance(self.gate, SessionGate) else None
+        if gate is None or not gate.armed:
+            self._set_status("import refused: write gate is not armed (press w first)")
+            return False
         # Safety backup first.
         import tempfile
         from pathlib import Path
@@ -1289,19 +1367,19 @@ class Tg500edApp(App):
         except Exception as exc:
             self._set_status(f"import: backup failed: {exc}")
             return False
-        gate = SessionGate()
-        try:
-            gate.arm(safety)
-        except Exception as exc:
-            self._set_status(f"import: cannot arm gate: {exc}")
-            return False
         try:
             if hasattr(device, "gate"):
                 device.gate = gate
         except Exception:
             pass
-        session = WriteSession(device)
-        self.gate = gate
+        # Use the shared gated session; record undo on it.
+        if (
+            isinstance(self.session, WriteSession)
+            and getattr(self.session, "bridge", None) is device
+        ):
+            session = self.session
+        else:
+            session = WriteSession(device)
         self.backup = safety
         self.session = session
 

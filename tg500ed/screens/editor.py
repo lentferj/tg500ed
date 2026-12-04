@@ -50,7 +50,7 @@ class EditorScreen(ModalScreen[None]):
     DataTable { height: 1fr; }
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         screen: Any = None,
         *,
@@ -58,6 +58,7 @@ class EditorScreen(ModalScreen[None]):
         record: Any = None,
         title: str | None = None,
         gate: Any = None,
+        session: Any = None,
         **kwargs: Any,
     ) -> None:
         super().__init__()
@@ -71,6 +72,9 @@ class EditorScreen(ModalScreen[None]):
         self._data = data
         self._title_override = title
         self.gate = gate
+        # The same shared WriteSession as the app; editors never write without
+        # an armed gate, a backup, read-back and a kept undo inverse.
+        self.session = session
 
     @property
     def title_text(self) -> str:

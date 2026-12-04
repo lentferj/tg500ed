@@ -203,3 +203,16 @@ class WriteSession:
         self.bridge.read_back(entry.before)
         self.log.pop()
         return entry
+
+    def undo_all(self) -> int:
+        """Undo every recorded write, newest first; return the count undone.
+
+        Each inverse is itself a gated write with read-back (see :meth:`undo`).
+        Stops at the first failure, leaving that entry on the log, and a locked
+        gate refuses everything without sending anything.  ``0`` means there
+        was nothing to undo.
+        """
+        count = 0
+        while self.undo() is not None:
+            count += 1
+        return count
