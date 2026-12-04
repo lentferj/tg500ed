@@ -6,9 +6,9 @@ Update after every atomic task.
 ## Current position
 
 - Phase: A — selection, channel and shell
-- Next task: **A13 — Import file picker/preview**
-- Last completed: A12
-- Gate: last `make check` green at 1287 tests (this run)
+- Next task: **A14 — Import target mapping/write**
+- Last completed: A13
+- Gate: last `make check` green at 1292 tests (this run)
 
 ## Tasks
 
@@ -26,7 +26,7 @@ Update after every atomic task.
 | A10 Multi editor | done | opencode-go/beam-contributor | ffc18d7 | common/part navigation; 4 tests |
 | A11 Drum editor | done | opencode-go/beam-contributor | 815c7bf | common/key navigation; 4 tests |
 | A12 Setup editor | done | opencode-go/beam-contributor | a1154fe | wired setup via `_setup_screen_data`; device.setup data; one record; 2 tests |
-| A13 Import file picker/preview | todo | — | — | |
+| A13 Import file picker/preview | done | opencode-go/beam-contributor | dee05fb | I binding, prompt, preview via importer.read_import; 3 tests |
 | A14 Import target mapping/write | todo | — | — | gated |
 | A15 Library browser | todo | — | — | |
 | A16 Library import/capture | todo | — | — | |
@@ -57,6 +57,7 @@ Update after every atomic task.
 | A10 | opencode-go/beam-contributor | done |
 | A11 | opencode-go/beam-contributor | done |
 | A12 | opencode-go/beam-contributor | done |
+| A13 | opencode-go/beam-contributor | done |
 
 ## Known constraints
 
