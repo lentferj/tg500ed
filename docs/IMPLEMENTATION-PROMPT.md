@@ -1071,3 +1071,7 @@ use the ladder, fix the test, or record the gap.
   90 were spot-checked low/high against the map and match. Multi-slot rows (31, 47, 90)
   remain ambiguous for `param_slot`. Voice edit buffer restored from H02; stored records
   still match. Gate green (1223 tests). Commit `9fa0de7`. Status: done.
+- 2026-12-04 — H08 re-run after H04. Final backup
+  `backups/2026-12-04-autonomous-final6/` (212 records). Every stored record still
+  matches H02 by SHA-256; only the volatile multi edit buffer differs. Bulk protect is 1.
+  This supersedes the earlier H08 `final5` snapshot and closes the post-H04 regression.
