@@ -81,3 +81,51 @@ async def test_voice_editor_lfo_page() -> None:
         assert len(sd.rows()) == len(sd.values())
         assert len(sd.rows()) == 129
         assert screen.armed is False
+
+
+@pytest.mark.asyncio
+async def test_voice_editor_amp_page() -> None:
+    from tg500ed.screens.voice_amp import VoiceAmpScreen
+
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = app._editor_screen_for(app.banks[0], 0, page="amp")
+        assert isinstance(screen, EditorScreen)
+        assert isinstance(screen.screen_data, VoiceAmpScreen)
+        sd = screen.screen_data
+        assert len(sd.rows()) == len(sd.values())
+        assert len(sd.rows()) == 129
+        assert screen.armed is False
+
+
+@pytest.mark.asyncio
+async def test_voice_editor_amp_filter_page() -> None:
+    from tg500ed.screens.voice_amp_filter import VoiceAmpScreen as VoiceAmpFilterScreen
+
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = app._editor_screen_for(app.banks[0], 0, page="amp_filter")
+        assert isinstance(screen, EditorScreen)
+        assert isinstance(screen.screen_data, VoiceAmpFilterScreen)
+        sd = screen.screen_data
+        assert len(sd.rows()) == len(sd.values())
+        assert len(sd.rows()) == 129
+        assert screen.armed is False
+
+
+@pytest.mark.asyncio
+async def test_voice_editor_filter_page() -> None:
+    from tg500ed.screens.voice_filter import VoiceAmpScreen as VoiceFilterScreen
+
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = app._editor_screen_for(app.banks[0], 0, page="filter")
+        assert isinstance(screen, EditorScreen)
+        assert isinstance(screen.screen_data, VoiceFilterScreen)
+        sd = screen.screen_data
+        assert len(sd.rows()) == len(sd.values())
+        assert len(sd.rows()) == 129
+        assert screen.armed is False
