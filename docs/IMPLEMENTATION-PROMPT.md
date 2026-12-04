@@ -1112,4 +1112,4 @@ use the ladder, fix the test, or record the gap.
   previously made `Midi Through` look like a TG500. `config.toml` is now
   gitignored and no longer tracked, matching the sibling tools. Hardware check:
   scan skipped virtual/loopback ports and found `ESI M4U XT:ESI M4U XT MIDI 4`.
-  Gate green (1241 tests). Commit pending.
+  Gate green (1241 tests). Commit `b5afacf`.
