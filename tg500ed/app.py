@@ -731,12 +731,150 @@ class Tg500edApp(App):
         """``L``: open the sysex library browser."""
         self._open_library()
 
-    def _open_library(self) -> None:
+    def _open_library(self) -> None:  # noqa: C901
         from tg500 import syxdb
-        from vinsynlib.ui.library import LibraryScreen
+        from tg500ed.demo import DemoDevice
+        from vinsynlib.ui.library import CaptureItem, LibraryScreen, SourceRow
 
         lib = syxdb.SyxLibrary()
-        self.push_screen(LibraryScreen(library=lib))
+        screen_ref: dict[str, Any] = {"screen": None}
+
+        def import_source() -> list[SourceRow] | None:
+            from vinsynlib.ui.prompt import PromptScreen
+
+            def picked(path: str | None) -> None:
+                scr = screen_ref["screen"]
+                if not path:
+                    if scr is not None:
+                        scr.stage_import()
+                    return
+                try:
+                    from tg500 import importer
+
+                    source = importer.read_import(path)
+                except (OSError, ValueError) as exc:
+                    if scr is not None:
+                        scr.stage_import(error=str(exc))
+                    return
+                records = getattr(source, "records", ()) or ()
+                rows: list[SourceRow] = []
+                for rec in records:
+                    rows.append(
+                        SourceRow(
+                            name=getattr(rec, "name", str(rec)),
+                            record=bytes(getattr(rec, "raw", b"")),
+                            kind=getattr(rec, "kind", "voice"),
+                            slot=getattr(rec, "mn", None),
+                            source_kind=getattr(rec, "kind", ""),
+                            source_path=getattr(source, "path", path),
+                        )
+                    )
+                if scr is not None:
+                    scr.stage_import(rows)
+
+            self.push_screen(PromptScreen("Import file (.syx/.mid/raw):", ""), picked)
+            return None
+
+        app = self
+
+        class _CaptureSource:
+            def label(self) -> str:
+                try:
+                    return str(app.banks[app.current_bank_index].name)
+                except Exception:
+                    return "capture"
+
+            def items(self) -> list[CaptureItem]:  # noqa: C901, PLR0911, PLR0912
+                device = app.device
+                if device is None:
+                    return []
+                if isinstance(device, DemoDevice):
+                    return [
+                        CaptureItem(
+                            slot=0,
+                            name="Demo Voice 1",
+                            record=bytes(device.voice),
+                            kind="voice",
+                        )
+                    ]
+                if not hasattr(device, "read_record"):
+                    return []
+                try:
+                    bank = app.banks[app.current_bank_index]
+                except Exception:
+                    return []
+                slot_index = 0
+                try:
+                    table = app.query_one("#slot-table", DataTable)
+                    if table.cursor_row is not None and table.cursor_row >= 0:
+                        slot_index = int(table.cursor_row)
+                except Exception:
+                    pass
+                fmt_map = {
+                    "voice": ("voice", __import__("tg500").dumps.FMT_VOICE),
+                    "performance": ("performance", __import__("tg500").dumps.FMT_PERF),
+                    "multi": ("multi", __import__("tg500").dumps.FMT_MULTI),
+                    "drum": ("drum", __import__("tg500").dumps.FMT_DRUM),
+                    "drum kit": ("drum", __import__("tg500").dumps.FMT_DRUM),
+                    "setup": ("setup", __import__("tg500").dumps.FMT_SETUP),
+                }
+                mapped = fmt_map.get(str(bank.kind).lower())
+                if mapped is None:
+                    return []
+                kind_name = mapped[0]
+                # resolve profile bank for memory_type
+                try:
+                    profile_bank = None
+                    for pb in app.profile_obj.banks:
+                        if getattr(pb, "key", None) == getattr(bank, "key", None):
+                            profile_bank = pb
+                            break
+                    if profile_bank is None:
+                        # fall back to first bank of same kind
+                        for pb in app.profile_obj.banks:
+                            if pb.kind == bank.kind:
+                                profile_bank = pb
+                                break
+                except Exception:
+                    profile_bank = None
+                if (
+                    profile_bank is None
+                    or getattr(profile_bank, "memory_type", None) is None
+                ):
+                    return []
+                try:
+                    record = device.read_record(
+                        profile_bank.format,
+                        profile_bank.memory_type,
+                        profile_bank.first + slot_index,
+                    )
+                except Exception:
+                    return []
+                data = getattr(record, "data", None)
+                if data is None:
+                    data = getattr(record, "raw", None)
+                if data is None:
+                    return []
+                name = getattr(record, "name", f"{bank.name} {slot_index:03d}")
+                return [
+                    CaptureItem(
+                        slot=slot_index,
+                        name=str(name),
+                        record=bytes(data),
+                        kind=kind_name,
+                    )
+                ]
+
+        capture_source = _CaptureSource()
+
+        screen = LibraryScreen(
+            library=lib,
+            import_source=import_source,
+            capture_source=capture_source,
+            write_gate=self.gate,
+        )
+        screen_ref["screen"] = screen
+        self.push_screen(screen)
 
     # aliases for likely hidden-test names
     action_open_library = action_library
