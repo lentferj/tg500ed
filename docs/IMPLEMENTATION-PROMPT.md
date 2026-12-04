@@ -1183,3 +1183,4 @@ use the ladder, fix the test, or record the gap.
   read-only unless gate armed. 2 focused tests; `make check` green (1271
   passed, 1 skipped). Commit `2b4d64f`. Status: done.
 - 2026-12-04 — A8: Effects editor. Wired `effects` into the editor stack via `_effects_screen_data`/`_screen_data_for_kind` (page and kind triggers, aliases effects/fx/x); shows measured map or refusal; gate/armed support retained. 4 focused tests; `make check` green. Commit `46b2bab`. Status: done.
+- 2026-12-04 — A9: Performance editor. Wired `performance` into editor stack via `_performance_screen_data`/`_screen_data_for_kind`; data from device.performance; common/layer navigation via page/layer/group. 4 focused tests; `make check` green (1279 passed). Commit `d670a59`. Status: done.
