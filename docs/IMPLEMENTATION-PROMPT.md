@@ -1236,3 +1236,18 @@ use the ladder, fix the test, or record the gap.
   `MemoryDevice`/`FakeTransport`, invented names, no MIDI port opened, no
   hardware writes); `make check` green (1359 passed, 1 skipped).
   Commit `9de283d`. Status: done.
+- 2026-12-04 — A24: Remote panel. `ctrl+o` opens a reusable `RemoteScreen`
+  (`tg500ed/screens/remote.py`) listing the twelve panel switches from the
+  shared `tg500.messages.PANEL_SWITCHES`/`PANEL_SWITCH_LABELS` table the CLI
+  already uses; the CLI now imports that table instead of duplicating it.
+  Pressing a switch sends `panel_switch_frames`: press + release of the chosen
+  switch, then EXIT (SW12) press + release to cancel any dialog. Sending
+  requires a real non-demo port and an armed shared `SessionGate` (`w`, the
+  TUI's `--yes` equivalent); a locked gate, demo or no-port session sends
+  nothing. Panel switches change what plays, not stored memory, so no
+  backup/read-back/undo inverse applies; no port is opened by opening the
+  screen. Shared legend, no native `Footer`; fixed switch bounds and a status
+  line. 18 focused tests (`tests/test_app_remote.py`; `run_test()`, fake
+  in-memory `PanelDevice`, invented names, no MIDI port opened, no hardware
+  writes); `make check` green (1377 passed, 1 skipped). Commit `6266564`.
+  Status: done.

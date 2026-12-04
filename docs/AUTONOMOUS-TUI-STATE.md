@@ -6,9 +6,9 @@ Update after every atomic task.
 ## Current position
 
 - Phase: D — safety and persistence
-- Next task: **A24 — Remote panel**
-- Last completed: A23
-- Gate: last `make check` green at 1359 tests (this run)
+- Next task: **A25 — Export/send/store UI**
+- Last completed: A24
+- Gate: last `make check` green at 1377 tests (this run)
 
 ## Tasks
 
@@ -37,7 +37,7 @@ Update after every atomic task.
 | A21 Favourites DB | done | opencode-go/deepseek-v4.1-flash | 9537f90 | `vinsynlib.favorites` keyed bank+index; `f`, `*`, `t`, `n`; `v`/`F` view cycle; `V` rating filter; demo `:memory:`; `--favorites`; 7 tests |
 | A22 Search fields/filters | done | opencode-go/deepseek-v4.1-flash | cf45264 | printed/live name, tags, notes substring; `S` shared `SearchScreen` field toggles; `C` shared `CategoryScreen`; rating/view/category/search combine; hidden bank auto-selects visible; detail shows category/search; 10 tests |
 | A23 Init UI | done | opencode-go/deepseek-v4.1-flash | 9de283d | `N` init voice/drum/performance/multi via `tg500.initial`; armed gate + full `pre-init-*` backup + `WriteSession` read-back + undo inverse; setup/ROM/demo refused; 8 tests |
-| A24 Remote panel | todo | — | — | |
+| A24 Remote panel | done | opencode-go/deepseek-v4.1-flash | 6266564 | `ctrl+o` `RemoteScreen`; shared `tg500.messages` table/frames; press+release+EXIT/cancel; armed gate required; demo/no-port/locked no-op; 18 tests |
 | A25 Export/send/store UI | todo | — | — | |
 | A26 Review and fixes | todo | — | — | |
 
@@ -68,6 +68,7 @@ Update after every atomic task.
 | A21 | opencode-go/deepseek-v4.1-flash | done |
 | A22 | opencode-go/deepseek-v4.1-flash | done |
 | A23 | opencode-go/deepseek-v4.1-flash | done |
+| A24 | opencode-go/deepseek-v4.1-flash | done |
 
 ## Known constraints
 
