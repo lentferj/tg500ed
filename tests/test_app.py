@@ -132,6 +132,21 @@ class TestShell:
             await pilot.pause()
             assert len(app.query("Footer")) == 0
 
+    async def test_bank_row_changes_the_slot_pane(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            bank = app.query_one("#bank-table", DataTable)
+            slots = app.query_one("#slot-table", DataTable)
+            bank.focus()
+            await pilot.pause()
+            before = slots.get_row_at(0)
+            await pilot.press("down")
+            await pilot.press("down")
+            await pilot.pause()
+            after = slots.get_row_at(0)
+            assert after != before
+            assert "performances" in str(app.query_one("#detail", Static).content)
+
     async def test_moving_changes_detail(self, app):
         async with app.run_test() as pilot:
             await pilot.pause()

@@ -174,8 +174,8 @@ class Tg500edApp(App):
     def compose(self) -> ComposeResult:
         yield Header()
         with Horizontal(id="panes"):
-            yield DataTable(id="bank-table")
-            yield DataTable(id="slot-table")
+            yield DataTable(id="bank-table", cursor_type="row")
+            yield DataTable(id="slot-table", cursor_type="row")
         yield Static("", id="detail")
         yield Input(placeholder="search", id="search")
         yield Static("", id="status")
