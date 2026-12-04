@@ -1022,3 +1022,10 @@ use the ladder, fix the test, or record the gap.
   `backups/2026-12-04-autonomous-final5/` has 212 records; every stored record matches
   H02 by SHA-256. Only the volatile multi edit buffer differs. Bulk protect is 1; the
   stored state is restored.
+- 2026-12-04 — H09: SY85 profile (offline). Read the SY85 manuals; documented the
+  TG500/SY85 differences and unverified status in `docs/RESOLUTION_NOTES.md` (H09):
+  shared model ID `0x29`, setup bulk `0065SY` vs `0066SY`, four internal voice banks
+  of 64, two performance banks of 64, 10 songs/multis, extra seq/rhythm/sample bulk
+  undriven. Profile stays `verified=False`, `writes_allowed=False`; all SY85 banks
+  read-only; no SY85 hardware used. `make check` green (1066 tests). Commit `b1d7707`.
+  Status: done.
