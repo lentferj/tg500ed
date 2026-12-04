@@ -23,6 +23,10 @@ effort, read-only and unverified.
 - The measured effect map is committed at `tg500/data/effects.json` with
   provenance (`measured_utc`, port, profile, device number, tool). It is one
   TG500's measurement; re-run H04 if another unit or firmware differs.
+- Autonomous TUI parity: Phase D (safety/persistence) complete through
+  A25 export/send/store UI (gated writes, shared `SessionGate`+`WriteSession`,
+  `make check` green, 1394 passed, 1 skipped); see
+  `docs/AUTONOMOUS-TUI-STATE.md`.
 - Documentation card D01, full QA D02, the final run log D03 and the
   branch review are complete. Review fixes cover SY85 write refusal, the
   backup skipped-record manifest, the bridge real-time-byte frame split,

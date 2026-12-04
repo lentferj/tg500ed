@@ -1251,3 +1251,23 @@ use the ladder, fix the test, or record the gap.
   in-memory `PanelDevice`, invented names, no MIDI port opened, no hardware
   writes); `make check` green (1377 passed, 1 skipped). Commit `6266564`.
   Status: done.
+- 2026-12-04 — A25: Export/send/store UI. `e` exports the focused slot and
+  `E` the whole focused bank to a `.syx` file through a new reusable
+  `ExportScreen` (`tg500ed/screens/export.py`, shared `vinsynlib` legend, no
+  native `Footer`, no port opened); records are read through the shared
+  bridge and re-emitted with `tg500.messages.bulk_dump` exactly like CLI
+  `export`, never writing to the unit, and an existing output file is not
+  overwritten. `s` sends a file (`.syx`/`.mid`/raw) read with
+  `tg500.importer.read_import`, validating every record targets a known,
+  present, writable, non-ROM bank like CLI `send`. `o` stores the edit
+  buffer (memory type 127) to the focused stored slot, re-targeting `mt`/`mn`
+  like CLI `store`. Export requires a real non-demo port and an armed shared
+  `SessionGate` (`w`); `send`/`store` are writes additionally requiring a
+  writes-allowed profile, a fresh full safety backup first (`pre-send-*` /
+  `pre-store-*`, re-arming the shared gate), `WriteSession`, read-back, and a
+  kept undo inverse. A locked gate, demo/no-port session, read-only profile,
+  ROM/absent/unknown/out-of-range target sends nothing. Help text lists the
+  keys. 17 focused tests (`tests/test_app_export_send_store.py`; `run_test()`,
+  fake in-memory `MemoryDevice`/`FakeTransport`, invented names, no MIDI port
+  opened, no hardware writes); `make check` green (1394 passed, 1 skipped).
+  Commit `8c9d996`. Status: done.
