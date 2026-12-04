@@ -10,7 +10,7 @@ effort, read-only and unverified.
 ## Where the project stands
 
 - Software cards T26b through T44 are complete and gated (`make check`
-  green, 1243 tests; 86% overall coverage).
+  green, 1244 tests; 86% overall coverage).
 - Hardware cards H01–H09 completed on the bench. H04 measured the full effect
   map: 91 types, 712 logical parameters, no empty slots. H07 exercised a
   PC-table write, one init record of each kind, and all 12 panel switches;

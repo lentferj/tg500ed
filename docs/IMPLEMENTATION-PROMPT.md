@@ -1120,3 +1120,9 @@ use the ladder, fix the test, or record the gap.
   shared `vinsynlib.ui.hints` legend is the only bottom bar; status height is auto.
   Hardware load: 17 banks, 208 named slots in ~21 s. Gate green (1243 tests).
   Commit `77d23d4`.
+- 2026-12-04 — TUI browser navigation fix. The bank and slot `DataTable`s
+  were created with Textual's default `cursor_type="cell"`, so `RowHighlighted`
+  and `RowSelected` never fired; the right pane stayed on the first bank. Both
+  are now `cursor_type="row"`. Hardware pilot: Int1 voices → down → Int1 drum
+  changed the slot pane from `AP Brite` to `DR Revrs` and updated the detail
+  line. Added a demo regression test. Gate green (1244 tests). Commit `1b1e9b2`.
