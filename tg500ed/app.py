@@ -504,6 +504,18 @@ class Tg500edApp(App):
                 break
         return MultiScreen(data=data, bank=bank, slot=index, page=page)
 
+    def _drum_screen_data(self, bank: Any, index: int, page: Any = None) -> Any:
+        from tg500ed.screens.drum import DrumScreen
+
+        device = getattr(self, "device", None)
+        data = None
+        for attr in ("drum",):
+            value = getattr(device, attr, None)
+            if value is not None:
+                data = value
+                break
+        return DrumScreen(data=data, bank=bank, slot=index, page=page)
+
     def _screen_data_for_kind(
         self, kind: str, bank: Any, index: int, page: Any = None
     ) -> Any:
@@ -517,9 +529,7 @@ class Tg500edApp(App):
         elif "multi" in kind:
             result = self._multi_screen_data(bank, index, page)
         elif "drum" in kind:
-            from tg500ed.screens.drum import DrumScreen
-
-            result = DrumScreen()
+            result = self._drum_screen_data(bank, index, page)
         elif "setup" in kind:
             from tg500ed.screens.setup import SetupScreen
 
