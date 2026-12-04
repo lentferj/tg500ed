@@ -1288,3 +1288,21 @@ use the ladder, fix the test, or record the gap.
   audit clean). Hardware: read-only `ports` listing only — no ESI M4U XT/TG500
   present, no unit read or written. Commit `7b76cc3`. Status: done (A26b split
   off for the key-driven test rewrites and residual minors).
+- 2026-12-04 — A26b1 key-driven keymap regression tests (A17–A25 keys):
+  new `tests/test_app_keymap.py`, no rewrites of existing test files; every
+  test drives the real app shell through `run_test()`, presses the key with
+  `pilot.press(...)` and asserts it reaches the intended handler on a fake
+  in-memory device (`Bridge` + `MemoryDevice`/`FakeTransport`, invented
+  names, no MIDI port opened, nothing written to any unit, no native Textual
+  `Footer`). One key-driven test per listed binding: `L`, `I`, `b`, `R`,
+  `w`, `u`, `U`, `ctrl+o`, `e`, `E`, `s`, `o`, `f`, `*`, `t`, `n`, `v`, `V`
+  reach `action_library`, `action_import`, `action_backup`, `action_restore`,
+  `action_arm_write`, `action_undo`, `action_undo_all`, `action_remote`,
+  `action_export`, `action_export_bank`, `action_send`, `action_store`,
+  `action_toggle_favourite`, `action_edit_rating`, `action_edit_tags`,
+  `action_edit_note`, `action_cycle_favourites`, `action_rating_filter`;
+  plus `D`→`action_dedupe` (A17) and `N`→`action_init` (A23); plus `g`,
+  which has no binding, verified as a no-op reaching no A17–A25 handler.
+  21 focused tests; `make check` green (1445 passed, 1 skipped; lint/
+  typecheck/audit clean). Commit `f68bfa38fbe84e111fb84459f9526d96f3c065fa`.
+  Status: done.
