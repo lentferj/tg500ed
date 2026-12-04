@@ -428,16 +428,51 @@ class Tg500edApp(App):
         self._load_device()
 
     def action_select(self) -> None:
-        bank = self.query_one("#bank-table", DataTable)
+        bank_table = self.query_one("#bank-table", DataTable)
         slots = self.query_one("#slot-table", DataTable)
-        if self.focused is bank:
-            self.current_bank_index = bank.cursor_row
+        if self.focused is bank_table:
+            self.current_bank_index = bank_table.cursor_row
             self._populate_slots()
             self._update_detail()
             slots.focus()
             return
-        if slots.cursor_row is not None:
-            self._update_detail_for_cursor(slots.cursor_row)
+        if slots.cursor_row is None:
+            return
+        row = slots.cursor_row
+        bank = self.banks[self.current_bank_index]
+        filtered = self._filtered_slots()
+        if not (0 <= row < len(filtered)):
+            return
+        slot = filtered[row]
+        try:
+            index = bank.slots.index(slot)
+        except ValueError:
+            index = row
+        self._update_detail_for_cursor(row)
+        # A real MIDI port is required to send anything to the unit.
+        device = self.device
+        if (
+            self.demo
+            or not self.port
+            or device is None
+            or isinstance(device, DemoDevice)
+            or not hasattr(device, "send")
+        ):
+            self._set_status("demo mode (no MIDI port opened)")
+            return
+        try:
+            selection = banks.selection(self.profile_obj, bank.key, index)
+            messages = selection.messages(self.channel)
+        except (KeyError, ValueError) as exc:
+            self._set_status(f"cannot select: {exc}")
+            return
+        for message in messages:
+            device.send(bytes(message))
+        self._set_status(
+            f"selected {bank.name} {index:03d} on channel {self.channel + 1} "
+            f"(CC0 {selection.cc0}, CC32 {selection.cc32}, "
+            f"program {selection.program}) bytes {messages}"
+        )
 
     def action_toggle_favourite(self) -> None:
         slots = self._filtered_slots()
