@@ -1331,3 +1331,11 @@ use the ladder, fix the test, or record the gap.
 - A26c close-out: final `make check` green (1456 passed, 1 skipped); no native
   `Footer`; no MIDI port opened in tests; no hardware writes; review ledger
   updated. `RUN COMPLETE`. Commit (state update below).
+- 2026-12-05 — orchestrator close-out verification: stopped the driver, re-ran
+  `make check` at `11adadc`: all checks passed (1456 tests collected, 1
+  skipped; lint/format/typecheck/vulture/deptry/pip-audit/detect-secrets
+  clean). Tree clean before the close-out commit. No MIDI port opened, no
+  hardware writes; hardware was present but only used for a read-only
+  `tg500cli --port "ESI M4U XT MIDI 4" status` check earlier (model 0x29,
+  writes allowed, nothing sent). Review ledger records all A26 findings as
+  fixed; deferred items none. Status: done.
