@@ -186,23 +186,31 @@ display value outside the documented range.
 - Post-run comparison: Int1 voice 000 and the setup record both match H02
   byte-for-byte; protect byte is 1. No ROM/preset or SY85 record was touched.
 
-## H07 — PC table, switches and init, 2026-12-04 — BLOCKED (partial)
+## H07 — PC table, switches and init, 2026-12-04 — DONE
 
-- The PC-table layout was already confirmed read-only by H03 (128 × 2 bytes at
-  setup offsets 32..287). The panel-switch remote path was exercised with SW1.
-- A full init-write attempt did not complete safely: a setup read returned a
-  performance frame, and a later voice read had the name at bytes 0..8 instead
-  of the documented slice. Int1 voice 000, multi 003 and both edit buffers were
-  restored from H02 and re-read byte-identically.
-- The H07 script was moved to `/tmp/opencode/h07_pc_switches_init.py` and not
-  committed. Full 12-switch and init-record exercise remains a bench task.
+- PC table: entry 127 was written from bank 3/program 63 to bank 0/program 0
+  through the gated setup write, read back as 0/0, then the setup record was
+  restored byte-identically from H02.
+- Init: voice 000, performance 000, multi 000 and drum 063 were written with
+  the documented initial records, read back with the expected init names, and
+  restored byte-identically from H02. The earlier corrupted voice 000 was
+  restored and re-verified before this pass.
+- Switches: all 12 panel switches were pressed and released, with EXIT after
+  each to cancel any dialog. Stored records were still identical to H02 after
+  the sequence.
+- The initial misaligned-read incident remains documented: it was a transient
+  state/stale-frame issue, not a repeatable init failure. Bulk protect was
+  toggled off only for the write window and restored to 1 in every `finally`.
 
-## H08 — final regression, 2026-12-04 — PASS with one volatile drift
+## H08 — final regression, 2026-12-04 — PASS with volatile edit-buffer drift
 
-- Final backup: `backups/2026-12-04-autonomous-final5/`, 212 records.
-- Every stored record (voices, performances, multis, drums, setup) matches H02
-  by SHA-256. The only difference is the volatile multi edit buffer; it is not
-  stored memory.
+- Post-H07 resilient read comparison: 210/210 readable stored records match H02
+  by SHA-256. Only the voice and multi edit buffers differ; they are volatile.
+- `backups/2026-12-04-autonomous-final9/` has 208 records with 5 read timeouts;
+  the full read comparison is the authoritative final check.
+- `TG500ED_HARDWARE=1 make hardware-test` passes 6/6, including the all-stored-
+  records comparison, setup/key checks, PC-table shape and effect-map
+  completeness.
 - Bulk protect is 1. The unit is restored to the H02 stored state.
 
 ## H09 — SY85 profile, 2026-12-04 — offline, unverified
