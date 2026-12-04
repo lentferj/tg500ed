@@ -6,9 +6,9 @@ Update after every atomic task.
 ## Current position
 
 - Phase: D — safety and persistence
-- Next task: **A19 — Backup/restore UI**
-- Last completed: A18
-- Gate: last `make check` green at 1312 tests (this run)
+- Next task: **A20 — Undo and write gate**
+- Last completed: A19
+- Gate: last `make check` green at 1321 tests (this run)
 
 ## Tasks
 
@@ -32,7 +32,7 @@ Update after every atomic task.
 | A16 Library import/capture | done | opencode-go/beam-contributor | 9cf18ec | import_source + capture_source wired; 3 tests |
 | A17 Library dedupe | done | not-disclosed | 2385401 | reachable `DedupeModal` (`D`); duplicate groups; keep-best/merge/discard via `SyxLibrary.discard`; `duplicate_groups`/`keep_best`/`merge`/`discard`/`dedupe`; `db-dedupe` parity; shared Legend; no MIDI; 5 tests |
 | A18 Library send/preview/audition | done | not-disclosed | 800e80d | LibraryScreen send_handler + previewer + write-gate shim; preview loads edit buffer (mt 127) + verifies + audition; send to stored slot gated + backup + WriteSession read-back + undo; `w` arms SessionGate with full backup; 10 tests |
-| A19 Backup/restore UI | todo | — | — | |
+| A19 Backup/restore UI | done | not-disclosed | 93b66a0 | `b` backup selection via `backup.backup_all` + `BackupModal` manifest; `R` restore via `backup.restore_all` with two `ConfirmScreen`s + armed `w` `SessionGate` + full pre-restore safety backup + read-back + per-record undo inverse; demo/locked sends nothing; help/legend updated; 9 tests |
 | A20 Undo and write gate | todo | — | — | |
 | A21 Favourites DB | todo | — | — | |
 | A22 Search fields/filters | todo | — | — | |
@@ -63,6 +63,7 @@ Update after every atomic task.
 | A16 | opencode-go/beam-contributor | done |
 | A17 | not-disclosed | done |
 | A18 | not-disclosed | done |
+| A19 | not-disclosed | done |
 
 ## Known constraints
 
