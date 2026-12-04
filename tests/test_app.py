@@ -20,10 +20,37 @@ from __future__ import annotations
 import pytest
 from textual.widgets import DataTable, Input, Static
 
-from tg500 import banks
+from tg500 import banks, dumps, messages
 from tg500ed import app as app_module
-from tg500ed.app import Tg500edApp, _stable_port_name, scan_for_tg500
+from tg500ed.app import (
+    Tg500edApp,
+    _stable_port_name,
+    load_banks,
+    scan_for_tg500,
+)
 from vinsynlib import midi
+
+
+def _record(fmt: str, mt: int, mn: int, name: str) -> dumps.Record:
+    width = dumps.FORMATS[fmt][1]
+    assert width is not None
+    data = bytearray(width)
+    data[dumps.NAME_SLICE] = dumps.encode_name(name)
+    return dumps.parse_dump(messages.bulk_dump(0, fmt, mt, mn, bytes(data)))
+
+
+def test_load_banks_reads_the_direct_banks() -> None:
+    class FakeDevice:
+        def read_record(self, fmt: str, mt: int, mn: int) -> dumps.Record:
+            return _record(fmt, mt, mn, f"Slot{mn:03d}")
+
+    loaded = load_banks(banks.TG500, FakeDevice())
+
+    names = [bank.name for bank in loaded]
+    assert "Int1 voices" in names
+    int1 = next(bank for bank in loaded if bank.name == "Int1 voices")
+    assert len(int1.slots) == 63
+    assert int1.slots[0].name == "Slot000"
 
 
 def test_stable_port_name_drops_the_alsa_number() -> None:
@@ -99,6 +126,11 @@ class TestShell:
             await pilot.pause()
             table = app.query_one("#bank-table", DataTable)
             assert table.row_count == 6
+
+    async def test_native_footer_is_not_used(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert len(app.query("Footer")) == 0
 
     async def test_moving_changes_detail(self, app):
         async with app.run_test() as pilot:

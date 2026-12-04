@@ -23,10 +23,11 @@ import sys
 from dataclasses import dataclass, field
 from typing import ClassVar
 
+from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
-from textual.widgets import DataTable, Footer, Header, Input, Static
+from textual.widgets import DataTable, Header, Input, Static
 
 from tg500 import banks, config
 from tg500.bridge import Bridge, RtMidiTransport
@@ -87,6 +88,27 @@ def _literal(text: object) -> str:
     return str(text)
 
 
+def load_banks(profile: banks.Profile, device: object) -> list[_Bank]:
+    """Read every present bank's names from a unit.
+
+    Only directly readable, non-ROM banks can be filled without a bank
+    select; the others are still listed so the user can see the map.
+    """
+    loaded: list[_Bank] = []
+    for bank in profile.banks:
+        if not bank.present:
+            continue
+        slots: list[_Slot] = []
+        if bank.direct_read and not bank.rom and bank.memory_type is not None:
+            for index in range(bank.count):
+                record = device.read_record(  # type: ignore[attr-defined]
+                    bank.format, bank.memory_type, bank.first + index
+                )
+                slots.append(_Slot(name=record.name))
+        loaded.append(_Bank(name=bank.label, kind=bank.kind, slots=slots))
+    return loaded
+
+
 class Tg500edApp(App):
     """The tg500ed terminal application."""
 
@@ -97,7 +119,7 @@ class Tg500edApp(App):
     DataTable { height: 1fr; }
     #detail { height: auto; padding: 0 1; border-top: solid $panel; }
     #search { dock: bottom; }
-    #status { height: 1; padding: 0 1; }
+    #status { height: auto; content-align: center middle; padding: 0 1; }
     """
 
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
@@ -132,6 +154,7 @@ class Tg500edApp(App):
         self.port = port
         self.demo = demo or (port == "")
         self.profile = profile
+        self.profile_obj = banks.SY85 if profile == "sy85" else banks.TG500
         self.device: DemoDevice | None
         if device is not None:
             self.device = device
@@ -157,7 +180,6 @@ class Tg500edApp(App):
         yield Input(placeholder="search", id="search")
         yield Static("", id="status")
         yield Legend(KEY_HINTS, cap=_LEGEND_CAP)
-        yield Footer()
 
     def on_mount(self) -> None:
         bank_table = self.query_one("#bank-table", DataTable)
@@ -170,6 +192,40 @@ class Tg500edApp(App):
         self._update_detail()
         self._update_status()
         bank_table.focus()
+        if not self.demo and self.port and self.device is None:
+            self._set_status(f"connecting to {self.port} ...")
+            self._load_device()
+
+    @work(thread=True)
+    def _load_device(self) -> None:
+        """Read the unit's banks off the worker thread, then fill the tables."""
+        bridge = None
+        try:
+            bridge = Bridge(
+                self.profile_obj,
+                RtMidiTransport(self.port),
+                device_number=config.device_number(),
+            )
+            loaded = load_banks(self.profile_obj, bridge)
+            self.call_from_thread(
+                self._show_loaded_banks, loaded, f"online ({self.port})"
+            )
+        except Exception as exc:
+            self.call_from_thread(self._set_status, f"offline: {exc}")
+        finally:
+            if bridge is not None:
+                bridge.transport.close()
+
+    def _show_loaded_banks(self, loaded: list[_Bank], status: str) -> None:
+        self.banks = loaded
+        self.current_bank_index = min(self.current_bank_index, len(loaded) - 1)
+        self._populate_banks()
+        self._populate_slots()
+        self._update_detail()
+        self._set_status(status)
+
+    def _set_status(self, text: str) -> None:
+        self.query_one("#status", Static).update(_literal(text))
 
     def _populate_banks(self) -> None:
         table = self.query_one("#bank-table", DataTable)
@@ -211,8 +267,8 @@ class Tg500edApp(App):
         if self.demo or not self.port:
             text = "demo mode (no MIDI port opened)"
         else:
-            text = "offline (hardware support lands in T14)"
-        self.query_one("#status", Static).update(text)
+            text = f"connecting to {self.port} ..."
+        self._set_status(text)
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         table = event.data_table
@@ -275,11 +331,15 @@ class Tg500edApp(App):
         return self.query_one("#slot-table", DataTable)
 
     def action_reload(self) -> None:
-        self.banks = _demo_banks()
-        self._populate_banks()
-        self._populate_slots()
-        self._update_detail()
-        self._update_status()
+        if self.demo or not self.port:
+            self.banks = _demo_banks()
+            self._populate_banks()
+            self._populate_slots()
+            self._update_detail()
+            self._update_status()
+            return
+        self._set_status(f"reloading {self.port} ...")
+        self._load_device()
 
     def action_select(self) -> None:
         table = self.query_one("#slot-table", DataTable)
