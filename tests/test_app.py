@@ -147,6 +147,18 @@ class TestShell:
             assert after != before
             assert "performances" in str(app.query_one("#detail", Static).content)
 
+    async def test_enter_on_a_bank_focuses_its_slots(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            bank = app.query_one("#bank-table", DataTable)
+            slots = app.query_one("#slot-table", DataTable)
+            bank.focus()
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.focused is slots
+            assert slots.row_count > 0
+
     async def test_moving_changes_detail(self, app):
         async with app.run_test() as pilot:
             await pilot.pause()

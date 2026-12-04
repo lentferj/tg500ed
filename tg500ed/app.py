@@ -292,7 +292,12 @@ class Tg500edApp(App):
             self.query_one("#detail", Static).update(detail)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        if event.data_table.id == "slot-table":
+        if event.data_table.id == "bank-table":
+            self.current_bank_index = event.cursor_row
+            self._populate_slots()
+            self._update_detail()
+            self.query_one("#slot-table", DataTable).focus()
+        elif event.data_table.id == "slot-table":
             self._update_detail_for_cursor(event.cursor_row)
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -342,9 +347,16 @@ class Tg500edApp(App):
         self._load_device()
 
     def action_select(self) -> None:
-        table = self.query_one("#slot-table", DataTable)
-        if table.cursor_row is not None:
-            self._update_detail_for_cursor(table.cursor_row)
+        bank = self.query_one("#bank-table", DataTable)
+        slots = self.query_one("#slot-table", DataTable)
+        if self.focused is bank:
+            self.current_bank_index = bank.cursor_row
+            self._populate_slots()
+            self._update_detail()
+            slots.focus()
+            return
+        if slots.cursor_row is not None:
+            self._update_detail_for_cursor(slots.cursor_row)
 
     def action_toggle_favourite(self) -> None:
         slots = self._filtered_slots()
