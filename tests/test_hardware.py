@@ -121,6 +121,33 @@ def test_key_records_match_the_reference_backup() -> None:
         device.transport.close()
 
 
+def test_all_stored_records_match_the_reference_backup() -> None:
+    manifest = _manifest()
+    device = _bridge()
+    failures: list[str] = []
+    try:
+        for entry in manifest.records:
+            if entry.mt == 127:
+                # Edit buffers are volatile and are not part of the stored state.
+                continue
+            original = backup._load_record(BACKUP_DIR, entry)
+            current = None
+            for _attempt in range(3):
+                try:
+                    current = device.read_record(entry.fmt, entry.mt, entry.mn)
+                    break
+                except Exception:
+                    continue
+            if current is None:
+                failures.append(f"{entry.kind} mt={entry.mt} mn={entry.mn}: no reply")
+            elif current.data != original.data:
+                failures.append(f"{entry.kind} mt={entry.mt} mn={entry.mn}: drift")
+    finally:
+        device.transport.close()
+
+    assert failures == []
+
+
 def test_pc_table_has_the_documented_shape() -> None:
     device = _bridge()
     try:
