@@ -1050,3 +1050,4 @@ use the ladder, fix the test, or record the gap.
   only volatile multi edit buffer drifts). cli.py remains 100% line and branch
   coverage. Remaining risk: effect slot map unmeasured (H04 blocked); SY85
   unverified; H07 init/switch exercise needs supervised bench work. Status: done.
+- 2026-12-04 — D01: documentation. Updated `README.md` (screenshots section, feature list, install/run, licence, third-party references) and `docs/PROTOCOL.md` (full message layouts, checksum rule, bulk formats and record sizes, value-encoding schemes, effect-slot method, preset-ROM access, TG500/SY85 differences, confirmed/inferred/unknown). Verified existing `RESOLUTION_NOTES.md`, `QUALITY_CHECKS.md`, `KEY-MAP.md`, `STATUS.md`, `TODO.md`, `DISCLAIMER.md`, `LICENSE`. `make check` green (1066 tests). Commit `14fc55a`. Status: done.
