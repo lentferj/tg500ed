@@ -1029,3 +1029,4 @@ use the ladder, fix the test, or record the gap.
   undriven. Profile stays `verified=False`, `writes_allowed=False`; all SY85 banks
   read-only; no SY85 hardware used. `make check` green (1066 tests). Commit `b1d7707`.
   Status: done.
+- 2026-12-04 — D01 (partial): README.md rewritten to describe shipped v1 (browser, CLI, safety gate, protocol notes). Remaining D01 docs (PROTOCOL, QUALITY_CHECKS, KEY-MAP, STATUS, TODO, DISCLAIMER, LICENSE) pending. `make check` green. Commit `35ce173`. Status: in progress.
