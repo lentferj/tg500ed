@@ -1151,3 +1151,9 @@ use the ladder, fix the test, or record the gap.
   `tg500.config` (default 1), `[`/`]` step with bounds, `c` picker via
   `PromptScreen`, channel shown in detail/status. 4 focused tests; `make check`
   green (1255 passed, 1 skipped). Commit `e79ea6c`. Status: done.
+
+- 2026-12-04 — A2: Select focused slot on Enter. `Enter` on a slot sends Bank
+  Select (CC0/CC32) and Program Change via `banks.selection()` on the current
+  channel; refuses without a real port (demo shows status, sends nothing); shows
+  bytes/program in status. Drum bank maps to voice bank program 63. 4 focused
+  tests; `make check` green (1260 passed, 1 skipped). Commit `7742a61`. Status: done.
