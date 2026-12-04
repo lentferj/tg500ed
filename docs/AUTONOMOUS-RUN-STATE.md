@@ -110,5 +110,5 @@ RUN COMPLETE
 | TUI screens at 0% coverage | high | fixed: `tests/test_screens_coverage.py` (16) + flows (27) | 5640dd8/8d048d8 |
 | init variants/regressions untested | high | fixed: kit/key/refusal and backup/bridge/banks tests | 5640dd8 |
 | Tautological TUI tests | medium | strengthened in place + `test_app_nav.py` | 5640dd8 |
-| Stale test counts in docs | medium | updated to 1223 | final docs commit |
+| Stale test counts in docs | medium | updated to 1227 | final docs commit |
 | Remaining low UI coverage | low | accepted: defensive/UI branches, no known defect | — |
