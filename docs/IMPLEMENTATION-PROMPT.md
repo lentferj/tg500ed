@@ -1125,4 +1125,4 @@ use the ladder, fix the test, or record the gap.
   and `RowSelected` never fired; the right pane stayed on the first bank. Both
   are now `cursor_type="row"`. Hardware pilot: Int1 voices → down → Int1 drum
   changed the slot pane from `AP Brite` to `DR Revrs` and updated the detail
-  line. Added a demo regression test. Gate green (1244 tests). Commit `1b1e9b2`.
+  line. Added a demo regression test. Gate green (1244 tests). Commit `d956bf6`.
