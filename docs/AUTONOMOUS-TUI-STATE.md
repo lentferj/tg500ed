@@ -6,9 +6,9 @@ Update after every atomic task.
 ## Current position
 
 - Phase: D — safety and persistence
-- Next task: **A22 — Search fields and filters**
-- Last completed: A21
-- Gate: last `make check` green at 1341 tests (this run)
+- Next task: **A23 — Init UI**
+- Last completed: A22
+- Gate: last `make check` green at 1351 tests (this run)
 
 ## Tasks
 
@@ -35,7 +35,7 @@ Update after every atomic task.
 | A19 Backup/restore UI | done | not-disclosed | 93b66a0 | `b` backup selection via `backup.backup_all` + `BackupModal` manifest; `R` restore via `backup.restore_all` with two `ConfirmScreen`s + armed `w` `SessionGate` + full pre-restore safety backup + read-back + per-record undo inverse; demo/locked sends nothing; help/legend updated; 9 tests |
 | A20 Undo and write gate | done | opencode-go/deepseek-v4.1-flash | 5ff73b1 | shared `SessionGate`+`WriteSession`; `u`/`U` via `undo`/`undo_all`; locked/demo no-op; editors/import/restore share gate; 13 tests |
 | A21 Favourites DB | done | opencode-go/deepseek-v4.1-flash | 9537f90 | `vinsynlib.favorites` keyed bank+index; `f`, `*`, `t`, `n`; `v`/`F` view cycle; `V` rating filter; demo `:memory:`; `--favorites`; 7 tests |
-| A22 Search fields/filters | todo | — | — | |
+| A22 Search fields/filters | done | opencode-go/deepseek-v4.1-flash | cf45264 | printed/live name, tags, notes substring; `S` shared `SearchScreen` field toggles; `C` shared `CategoryScreen`; rating/view/category/search combine; hidden bank auto-selects visible; detail shows category/search; 10 tests |
 | A23 Init UI | todo | — | — | |
 | A24 Remote panel | todo | — | — | |
 | A25 Export/send/store UI | todo | — | — | |
@@ -66,6 +66,7 @@ Update after every atomic task.
 | A19 | not-disclosed | done |
 | A20 | opencode-go/deepseek-v4.1-flash | done |
 | A21 | opencode-go/deepseek-v4.1-flash | done |
+| A22 | opencode-go/deepseek-v4.1-flash | done |
 
 ## Known constraints
 
