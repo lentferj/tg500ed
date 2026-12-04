@@ -5,11 +5,14 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: H09 done. H07 remains blocked (partial). H08 final backup (`backups/
-  2026-12-04-autonomous-final5/`, 212 records) matches every stored H02 record; only the
-  volatile multi edit buffer differs. Bulk protect is 1.
-- Next action: Branch review (emulate /review branch).
-- Last completed card: D03 (final run log; commit ffcd0be)
+- Phase: RUN COMPLETE. All software cards, D01-D03 and the branch review are done.
+  H04 and H07 remain blocked for supervised bench work; H01/H02/H03/H05/H06/H08/H09 are
+  done. The final gate is green with 1218 tests and 84% overall coverage.
+- Next action: none; supervised H04/H07 bench work remains.
+- Last completed card: branch review (fix commits `2986c08`, `de4af13`, `5640dd8`,
+  `8d048d8`)
+
+RUN COMPLETE
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -48,7 +51,7 @@ Update after every atomic task.
 | D01 documentation | done | 063c3c1 | PROTOCOL, STATUS, KEY-MAP, DISCLAIMER, QUALITY_CHECKS, TODO, LICENSE reviewed; gate green |
 | D02 full QA | done | — | make check green; no defects found |
 | D03 final run log | done | ffcd0be | final run log appended; hardware result, backups, coverage, model usage, risks recorded |
-| Branch review | todo | — | emulate `/review branch` |
+| Branch review | done | 2986c08 | 3 review streams; 41 findings fixed or covered; final gate 1218 tests |
 
 ## T26b atomic tasks
 
@@ -94,4 +97,14 @@ Update after every atomic task.
 
 | Finding | Severity | Status | Fix commit |
 |---|---|---|---|
-| — | — | — | — |
+| SY85 writes could send parameter changes | high | fixed: `send_param` refuses read-only profiles | de4af13 |
+| Backup skipped-record manifest incomplete | high | fixed: skipped/skipped_count read/write + tests | 2986c08/de4af13 |
+| Real-time bytes could desync frame splitting | high | fixed: `split_sysex(with_positions=True)`; bridge uses raw end index | 5640dd8 |
+| Voice screen `values()` always zero | high | fixed: `Binding.get(data)` | 5640dd8 |
+| db-rate/tag/note escaped KeyError on missing id | high | fixed: `CliError` | 5640dd8 |
+| CLI export/send/store/db-* untested | high | fixed: `tests/test_cli_export_db.py` (26 tests) | 5640dd8 |
+| TUI screens at 0% coverage | high | fixed: `tests/test_screens_coverage.py` (16) + flows (27) | 5640dd8/8d048d8 |
+| init variants/regressions untested | high | fixed: kit/key/refusal and backup/bridge/banks tests | 5640dd8 |
+| Tautological TUI tests | medium | strengthened in place + `test_app_nav.py` | 5640dd8 |
+| Stale test counts in docs | medium | updated to 1218 | final docs commit |
+| Remaining low UI coverage | low | accepted: defensive/UI branches, no known defect | — |

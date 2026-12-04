@@ -1051,3 +1051,13 @@ use the ladder, fix the test, or record the gap.
   coverage. Remaining risk: effect slot map unmeasured (H04 blocked); SY85
   unverified; H07 init/switch exercise needs supervised bench work. Status: done.
 - 2026-12-04 — D01: documentation. Updated `README.md` (screenshots section, feature list, install/run, licence, third-party references) and `docs/PROTOCOL.md` (full message layouts, checksum rule, bulk formats and record sizes, value-encoding schemes, effect-slot method, preset-ROM access, TG500/SY85 differences, confirmed/inferred/unknown). Verified existing `RESOLUTION_NOTES.md`, `QUALITY_CHECKS.md`, `KEY-MAP.md`, `STATUS.md`, `TODO.md`, `DISCLAIMER.md`, `LICENSE`. `make check` green (1066 tests). Commit `14fc55a`. Status: done.
+- 2026-12-04 — Branch review. Three review streams (safety, protocol/CLI, tests/coverage)
+  found 41 findings; high/medium findings are fixed or covered. Fixes: SY85 `send_param`
+  refusal; backup `skipped`/`skipped_count` manifest read/write; bridge frame splitting
+  with real-time bytes via `split_sysex(with_positions=True)`; voice-screen `values()`
+  decoding; missing db-record errors; CLI export/send/store/db-* tests (26); zero-coverage
+  TUI screens (16) and backup/undo/library flows (27); init kit/key/refusal and regression
+  tests; strengthened TUI tests and app navigation. Remaining low findings are defensive
+  UI branches, accepted with no known defect. Final gate: **1218 tests**, 84% overall,
+  `cli.py` 93%, `app.py` 72%; ruff/format/mypy/vulture/deptry/pip-audit/detect-secrets
+  clean. Fix commits `2986c08`, `de4af13`, `5640dd8`, `8d048d8`. Status: done.

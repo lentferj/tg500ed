@@ -10,14 +10,19 @@ effort, read-only and unverified.
 ## Where the project stands
 
 - Software cards T26b through T44 are complete and gated (`make check`
-  green, 1066 tests).
+  green, 1218 tests; 84% overall coverage).
 - Hardware cards H01, H02, H03, H05, H06 and H08 completed on the bench.
   H04 (effect sweep) is blocked with an empty effect map. H07 (PC table,
   switches, init) is blocked (partial) after a transient misaligned read;
   the unit was restored from H02 and verified. H09 (SY85) is documented
   offline; no SY85 hardware was used.
-- Documentation card D01 is complete. D02 (full QA) and D03 (final run
-  log) and the branch review are pending.
+- Documentation card D01, full QA D02, the final run log D03 and the
+  branch review are complete. Review fixes cover SY85 write refusal, the
+  backup skipped-record manifest, the bridge real-time-byte frame split,
+  voice-screen value decoding, missing db-record errors and broad CLI/TUI
+  test coverage.
+- Final coverage: `tg500ed/cli.py` 93%, `tg500ed/app.py` 72%, overall 84%.
+  Remaining uncovered lines are defensive/UI branches, not known defects.
 ## Confirmed vs inferred vs unknown
 
 - Confirmed: TG500 bank model, parameter tables, bulk formats, checksum rule,
