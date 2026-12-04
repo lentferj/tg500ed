@@ -21,7 +21,7 @@ import argparse
 import re
 import sys
 from dataclasses import dataclass, field
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -34,6 +34,7 @@ from tg500 import banks, config, livenames
 from tg500.bridge import Bridge, RtMidiTransport
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.backup import BackupScreen
+from tg500ed.screens.editor import EditorScreen
 from tg500ed.screens.help import HELP_TEXT
 from tg500ed.screens.undo import UndoScreen
 from tg500ed.ui.legend import Legend
@@ -427,6 +428,42 @@ class Tg500edApp(App):
         self._set_status(f"reloading {self.port} ...")
         self._load_device()
 
+    def _editor_screen_for(self, bank: Any, index: int) -> EditorScreen:
+        kind = str(getattr(bank, "kind", "") or "").lower()
+        screen_data: Any = None
+        try:
+            if "voice" in kind:
+                from tg500ed.screens.voice_common import VoiceCommonScreen
+
+                screen_data = VoiceCommonScreen()
+            elif "performance" in kind:
+                from tg500ed.screens.performance import PerformanceScreen
+
+                screen_data = PerformanceScreen()
+            elif "multi" in kind:
+                from tg500ed.screens.multi import MultiScreen
+
+                screen_data = MultiScreen()
+            elif "drum" in kind:
+                from tg500ed.screens.drum import DrumScreen
+
+                screen_data = DrumScreen()
+            elif "setup" in kind:
+                from tg500ed.screens.setup import SetupScreen
+
+                screen_data = SetupScreen()
+        except Exception:
+            screen_data = None
+        title = None
+        if screen_data is not None and hasattr(screen_data, "title"):
+            try:
+                title = str(screen_data.title)
+            except Exception:
+                title = None
+        if title is None:
+            title = str(getattr(bank, "kind", "Editor") or "Editor").title()
+        return EditorScreen(screen_data, title=title)
+
     def action_select(self) -> None:
         bank_table = self.query_one("#bank-table", DataTable)
         slots = self.query_one("#slot-table", DataTable)
@@ -449,6 +486,8 @@ class Tg500edApp(App):
         except ValueError:
             index = row
         self._update_detail_for_cursor(row)
+        # Open the matching read-only editor page for this slot's bank kind.
+        self.push_screen(self._editor_screen_for(bank, index))
         # A real MIDI port is required to send anything to the unit.
         device = self.device
         if (
