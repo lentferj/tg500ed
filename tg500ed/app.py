@@ -202,6 +202,7 @@ class Tg500edApp(App):
         Binding("w", "arm_write", "Arm write"),
         Binding("r", "reload", "Reload"),
         Binding("slash", "focus_search", "Search"),
+        Binding("I", "import", "Import"),
         Binding("escape", "clear_search", "Clear search", show=False),
     ]
 
@@ -241,6 +242,7 @@ class Tg500edApp(App):
         )
         self.current_bank_index = 0
         self.search_query = ""
+        self._import_source: Any = None
         self.gate = None
         self.session = None
         self.backup = None
@@ -695,6 +697,48 @@ class Tg500edApp(App):
 
     def action_help(self) -> None:
         self.push_screen(HelpModal())
+
+    def action_import(self) -> None:
+        """``I``: open a file picker for a ``.syx``/``.mid``/raw import.
+
+        The file is not read until a path has been typed; nothing reaches
+        the wire.  Only a preview of the records is shown.
+        """
+        self._open_import_picker()
+
+    def _open_import_picker(self) -> None:
+        from vinsynlib.ui.prompt import PromptScreen
+
+        def picked(path: str | None) -> None:
+            self._import_path_chosen(path)
+
+        self.push_screen(PromptScreen("Import file (.syx/.mid/raw):", ""), picked)
+
+    def _import_path_chosen(self, path: str | None) -> None:
+        if not path:
+            return
+        try:
+            from tg500 import importer
+
+            source = importer.read_import(path)
+        except (OSError, ValueError) as exc:
+            self._set_status(f"import: {exc}")
+            return
+        records = getattr(source, "records", ()) or ()
+        self._import_source = source
+        from tg500ed.screens.editor import EditorScreen
+        from tg500ed.screens.library_import import LibraryImportScreen
+
+        screen_data = LibraryImportScreen(
+            file=path, source=source, records=list(records)
+        )
+        self.push_screen(
+            EditorScreen(screen_data, title="Import preview", gate=self.gate)
+        )
+        self._set_status(
+            f"import: {getattr(source, 'container', '?')}, "
+            f"{len(list(records))} record(s) from {path}"
+        )
 
 
 def _stable_port_name(name: str) -> str:
