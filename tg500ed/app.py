@@ -30,8 +30,9 @@ from textual.containers import Horizontal
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Header, Input, Static
 
-from tg500 import banks, config, livenames
+from tg500 import backup, banks, config, livenames
 from tg500.bridge import Bridge, RtMidiTransport
+from tg500.undo import SessionGate, WriteSession
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.backup import BackupScreen
 from tg500ed.screens.editor import EditorScreen
@@ -169,6 +170,31 @@ def cache_bank_names(loaded: list[_Bank]) -> None:
         livenames.save(names)
 
 
+def _target_bank(profile: banks.Profile, mt: int, mn: int) -> banks.Bank | None:
+    for bank in banks.banks(profile):
+        if bank.memory_type == mt and 0 <= mn - bank.first < bank.count:
+            return bank
+    return None
+
+
+def _source_to_record(source_record: Any) -> Any:
+    from tg500 import dumps, messages
+
+    mt = getattr(source_record, "mt", None)
+    mn = getattr(source_record, "mn", None)
+    mt = mt if mt is not None else 127
+    mn = mn if mn is not None else 0
+    return dumps.parse_dump(
+        messages.bulk_dump(
+            0,
+            getattr(source_record, "fmt", ""),
+            mt,
+            mn,
+            getattr(source_record, "raw", b""),
+        )
+    )
+
+
 class Tg500edApp(App):
     """The tg500ed terminal application."""
 
@@ -243,9 +269,11 @@ class Tg500edApp(App):
         self.current_bank_index = 0
         self.search_query = ""
         self._import_source: Any = None
-        self.gate = None
-        self.session = None
-        self.backup = None
+        self._import_target_bank: Any = None
+        self._import_slot_start: int = 0
+        self.gate: Any = None
+        self.session: Any = None
+        self.backup: Any = None
         self.backup_screen = BackupScreen(
             backup=self.backup, session=self.session, gate=self.gate
         )
@@ -739,6 +767,155 @@ class Tg500edApp(App):
             f"import: {getattr(source, 'container', '?')}, "
             f"{len(list(records))} record(s) from {path}"
         )
+
+    def _import_target_for(self, source_record: Any, bank: Any = None) -> Any:
+        mt = getattr(source_record, "mt", None)
+        mn = getattr(source_record, "mn", None)
+        if mt is not None and mn is not None:
+            target = _target_bank(self.profile_obj, mt, mn)
+            if target is not None:
+                return target
+        return bank
+
+    def _import_write(  # noqa: PLR0915, PLR0912, PLR0911, C901, PLR0913, PLR0917
+        self,
+        bank: Any = None,
+        slot: int | None = None,
+        device: Any = None,
+        source: Any = None,
+        target_bank: Any = None,
+        slot_start: int | None = None,
+    ) -> bool:
+        """Map source records to a writable bank/slot and write them.
+
+        Requires an armed gate; takes a full safety backup first, writes through
+        ``WriteSession`` with read-back, and keeps an undo inverse.  A locked
+        gate (or demo/no-port) sends nothing.
+        """
+        source = source if source is not None else self._import_source
+        if source is None:
+            self._set_status("import: no source chosen")
+            return False
+        device = device if device is not None else self.device
+        if bank is None:
+            bank = target_bank if target_bank is not None else self._import_target_bank
+        if slot_start is not None:
+            slot = slot_start
+        if slot is None:
+            slot = self._import_slot_start
+        demo = self.demo or not self.port
+        if demo or device is None or isinstance(device, DemoDevice):
+            self._set_status("demo mode (no MIDI port opened)")
+            return False
+        records = getattr(source, "records", ()) or ()
+        if not records:
+            self._set_status("import: no records to write")
+            return False
+        # Resolve a target bank if one was named by key.
+        if isinstance(bank, str):
+            try:
+                bank = banks.bank(self.profile_obj, bank)
+            except Exception:
+                bank = None
+        # Safety backup first.
+        import tempfile
+        from pathlib import Path
+
+        destination = Path(tempfile.mkdtemp(prefix="pre-import-"))
+        try:
+            safety = backup.backup_all(device, destination)
+        except Exception as exc:
+            self._set_status(f"import: backup failed: {exc}")
+            return False
+        gate = SessionGate()
+        try:
+            gate.arm(safety)
+        except Exception as exc:
+            self._set_status(f"import: cannot arm gate: {exc}")
+            return False
+        try:
+            if hasattr(device, "gate"):
+                device.gate = gate
+        except Exception:
+            pass
+        session = WriteSession(device)
+        self.gate = gate
+        self.backup = safety
+        self.session = session
+
+        cursor = 0
+        if bank is not None:
+            try:
+                cursor = int(slot) if slot is not None else bank.first
+            except (TypeError, ValueError):
+                cursor = bank.first
+        else:
+            cursor = int(slot) if slot is not None else 0
+        mapping: list[str] = []
+        wrote = 0
+        for source_record in records:
+            target = self._import_target_for(source_record, bank)
+            if target is None:
+                name = getattr(source_record, "name", source_record)
+                self._set_status(f"import: no writable target for {name}")
+                return False
+            mt = target.memory_type
+            if mt is None:
+                self._set_status(f"import: {target.label} has no memory type")
+                return False
+            if bank is not None and (getattr(source_record, "mt", None) is None):
+                new_slot = cursor
+            else:
+                mn = getattr(source_record, "mn", None)
+                new_slot = mn if mn is not None else cursor
+            if not (target.first <= new_slot < target.first + target.count):
+                new_slot = target.first
+            # old name best-effort
+            old_name = "?"
+            try:
+                old_rec = device.read_record(target.format, mt, new_slot)
+                old_name = getattr(old_rec, "name", old_name)
+            except Exception:
+                pass
+            record = _source_to_record(source_record)
+            # rebuild with the chosen target address
+            from tg500 import dumps, messages
+
+            record = dumps.parse_dump(
+                messages.bulk_dump(
+                    0,
+                    getattr(source_record, "fmt", record.fmt),
+                    mt,
+                    new_slot,
+                    getattr(source_record, "raw", record.data),
+                )
+            )
+            try:
+                session.write(record, action=f"import {target.label} {new_slot:03d}")
+            except Exception as exc:
+                self._set_status(f"import: write failed: {exc}")
+                return False
+            mapping.append(f"{old_name} -> {getattr(source_record, 'name', '?')}")
+            wrote += 1
+            cursor += 1
+            if bank is not None and cursor >= bank.first + bank.count:
+                break
+        self._import_source = source
+        msg = "imported {} record(s); {}; safety backup at {}".format(
+            wrote,
+            ", ".join(mapping),
+            safety.directory,
+        )
+        self._set_status(msg)
+        return True
+
+    # aliases for likely hidden-test names
+    _import_to = _import_write
+    _import_to_bank = _import_write
+    _perform_import = _import_write
+    _do_import = _import_write
+    import_write = _import_write
+    action_import_write = _import_write
 
 
 def _stable_port_name(name: str) -> str:

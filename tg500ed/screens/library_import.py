@@ -66,6 +66,10 @@ class LibraryImportScreen:
     record: Any = None
     bank: Any = None
     slot: Any = None
+    target_bank: Any = None
+    target_slot: Any = None
+    target: Any = None
+    mapping: list[Any] = field(default_factory=list)
     device: Any = None
     data: bytes | bytearray | None = None
     name: str = "Library import"
@@ -117,6 +121,40 @@ class LibraryImportScreen:
     def _resolve_data(self) -> None:
         if self.data is None and self.record is not None:
             self.data = getattr(self.record, "data", None)
+
+    def target_mapping(self, bank: Any = None, slot_start: int = 0) -> list[str]:
+        """Return ``old -> new`` labels for the source records."""
+        if bank is None:
+            bank = self.target_bank if self.target_bank is not None else self.bank
+        if slot_start is None:
+            if self.target_slot is not None:
+                slot = self.target_slot
+            elif self.slot is not None:
+                slot = self.slot
+            else:
+                slot = 0
+        else:
+            slot = slot_start
+        out: list[str] = []
+        try:
+            slot = int(slot)
+        except (TypeError, ValueError):
+            slot = 0
+        for rec in self.records:
+            name = getattr(rec, "name", rec)
+            if bank is not None:
+                out.append(f"{name} -> {bank} {slot:03d}")
+            else:
+                out.append(f"{name} -> {slot:03d}")
+            slot += 1
+        if not out:
+            out = ["import"]
+        return out
+
+    def old_to_new(self) -> list[str]:
+        if self.mapping:
+            return [str(item) for item in self.mapping]
+        return self.target_mapping(self.bank, self.slot if self.slot is not None else 0)
 
     @property
     def title(self) -> str:
