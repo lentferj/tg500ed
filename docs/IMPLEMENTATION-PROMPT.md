@@ -1134,4 +1134,4 @@ use the ladder, fix the test, or record the gap.
 - 2026-12-04 — TUI interaction audit. `?` now opens a real help modal instead
   of a no-op; search filters the slot pane; favourites mark the row; Tab switches
   panes; reload repopulates the browser; Enter on a bank focuses its slots.
-  Added pilot tests for each. Gate green (1250 tests). Commit `3d6e0d1`.
+  Added pilot tests for each. Gate green (1250 tests). Commit `ad59a70`.
