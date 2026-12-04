@@ -6,9 +6,9 @@ Update after every atomic task.
 ## Current position
 
 - Phase: A — selection, channel and shell
-- Next task: **A11 — Drum editor**
-- Last completed: A10
-- Gate: last `make check` green at 1279 tests (this run)
+- Next task: **A12 — Setup editor**
+- Last completed: A11
+- Gate: last `make check` green at 1287 tests (this run)
 
 ## Tasks
 
@@ -24,7 +24,7 @@ Update after every atomic task.
 | A8 Effects editor | done | opencode-go/beam-contributor | 46b2bab | measured map/refusal; 4 tests |
 | A9 Performance editor | done | opencode-go/beam-contributor | d670a59 | common/layer navigation; 4 tests |
 | A10 Multi editor | done | opencode-go/beam-contributor | ffc18d7 | common/part navigation; 4 tests |
-| A11 Drum editor | todo | — | — | |
+| A11 Drum editor | done | opencode-go/beam-contributor | 815c7bf | common/key navigation; 4 tests |
 | A12 Setup editor | todo | — | — | |
 | A13 Import file picker/preview | todo | — | — | |
 | A14 Import target mapping/write | todo | — | — | gated |
@@ -55,6 +55,7 @@ Update after every atomic task.
 | A8 | opencode-go/beam-contributor | done |
 | A9 | opencode-go/beam-contributor | done |
 | A10 | opencode-go/beam-contributor | done |
+| A11 | opencode-go/beam-contributor | done |
 
 ## Known constraints
 
