@@ -6,8 +6,8 @@ Update after every atomic task.
 ## Current position
 
 - Phase: A — selection, channel and shell
-- Next task: **A16 — Library import and capture**
-- Last completed: A15
+- Next task: **A17 — Library dedupe**
+- Last completed: A16
 - Gate: last `make check` green at 1292 tests (this run)
 
 ## Tasks
@@ -29,7 +29,7 @@ Update after every atomic task.
 | A13 Import file picker/preview | done | opencode-go/beam-contributor | dee05fb | I binding, prompt, preview via importer.read_import; 3 tests |
 | A14 Import target mapping/write | done | opencode-go/beam-contributor | 273491f | map source records to bank/slot, gated WriteSession with backup/read-back/undo; 2 tests |
 | A15 Library browser | done | opencode-go/beam-contributor | aaeca7e | L opens vinsynlib LibraryScreen; 1 test |
-| A16 Library import/capture | todo | — | — | |
+| A16 Library import/capture | done | opencode-go/beam-contributor | 9cf18ec | import_source + capture_source wired; 3 tests |
 | A17 Library dedupe | todo | — | — | |
 | A18 Library send/preview/audition | todo | — | — | |
 | A19 Backup/restore UI | todo | — | — | |
@@ -60,6 +60,7 @@ Update after every atomic task.
 | A13 | opencode-go/beam-contributor | done |
 | A14 | opencode-go/beam-contributor | done |
 | A15 | opencode-go/beam-contributor | done |
+| A16 | opencode-go/beam-contributor | done |
 
 ## Known constraints
 
