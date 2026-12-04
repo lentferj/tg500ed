@@ -27,17 +27,41 @@ from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
+from textual.screen import ModalScreen
 from textual.widgets import DataTable, Header, Input, Static
 
 from tg500 import banks, config
 from tg500.bridge import Bridge, RtMidiTransport
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.backup import BackupScreen
+from tg500ed.screens.help import HELP_TEXT
 from tg500ed.screens.undo import UndoScreen
 from tg500ed.ui.legend import Legend
 from vinsynlib.midi import bidirectional_ports
 
-__all__ = ["KEY_HINTS", "Tg500edApp", "main"]
+__all__ = ["KEY_HINTS", "HelpModal", "Tg500edApp", "main"]
+
+
+class HelpModal(ModalScreen[None]):
+    """The shared key map, opened with ``?``."""
+
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
+        Binding("escape", "close", "Close", show=True),
+        Binding("q", "close", "Close", show=True),
+        Binding("question_mark", "close", "Close", show=True),
+    ]
+
+    CSS = """
+    HelpModal { align: center middle; }
+    #help { width: 60; height: auto; padding: 1 2; border: round $panel; }
+    """
+
+    def compose(self) -> ComposeResult:
+        yield Static(HELP_TEXT, id="help")
+
+    def action_close(self) -> None:
+        self.dismiss()
+
 
 #: The hints shown in the main legend. Kept within the family cap.
 KEY_HINTS: tuple[str, ...] = (
@@ -389,7 +413,7 @@ class Tg500edApp(App):
         inp.value = ""
 
     def action_help(self) -> None:
-        pass
+        self.push_screen(HelpModal())
 
 
 def _stable_port_name(name: str) -> str:

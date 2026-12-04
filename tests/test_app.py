@@ -23,6 +23,7 @@ from textual.widgets import DataTable, Input, Static
 from tg500 import banks, dumps, messages
 from tg500ed import app as app_module
 from tg500ed.app import (
+    HelpModal,
     Tg500edApp,
     _stable_port_name,
     load_banks,
@@ -146,6 +147,55 @@ class TestShell:
             after = slots.get_row_at(0)
             assert after != before
             assert "performances" in str(app.query_one("#detail", Static).content)
+
+    async def test_help_opens_and_closes(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("question_mark")
+            await pilot.pause()
+            assert isinstance(app.screen, HelpModal)
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, HelpModal)
+
+    async def test_search_filters_the_slot_pane(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            search = app.query_one("#search", Input)
+            slots = app.query_one("#slot-table", DataTable)
+            search.value = "Voice 2"
+            await pilot.pause()
+            assert slots.row_count == 1
+            assert "Voice 2" in str(slots.get_row_at(0))
+
+    async def test_favourite_marks_the_slot(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            slots = app.query_one("#slot-table", DataTable)
+            slots.focus()
+            await pilot.pause()
+            await pilot.press("f")
+            await pilot.pause()
+            assert slots.get_row_at(0)[1] == "*"
+
+    async def test_reload_keeps_the_browser_populated(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("r")
+            await pilot.pause()
+            assert app.query_one("#bank-table", DataTable).row_count == 6
+            assert app.query_one("#slot-table", DataTable).row_count > 0
+
+    async def test_tab_switches_panes(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            bank = app.query_one("#bank-table", DataTable)
+            slots = app.query_one("#slot-table", DataTable)
+            bank.focus()
+            await pilot.pause()
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.focused is slots
 
     async def test_enter_on_a_bank_focuses_its_slots(self, app):
         async with app.run_test() as pilot:
