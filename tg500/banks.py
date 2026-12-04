@@ -176,14 +176,8 @@ _SY85_BANK_SELECT: dict[str, tuple[int, int]] = {
     "int2-voices": (0, 3),
     "int3-voices": (0, 6),
     "int4-voices": (0, 9),
-    "card1-voices": (0, 1),
-    "card2-voices": (0, 4),
-    "card3-voices": (0, 7),
-    "card4-voices": (0, 10),
     "int1-performances": (0, 64),
     "int2-performances": (0, 67),
-    "card1-performances": (0, 65),
-    "card2-performances": (0, 68),
 }
 
 
@@ -380,6 +374,22 @@ for _i, _mt in ((1, 0), (2, 3), (3, 6), (4, 9)):
             dumps.FMT_VOICE,
             writable=False,
             note="read-only profile; 64 voices per bank; writes disabled",
+        )
+    )
+
+for _i, _mt in ((1, 0), (2, 3), (3, 6), (4, 9)):
+    _SY.append(
+        _bank(
+            f"int{_i}-drum",
+            f"Int{_i} drum",
+            Kind.DRUM,
+            1,
+            _mt,
+            dumps.FMT_DRUM,
+            writable=False,
+            drum_slot=63,
+            first=63,
+            note="read-only profile; writes disabled",
         )
     )
 

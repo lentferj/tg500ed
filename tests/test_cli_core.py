@@ -465,10 +465,10 @@ def test_scan_reads_the_sy85_direct_banks(
 
     out = capsys.readouterr().out
     assert device.calls == direct_calls(banks.SY85)
-    assert len(device.calls) == 394
-    assert "read 394 name(s) from 7 bank(s)" in out
+    assert len(device.calls) == 398
+    assert "read 398 name(s) from 11 bank(s)" in out
     assert (dumps.FMT_SY85_SETUP, 0, 0) not in device.calls
-    assert len(livenames.load(live)) == 394
+    assert len(livenames.load(live)) == 398
 
 
 def test_scan_refuses_a_profile_with_no_direct_banks(

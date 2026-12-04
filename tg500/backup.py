@@ -182,6 +182,7 @@ class Backup:
     profile: str
     created_utc: str
     entries: tuple[BackupEntry, ...]
+    skipped: tuple[BackupTarget, ...] = ()
 
     @property
     def manifest_path(self) -> Path:
@@ -300,6 +301,8 @@ def _document(backup: Backup) -> dict[str, object]:
         "created_utc": backup.created_utc,
         "profile": backup.profile,
         "record_count": len(backup.entries),
+        "skipped_count": len(backup.skipped),
+        "skipped": [asdict(target) for target in backup.skipped],
         "records": [asdict(entry) for entry in backup.entries],
     }
 
@@ -319,6 +322,7 @@ def backup_all(bridge: Bridge, directory: Path | str) -> Backup:
 
     created = datetime.now(UTC).isoformat(timespec="seconds")
     entries: list[BackupEntry] = []
+    skipped: list[BackupTarget] = []
     for target in default_targets(bridge.profile):
         try:
             record = bridge.read_record(target.fmt, target.mt, target.mn)
@@ -327,8 +331,9 @@ def backup_all(bridge: Bridge, directory: Path | str) -> Backup:
         except DeviceTimeout:
             # Some edit buffers (notably the drum edit buffer) do not
             # answer a bulk request on real hardware.  Record the omission
-            # in the run notes instead of aborting the whole backup; the
-            # remaining records are still verified checksums.
+            # in the backup manifest instead of aborting the whole backup;
+            # the remaining records are still verified checksums.
+            skipped.append(target)
             continue
         relative = _relative_path(target)
         _write_atomic(destination / relative, record.raw)
@@ -354,6 +359,7 @@ def backup_all(bridge: Bridge, directory: Path | str) -> Backup:
         profile=bridge.profile.name,
         created_utc=created,
         entries=tuple(entries),
+        skipped=tuple(skipped),
     )
     _write_atomic(
         backup.manifest_path,

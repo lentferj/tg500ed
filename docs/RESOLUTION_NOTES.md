@@ -252,7 +252,7 @@ The profile is kept as shipped: `verified=False`, `writes_allowed=False`.
 - `docs/reference/sy85e1.txt`, `sy85e2.txt`, `sy85e3.txt`, `sy85e4.txt`
   (extracted from `SY85E1.PDF` … `SY85E4.pdf`). No SY85 hardware was used.
 
-### Profile verified offline
+### Profile documented offline (unverified)
 
 - Model ID is `0x29`, shared with the TG500; `banks.detect_profile`
   distinguishes the two by the setup format (`0066SY` vs `0065SY`).

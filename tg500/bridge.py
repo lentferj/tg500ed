@@ -410,6 +410,8 @@ class Bridge:
         """Send a record, but only if the gate is armed."""
         if not record.kind:
             raise WriteRefused("record has no kind")
+        if not self.profile.writes_allowed:
+            raise WriteRefused(f"writes are disabled for profile {self.profile.name}")
         if self.gate is None:
             raise WriteRefused("write gate is absent")
         self.gate.check(f"write {record.kind} mt={record.mt} mn={record.mn}")
