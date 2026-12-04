@@ -8,7 +8,7 @@ Update after every atomic task.
 - Phase: H09 done. H07 remains blocked (partial). H08 final backup (`backups/
   2026-12-04-autonomous-final5/`, 212 records) matches every stored H02 record; only the
   volatile multi edit buffer differs. Bulk protect is 1.
-- Next action: D01 remaining docs (PROTOCOL, QUALITY_CHECKS, KEY-MAP, STATUS, TODO, DISCLAIMER, LICENSE).
+- Next action: D01 remaining docs (QUALITY_CHECKS review, TODO, LICENSE, KEY-MAP regeneration).
 - Last completed card: H09 (SY85 offline profile documented; profile stays read-only/unverified)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
