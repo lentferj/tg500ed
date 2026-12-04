@@ -86,6 +86,7 @@ def _make_app(device: Any, tmp_path: Path) -> Tg500edApp:
         demo=False,
         port="fake",
         config_path=str(tmp_path / "config.toml"),
+        favorites_path=":memory:",
     )
 
 

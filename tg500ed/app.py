@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import re
 import sys
 import tempfile
@@ -42,8 +43,10 @@ from tg500ed.screens.editor import EditorScreen
 from tg500ed.screens.help import HELP_TEXT
 from tg500ed.screens.undo import UndoScreen
 from tg500ed.ui.legend import Legend
+from vinsynlib.favorites import Favorites
 from vinsynlib.midi import bidirectional_ports
 from vinsynlib.ui.confirm import ConfirmScreen
+from vinsynlib.ui.modals import RatingFilter, RatingFilterScreen
 from vinsynlib.ui.prompt import PromptScreen
 
 __all__ = ["KEY_HINTS", "HelpModal", "Tg500edApp", "main"]
@@ -73,18 +76,32 @@ class HelpModal(ModalScreen[None]):
 #: The hints shown in the main legend. Kept within the family cap.
 KEY_HINTS: tuple[str, ...] = (
     "↑↓ move",
-    "tab pane",
     "⏎ select",
-    "r reload",
-    "/ search",
+    "f fav/* rate",
+    "t/n tag/note",
+    "v/V view/filter",
     "w gate",
-    "b backup",
-    "R restore",
+    "b/R backup/restore",
+    "/ search",
     "? help",
     "q quit",
 )
 
 _LEGEND_CAP = 10
+
+#: The application name used for the shared per-platform favourites database.
+FAVOURITES_APP_NAME = "tg500ed"
+
+#: View cycle for the slot pane, in order; ``v``/``F`` steps through it.
+VIEW_ALL = "all"
+VIEW_FAVS = "favs"
+VIEW_NON_FAVS = "non-favs"
+VIEW_CYCLE: tuple[str, ...] = (VIEW_ALL, VIEW_FAVS, VIEW_NON_FAVS)
+VIEW_LABELS: dict[str, str] = {
+    VIEW_ALL: "all slots",
+    VIEW_FAVS: "favourites only",
+    VIEW_NON_FAVS: "non-favourites only",
+}
 
 
 @dataclass
@@ -248,6 +265,12 @@ class Tg500edApp(App):
         Binding("right_square_bracket", "channel_up", "Channel +"),
         Binding("c", "pick_channel", "Set channel"),
         Binding("f", "toggle_favourite", "Favourite"),
+        Binding("asterisk", "edit_rating", "Rating"),
+        Binding("t", "edit_tags", "Tags"),
+        Binding("n", "edit_note", "Note"),
+        Binding("v", "cycle_favourites", "View"),
+        Binding("F", "cycle_favourites", "View"),
+        Binding("V", "rating_filter", "Rating filter"),
         Binding("u", "undo", "Undo"),
         Binding("U", "undo_all", "Undo all"),
         Binding("w", "arm_write", "Arm write"),
@@ -261,7 +284,7 @@ class Tg500edApp(App):
         Binding("escape", "clear_search", "Clear search", show=False),
     ]
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         *,
         port: str = "",
@@ -269,6 +292,8 @@ class Tg500edApp(App):
         profile: str = "tg500",
         device: DemoDevice | None = None,
         config_path: str | None = None,
+        favorites_path: str | None = None,
+        favorites: Favorites | None = None,
     ) -> None:
         super().__init__()
         self.port = port
@@ -297,6 +322,19 @@ class Tg500edApp(App):
         )
         self.current_bank_index = 0
         self.search_query = ""
+        # A21: persistent favourites / ratings / tags / notes.
+        self.view_mode: str = VIEW_ALL
+        self.rating_filter: RatingFilter | None = None
+        if favorites is not None:
+            self.favourites = favorites
+        elif favorites_path is not None:
+            self.favourites = Favorites(favorites_path, app_name=FAVOURITES_APP_NAME)
+        elif self.demo:
+            # Demo apps keep an isolated in-memory store; nothing touches
+            # the user's real favourites database.
+            self.favourites = Favorites(":memory:", app_name=FAVOURITES_APP_NAME)
+        else:
+            self.favourites = Favorites(app_name=FAVOURITES_APP_NAME)
         self._import_source: Any = None
         self._import_target_bank: Any = None
         self._import_slot_start: int = 0
@@ -309,6 +347,11 @@ class Tg500edApp(App):
             backup=self.backup, session=self.session, gate=self.gate
         )
         self.undo_screen = UndoScreen(session=self.session)
+
+    @property
+    def favorites(self) -> Favorites:
+        """US-spelling alias for :attr:`favourites`."""
+        return self.favourites
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -376,14 +419,35 @@ class Tg500edApp(App):
 
     def _filtered_slots(self) -> list[_Slot]:
         bank = self.banks[self.current_bank_index]
-        if not self.search_query:
-            return list(bank.slots)
-        q = self.search_query.lower()
-        return [s for s in bank.slots if q in s.name.lower()]
+        slots = list(bank.slots)
+        if self.search_query:
+            q = self.search_query.lower()
+            slots = [s for s in slots if q in s.name.lower()]
+        # A21: favourites view cycle.
+        if self.view_mode == VIEW_FAVS:
+            slots = [s for s in slots if s.favourite]
+        elif self.view_mode == VIEW_NON_FAVS:
+            slots = [s for s in slots if not s.favourite]
+        # A21: rating filter (0 stars / None = no filter).
+        flt = self.rating_filter
+        if flt is not None and flt.stars > 0:
+            bank_id = self._favourite_bank_id(bank)
+            kept: list[_Slot] = []
+            for slot in slots:
+                number = self._slot_number(bank, slot)
+                rating = self._slot_rating(bank_id, number)
+                if flt.at_least:
+                    if rating >= flt.stars:
+                        kept.append(slot)
+                elif rating == flt.stars:
+                    kept.append(slot)
+            slots = kept
+        return slots
 
     def _populate_slots(self) -> None:
         table = self.query_one("#slot-table", DataTable)
         table.clear()
+        self._apply_favourites()
         for slot in self._filtered_slots():
             marker = slot.marker
             if slot.favourite and not marker:
@@ -403,6 +467,7 @@ class Tg500edApp(App):
             f"Index: {index}  Name: {_literal(name)}  "
             f"Channel: {self.channel + 1}"
         )
+        detail += self._favourites_detail(bank, slots[index] if slots else None)
         self.query_one("#detail", Static).update(detail)
 
     def _update_status(self) -> None:
@@ -432,6 +497,7 @@ class Tg500edApp(App):
                 f"Index: {row}  Name: {_literal(slot.name)}  "
                 f"Channel: {self.channel + 1}"
             )
+            detail += self._favourites_detail(bank, slot)
             self.query_one("#detail", Static).update(detail)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
@@ -642,7 +708,38 @@ class Tg500edApp(App):
             session=getattr(self, "session", None),
         )
 
-    def action_select(self) -> None:
+    async def _forward_enter_to_modal(self, screen: Any) -> None:
+        """Deliver the app's priority ``enter`` to the modal on top.
+
+        The browser binds ``enter`` with ``priority=True`` so a focused
+        ``DataTable`` cannot swallow it.  The same priority means Textual
+        never offers the key to a modal pushed over the browser, which would
+        break every prompt, choice and rating dialog.  Reproduce the key's
+        normal target: the modal's own ``enter`` binding, else the focused
+        input's submit action.
+        """
+        for binding in getattr(screen, "BINDINGS", ()) or ():
+            if isinstance(binding, tuple):
+                key, action = binding[0], binding[1]
+            else:
+                key = getattr(binding, "key", "")
+                action = getattr(binding, "action", "")
+            if key != "enter" or not action:
+                continue
+            callback = getattr(screen, f"action_{action}", None)
+            if callable(callback):
+                result = callback()
+                if inspect.isawaitable(result):
+                    await result
+            return
+        focused = getattr(screen, "focused", None)
+        submit = getattr(focused, "action_submit", None)
+        if callable(submit):
+            result = submit()
+            if inspect.isawaitable(result):
+                await result
+
+    async def action_select(self) -> None:  # noqa: PLR0911
         # In the dedupe modal, `enter` keeps the group's best rather than
         # selecting a slot; the app's priority `enter` would otherwise shadow
         # the modal's own binding.
@@ -650,6 +747,12 @@ class Tg500edApp(App):
             self.screen, "action_keep_best"
         ):
             self.screen.action_keep_best()  # type: ignore[attr-defined]
+            return
+        # A21: the app-level priority `enter` would otherwise shadow a
+        # modal's own enter handling (prompt submit, confirm, ...). When a
+        # modal is active, forward `enter` to it instead of selecting.
+        if self.screen is not self.screen_stack[0]:
+            await self._forward_enter_to_modal(self.screen)
             return
         bank_table = self.query_one("#bank-table", DataTable)
         slots = self.query_one("#slot-table", DataTable)
@@ -699,14 +802,213 @@ class Tg500edApp(App):
             f"program {selection.program}) bytes {messages}"
         )
 
-    def action_toggle_favourite(self) -> None:
-        slots = self._filtered_slots()
+    # --- A21: persistent favourites / ratings / tags / notes -----------------
+
+    def _favourite_bank_id(self, bank: Any) -> str:
+        """The bank id favourites are keyed on; never empty."""
+        return str(getattr(bank, "key", "") or getattr(bank, "name", "") or "")
+
+    def _slot_number(self, bank: Any, slot: _Slot) -> int:
+        """The slot's real index in its bank (not in a filtered view).
+
+        Identity, not equality: banks legitimately contain rows with the same
+        name (``INIT VOICE``, for example), and ``list.index`` would key every
+        one of them to the first duplicate and favourite the wrong slot.
+        """
+        for number, candidate in enumerate(getattr(bank, "slots", ()) or ()):
+            if candidate is slot:
+                return number
+        return 0
+
+    def _slot_rating(self, bank_id: str, number: int) -> int:
+        fav = self.favourites.get(bank_id, number)
+        return int(getattr(fav, "rating", 0) or 0) if fav is not None else 0
+
+    def _apply_favourites(self) -> None:
+        """Sync every slot's in-memory flag with the favourites database."""
+        try:
+            keys = self.favourites.keys()
+        except Exception:
+            return
+        for bank in self.banks:
+            bank_id = self._favourite_bank_id(bank)
+            for number, slot in enumerate(getattr(bank, "slots", [])):
+                slot.favourite = f"{bank_id}:{number:03d}" in keys
+
+    def _favourites_detail(self, bank: Any, slot: _Slot | None) -> str:
+        """Favourite / rating / tags / note for the detail line."""
+        if slot is None or not getattr(self, "favourites", None):
+            return ""
+        bank_id = self._favourite_bank_id(bank)
+        number = self._slot_number(bank, slot)
+        fav = self.favourites.get(bank_id, number)
+        parts = [f"  Favourite: {'yes' if slot.favourite else 'no'}"]
+        if fav is not None:
+            rating = int(getattr(fav, "rating", 0) or 0)
+            parts.append(f"  Rating: {rating}/5")
+            tags = str(getattr(fav, "tags", "") or "")
+            if tags:
+                parts.append(f"  Tags: {_literal(tags)}")
+            note = str(getattr(fav, "note", "") or "")
+            if note:
+                parts.append(f"  Note: {_literal(note)}")
+        view = VIEW_LABELS.get(self.view_mode, self.view_mode)
+        parts.append(f"  View: {view}")
+        if self.rating_filter is not None and self.rating_filter.stars > 0:
+            sign = "≥" if self.rating_filter.at_least else "="
+            parts.append(f"  Filter: {sign}{self.rating_filter.stars}★")
+        return "".join(parts)
+
+    def _current_favourite_target(self) -> tuple[Any, _Slot, str, int] | None:
+        """(bank, slot, bank_id, number) for the focused slot, or ``None``."""
+        try:
+            slots = self._filtered_slots()
+        except Exception:
+            return None
         table = self.query_one("#slot-table", DataTable)
         row = table.cursor_row
-        if 0 <= row < len(slots):
-            slots[row].favourite = not slots[row].favourite
-            self._populate_slots()
+        if row is None or not (0 <= row < len(slots)):
+            return None
+        slot = slots[row]
+        bank = self.banks[self.current_bank_index]
+        bank_id = self._favourite_bank_id(bank)
+        number = self._slot_number(bank, slot)
+        return bank, slot, bank_id, number
+
+    def action_toggle_favourite(self) -> None:
+        """``f``: toggle a slot's persistent favourite."""
+        target = self._current_favourite_target()
+        if target is None:
+            return
+        _bank, slot, bank_id, number = target
+        now_fav = self.favourites.toggle(bank_id, number, name=slot.name)
+        slot.favourite = now_fav
+        table = self.query_one("#slot-table", DataTable)
+        row = table.cursor_row
+        self._populate_slots()
+        if row is not None:
             self._update_detail_for_cursor(row)
+        self._set_status(
+            f"{'favourited' if now_fav else 'unfavourited'} "
+            f"{_literal(slot.name)} ({bank_id}:{number:03d})"
+        )
+
+    # US-spelling alias, matching the shared library's naming.
+    action_toggle_favorite = action_toggle_favourite
+
+    def action_edit_rating(self) -> None:
+        """``*``: set a slot's 0-5 rating (persisted; favourites it)."""
+        target = self._current_favourite_target()
+        if target is None:
+            return
+        _bank, slot, bank_id, number = target
+        current = self._slot_rating(bank_id, number)
+
+        def apply(text: str | None) -> None:
+            if text is None:
+                return
+            stripped = text.strip()
+            if not stripped:
+                return
+            try:
+                rating = int(stripped)
+            except ValueError:
+                self._set_status(f"{stripped!r} is not a number; rating is 0-5")
+                return
+            if not 0 <= rating <= 5:
+                self._set_status("rating is 0-5")
+                return
+            self.favourites.set_rating(bank_id, number, rating)
+            slot.favourite = True
+            self._populate_slots()
+            self._update_detail_for_cursor(
+                self.query_one("#slot-table", DataTable).cursor_row
+            )
+            self._set_status(
+                f"rating {rating}/5 for {_literal(slot.name)} ({bank_id}:{number:03d})"
+            )
+
+        self.push_screen(
+            PromptScreen(f"Rating 0-5 for {slot.name}:", str(current)), apply
+        )
+
+    def action_edit_tags(self) -> None:
+        """``t``: edit a slot's comma-separated tags (persisted)."""
+        target = self._current_favourite_target()
+        if target is None:
+            return
+        _bank, slot, bank_id, number = target
+        fav = self.favourites.get(bank_id, number)
+        current = str(getattr(fav, "tags", "") or "")
+
+        def apply(text: str | None) -> None:
+            if text is None:
+                return
+            self.favourites.set_tags(bank_id, number, text)
+            slot.favourite = True
+            self._populate_slots()
+            self._update_detail_for_cursor(
+                self.query_one("#slot-table", DataTable).cursor_row
+            )
+            self._set_status(f"tags for {_literal(slot.name)}: {text.strip()}")
+
+        self.push_screen(
+            PromptScreen(f"Tags (comma-separated) for {slot.name}:", current),
+            apply,
+        )
+
+    def action_edit_note(self) -> None:
+        """``n``: edit a slot's free-text note (persisted)."""
+        target = self._current_favourite_target()
+        if target is None:
+            return
+        _bank, slot, bank_id, number = target
+        fav = self.favourites.get(bank_id, number)
+        current = str(getattr(fav, "note", "") or "")
+
+        def apply(text: str | None) -> None:
+            if text is None:
+                return
+            self.favourites.set_note(bank_id, number, text)
+            slot.favourite = True
+            self._populate_slots()
+            self._update_detail_for_cursor(
+                self.query_one("#slot-table", DataTable).cursor_row
+            )
+            self._set_status(f"note for {_literal(slot.name)} saved")
+
+        self.push_screen(PromptScreen(f"Note for {slot.name}:", current), apply)
+
+    def action_cycle_favourites(self) -> None:
+        """``v``/``F``: cycle all → favourites → non-favourites → all."""
+        index = VIEW_CYCLE.index(self.view_mode) if self.view_mode in VIEW_CYCLE else 0
+        self.view_mode = VIEW_CYCLE[(index + 1) % len(VIEW_CYCLE)]
+        self._populate_slots()
+        self._update_detail()
+        self._set_status(f"view: {VIEW_LABELS.get(self.view_mode, self.view_mode)}")
+
+    # sibling spellings
+    action_cycle_view = action_cycle_favourites
+    action_cycle_favorites = action_cycle_favourites
+    action_cycle_views = action_cycle_favourites
+
+    def action_rating_filter(self) -> None:
+        """``V``: filter slots by star rating via the shared rating dialog."""
+        current = self.rating_filter or RatingFilter(stars=0, at_least=True)
+
+        def apply(result: RatingFilter | None) -> None:
+            if result is None:
+                return
+            self.rating_filter = result
+            self._populate_slots()
+            self._update_detail()
+            if result.stars > 0:
+                sign = "≥" if result.at_least else "="
+                self._set_status(f"rating filter {sign}{result.stars}★")
+            else:
+                self._set_status("rating filter cleared")
+
+        self.push_screen(RatingFilterScreen(current), apply)
 
     def _channel(self) -> int:
         return self.channel
@@ -1520,6 +1822,11 @@ def main(argv: list[str] | None = None) -> int:
         help="probe every bidirectional MIDI port and remember the unit",
     )
     parser.add_argument("--profile", choices=["tg500", "sy85"], default="tg500")
+    parser.add_argument(
+        "--favorites",
+        default=None,
+        help="favourites database path (default: per-platform data directory)",
+    )
     args = parser.parse_args(argv)
     port = args.port
     if args.scan:
@@ -1529,7 +1836,12 @@ def main(argv: list[str] | None = None) -> int:
         port = found
     port = port or config.port()
     demo = args.demo or (port == "")
-    app = Tg500edApp(port=port, demo=demo, profile=args.profile)
+    app = Tg500edApp(
+        port=port,
+        demo=demo,
+        profile=args.profile,
+        favorites_path=args.favorites,
+    )
     app.run()
     return 0
 

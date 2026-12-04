@@ -31,7 +31,12 @@ HELP_TEXT = """tg500ed keys
   enter          select on the unit
   r              reload
   /              search
-  f              favourite
+  f              favourite (persisted)
+  *              rating 0-5
+  t              tags
+  n              note
+  v / F          view: all / favourites / non-favourites
+  V              rating filter
   u              undo last write
   U              undo all writes
   w              arm write gate

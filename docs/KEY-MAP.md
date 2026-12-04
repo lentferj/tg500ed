@@ -20,6 +20,12 @@ this file is regenerated from the code, not hand-edited.
 | k | cursor_up | Move up |
 | Enter | select | Select |
 | f | toggle_favourite | Favourite |
+| * | edit_rating | Rating |
+| t | edit_tags | Tags |
+| n | edit_note | Note |
+| v | cycle_favourites | View |
+| F | cycle_favourites | View |
+| V | rating_filter | Rating filter |
 | u | undo | Undo |
 | w | arm_write | Arm write |
 | r | reload | Reload |

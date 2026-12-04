@@ -34,7 +34,12 @@ async def test_select_demo_refuses_and_sends_nothing() -> None:
 @pytest.mark.asyncio
 async def test_select_sends_exact_bytes() -> None:
     device = FakeDevice()
-    app = Tg500edApp(device=device, demo=False, port="fakeport")  # type: ignore[arg-type]
+    app = Tg500edApp(
+        device=device,  # type: ignore[arg-type]
+        demo=False,
+        port="fakeport",
+        favorites_path=":memory:",
+    )
     async with app.run_test() as pilot:
         await pilot.pause()
         app._set_channel(2)
@@ -69,7 +74,12 @@ async def test_select_sends_exact_bytes() -> None:
 @pytest.mark.asyncio
 async def test_select_drum_maps_to_voice_bank() -> None:
     device = FakeDevice()
-    app = Tg500edApp(device=device, demo=False, port="fakeport")  # type: ignore[arg-type]
+    app = Tg500edApp(
+        device=device,  # type: ignore[arg-type]
+        demo=False,
+        port="fakeport",
+        favorites_path=":memory:",
+    )
     async with app.run_test() as pilot:
         await pilot.pause()
         bank_table = app.query_one("#bank-table", DataTable)
@@ -96,7 +106,12 @@ async def test_select_drum_maps_to_voice_bank() -> None:
 @pytest.mark.asyncio
 async def test_select_channel_change_updates_bytes() -> None:
     device = FakeDevice()
-    app = Tg500edApp(device=device, demo=False, port="fakeport")  # type: ignore[arg-type]
+    app = Tg500edApp(
+        device=device,  # type: ignore[arg-type]
+        demo=False,
+        port="fakeport",
+        favorites_path=":memory:",
+    )
     async with app.run_test() as pilot:
         await pilot.pause()
         app._set_channel(15)
