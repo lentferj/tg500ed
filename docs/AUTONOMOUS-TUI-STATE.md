@@ -1,0 +1,61 @@
+# Autonomous TUI parity state
+
+Resumable checklist for `docs/AUTONOMOUS-TUI-PROMPT.md`.
+Update after every atomic task.
+
+## Current position
+
+- Phase: A — selection, channel and shell
+- Next task: **A1 — MIDI channel state and picker**
+- Last completed: none
+- Gate: last `make check` green at 1252 tests (before this run)
+
+## Tasks
+
+| Task | Status | Model | Commit | Notes |
+|---|---|---|---|---|
+| A1 MIDI channel state and picker | todo | — | — | persisted channel, `[`/`]`/`c`, status |
+| A2 Select focused slot on Enter | todo | — | — | Bank Select + PC via `banks.selection` |
+| A3 Editor screen stack | todo | — | — | reusable read-only screen |
+| A4 Voice common/osc | todo | — | — | |
+| A5 Voice pitch/LFO | todo | — | — | |
+| A6 Voice amp/filter | todo | — | — | |
+| A7 Voice FEG/controllers | todo | — | — | |
+| A8 Effects editor | todo | — | — | measured map/refusal |
+| A9 Performance editor | todo | — | — | |
+| A10 Multi editor | todo | — | — | |
+| A11 Drum editor | todo | — | — | |
+| A12 Setup editor | todo | — | — | |
+| A13 Import file picker/preview | todo | — | — | |
+| A14 Import target mapping/write | todo | — | — | gated |
+| A15 Library browser | todo | — | — | |
+| A16 Library import/capture | todo | — | — | |
+| A17 Library dedupe | todo | — | — | |
+| A18 Library send/preview/audition | todo | — | — | |
+| A19 Backup/restore UI | todo | — | — | |
+| A20 Undo and write gate | todo | — | — | |
+| A21 Favourites DB | todo | — | — | |
+| A22 Search fields/filters | todo | — | — | |
+| A23 Init UI | todo | — | — | |
+| A24 Remote panel | todo | — | — | |
+| A25 Export/send/store UI | todo | — | — | |
+| A26 Review and fixes | todo | — | — | |
+
+## Model ledger
+
+| Task | Model | Result |
+|---|---|---|
+| — | — | — |
+
+## Known constraints
+
+- No hardware writes in this run; read-only smoke only.
+- Use `run_test()` and fake devices.
+- No native Textual `Footer`; use `vinsynlib.ui.hints`.
+- Do not commit `config.toml`, live names, backups or generated maps.
+
+## Review ledger
+
+| Finding | Severity | Status | Fix commit |
+|---|---|---|---|
+| — | — | — | — |
