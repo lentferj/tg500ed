@@ -1182,3 +1182,4 @@ use the ladder, fix the test, or record the gap.
   (aliases for feg/ctrl and numeric shortcuts); both show rows/values;
   read-only unless gate armed. 2 focused tests; `make check` green (1271
   passed, 1 skipped). Commit `2b4d64f`. Status: done.
+- 2026-12-04 — A8: Effects editor. Wired `effects` into the editor stack via `_effects_screen_data`/`_screen_data_for_kind` (page and kind triggers, aliases effects/fx/x); shows measured map or refusal; gate/armed support retained. 4 focused tests; `make check` green. Commit `46b2bab`. Status: done.
