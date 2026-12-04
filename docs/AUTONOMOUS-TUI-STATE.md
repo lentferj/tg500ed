@@ -6,9 +6,9 @@ Update after every atomic task.
 ## Current position
 
 - Phase: A — selection, channel and shell
-- Next task: **A6 — Voice amp/filter pages**
-- Last completed: A5
-- Gate: last `make check` green at 1266 tests (this run)
+- Next task: **A7 — Voice FEG/controllers**
+- Last completed: A6
+- Gate: last `make check` green at 1269 tests (this run)
 
 ## Tasks
 
@@ -19,7 +19,7 @@ Update after every atomic task.
 | A3 Editor screen stack | done | opencode-go/beam-contributor | 4d91146 | reusable read-only screen; 2 tests |
 | A4 Voice common/osc | done | opencode-go/beam-contributor | be5285f | voice_common + voice_osc wired; 4 tests |
 | A5 Voice pitch/LFO | done | opencode-go/beam-contributor | 024a597 | pitch/lfo wired; 2 tests |
-| A6 Voice amp/filter | todo | — | — | |
+| A6 Voice amp/filter | done | opencode-go/beam-contributor | 5a7b459 | amp/amp_filter/filter pages; 3 tests |
 | A7 Voice FEG/controllers | todo | — | — | |
 | A8 Effects editor | todo | — | — | measured map/refusal |
 | A9 Performance editor | todo | — | — | |
@@ -50,6 +50,7 @@ Update after every atomic task.
 | A3 | opencode-go/beam-contributor | done |
 | A4 | opencode-go/beam-contributor | done |
 | A5 | opencode-go/beam-contributor | done |
+| A6 | opencode-go/beam-contributor | done |
 
 ## Known constraints
 

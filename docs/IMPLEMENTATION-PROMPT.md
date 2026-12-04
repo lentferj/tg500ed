@@ -1172,3 +1172,8 @@ use the ladder, fix the test, or record the gap.
   into the editor stack via `_voice_screen_data` page selection (aliases for
   pitch/lfo and numeric shortcuts); both show rows/values. 2 focused tests;
   `make check` green (1266 passed, 1 skipped). Commit `024a597`. Status: done.
+- 2026-12-04 — A6: Voice amp/filter pages. Wired `voice_amp`, `voice_amp_filter`
+  and `voice_filter` into the editor stack via `_voice_screen_data` page
+  selection (aliases for amp/filter and combined amp+filter). All show
+  rows/values; read-only unless gate armed. 3 focused tests; `make check` green.
+  Commit `5a7b459`. Status: done.
