@@ -93,7 +93,7 @@ RUN COMPLETE
 - H04 map: `tg500/data/effects.json` (91 types, 712 logical parameters, 0 empty). First attempt empty due stale baseline/no settle; fxsweep now reads current buffer per parameter, settles 0.15 s, preflights and refuses incomplete maps. Spot checks: types 1, 6, 90 all match; multi-slot rows remain ambiguous for `param_slot`.
 - H06 safety backup: `backups/2026-12-03-autonomous/pre-h05-20261204-001336/` (212 records); voice 000 restored; protect 1.
 - H07 incident: an init-write attempt left voice 000 with its name at bytes 0..8. Voice 000, multi 003 and both edit buffers were restored from H02; the unit then matched H02. H07 is partial/blocked; its script was moved to `/tmp/opencode/h07_pc_switches_init.py` and not committed.
-- H08 final backup: `backups/2026-12-04-autonomous-final5/` (212 records). Every stored record matches H02 by SHA-256; only the volatile multi edit buffer differs. Protect is 1.
+- H08 final backup: `backups/2026-12-04-autonomous-final6/` (212 records, taken after H04). Every stored record matches H02 by SHA-256; only the volatile multi edit buffer differs. Protect is 1.
 
 ## Review ledger
 
