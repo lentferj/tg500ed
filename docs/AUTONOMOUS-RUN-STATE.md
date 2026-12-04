@@ -6,9 +6,10 @@ Update after every atomic task.
 ## Current position
 
 - Phase: RUN COMPLETE. All software cards, D01-D03 and the branch review are done.
-  H04 and H07 remain blocked for supervised bench work; H01/H02/H03/H05/H06/H08/H09 are
-  done. The final gate is green with 1218 tests and 86% overall coverage.
-- Next action: none; supervised H04/H07 bench work remains.
+  H04 is now complete (91 types / 712 parameters / 0 empty slots); H07 remains blocked
+  for supervised bench work. H01/H02/H03/H05/H06/H08/H09 are done. The final gate is
+  green with 1223 tests and 86% overall coverage.
+- Next action: none; supervised H07 bench work remains.
 - Last completed card: branch review (fix commits `2986c08`, `de4af13`, `5640dd8`,
   `8d048d8`)
 
@@ -42,7 +43,7 @@ RUN COMPLETE
 | H01 inventory | done | 0329b2c | orchestrator only; bench facts in RESOLUTION_NOTES.md |
 | H02 app backup | done | 4fbe167 | 212 verified records; matches pre-impl except no-reply drum edit buffer |
 | H03 decode verification | done | e96a5d1 | 215 confirmed params; PC table 128×2, 91 effects, setup bytes verified; offset64/32/128 zero-wire limitation documented |
-| H04 effect sweep | blocked | — | 91 types, 0/712 slots measured; bad map moved to /tmp |
+| H04 effect sweep | done | 9fa0de7 | 91 types, 712 params, 0 empty; types 1/6/90 spot-checked; map `tg500/data/effects.json` |
 | H05 first gated writes | done | d016f7d | voice/perf/multi/setup renamed+toggled, read back, restored from H02; protect off during writes, restored in finally; run log 2081111 |
 | H06 bulk protect round-trip | done | 3e3b61c | voice 000 restored; protect 1 |
 | H07 PC table/switches/init | blocked (partial) | — | PC table read verified; SW1 remote sent; init write caused transient corruption, restored from H02 |
@@ -51,7 +52,7 @@ RUN COMPLETE
 | D01 documentation | done | 063c3c1 | PROTOCOL, STATUS, KEY-MAP, DISCLAIMER, QUALITY_CHECKS, TODO, LICENSE reviewed; gate green |
 | D02 full QA | done | — | make check green; no defects found |
 | D03 final run log | done | ffcd0be | final run log appended; hardware result, backups, coverage, model usage, risks recorded |
-| Branch review | done | 2986c08 | 3 review streams; 41 findings fixed or covered; final gate 1218 tests |
+| Branch review | done | 2986c08 | 3 review streams; 41 findings fixed or covered; final gate 1223 tests |
 
 ## T26b atomic tasks
 
@@ -89,6 +90,7 @@ RUN COMPLETE
 - Bulk protect: on (H01)
 - H05 safety backup: `backups/2026-12-03-autonomous/pre-h05-20261203-235203/` (212 records, checksum-clean)
 - H05 bench finding: bulk-dump writes are silently ignored while bulk protect is on; they require protect off (confirms E1). Protect toggled via parameter change group4/sub0/param6.
+- H04 map: `tg500/data/effects.json` (91 types, 712 logical parameters, 0 empty). First attempt empty due stale baseline/no settle; fxsweep now reads current buffer per parameter, settles 0.15 s, preflights and refuses incomplete maps. Spot checks: types 1, 6, 90 all match; multi-slot rows remain ambiguous for `param_slot`.
 - H06 safety backup: `backups/2026-12-03-autonomous/pre-h05-20261204-001336/` (212 records); voice 000 restored; protect 1.
 - H07 incident: an init-write attempt left voice 000 with its name at bytes 0..8. Voice 000, multi 003 and both edit buffers were restored from H02; the unit then matched H02. H07 is partial/blocked; its script was moved to `/tmp/opencode/h07_pc_switches_init.py` and not committed.
 - H08 final backup: `backups/2026-12-04-autonomous-final5/` (212 records). Every stored record matches H02 by SHA-256; only the volatile multi edit buffer differs. Protect is 1.
@@ -106,5 +108,5 @@ RUN COMPLETE
 | TUI screens at 0% coverage | high | fixed: `tests/test_screens_coverage.py` (16) + flows (27) | 5640dd8/8d048d8 |
 | init variants/regressions untested | high | fixed: kit/key/refusal and backup/bridge/banks tests | 5640dd8 |
 | Tautological TUI tests | medium | strengthened in place + `test_app_nav.py` | 5640dd8 |
-| Stale test counts in docs | medium | updated to 1218 | final docs commit |
+| Stale test counts in docs | medium | updated to 1223 | final docs commit |
 | Remaining low UI coverage | low | accepted: defensive/UI branches, no known defect | — |

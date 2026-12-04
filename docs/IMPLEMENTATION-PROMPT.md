@@ -1061,3 +1061,13 @@ use the ladder, fix the test, or record the gap.
   UI branches, accepted with no known defect. Final gate: **1218 tests**, 86% overall,
   `cli.py` 93%, `app.py` 72%; ruff/format/mypy/vulture/deptry/pip-audit/detect-secrets
   clean. Fix commits `2986c08`, `de4af13`, `5640dd8`, `8d048d8`. Status: done.
+- 2026-12-04 — H04 effect sweep: **DONE**. The first run produced 91 types with
+  0/712 slots. Root cause: one initial baseline was reused for every logical parameter
+  and the buffer was read before the unit applied each change. Fixed `tools/fxsweep.py`
+  to read the current buffer per parameter, settle 0.15 s after each change, preflight a
+  known parameter and refuse to write any map with an empty non-reserved slot. After a
+  TG500 restart into VCE PLAY (INT1 000), the full sweep wrote
+  `tg500/data/effects.json`: 91 types, 712 parameters, **0 empty slots**. Types 1, 6 and
+  90 were spot-checked low/high against the map and match. Multi-slot rows (31, 47, 90)
+  remain ambiguous for `param_slot`. Voice edit buffer restored from H02; stored records
+  still match. Gate green (1223 tests). Commit `9fa0de7`. Status: done.

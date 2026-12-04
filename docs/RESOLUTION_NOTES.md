@@ -138,8 +138,8 @@ comparing decoded values.
   - Drum edit buffer (mt=127, mn=0) — no reply on direct request (same as H02).
   - Whether any voice/performance/multi parameters use the reserved/unknown
     rows in the E2 tables (marked `UNKNOWN` in `params.py`).
-  - Exact mapping of effect parameter slots for all 91 types — requires H04
-    effect sweep to measure. The `effects.json` map is not yet generated.
+  - Exact mapping of effect parameter slots for all 91 types — measured by H04;
+    `tg500/data/effects.json` now holds 91 types and 712 logical parameters.
 
 ### Notable encoding scheme observations
 
@@ -157,15 +157,23 @@ The OFFSET schemes reserve wire value 0; the TG500 firmware never emits it for
 those parameters. The model correctly rejects it rather than returning a
 display value outside the documented range.
 
-## H04 — effect sweep, 2026-12-03/04 — BLOCKED
+## H04 — effect sweep, 2026-12-03/04 — DONE
 
-- The full sweep produced 91 type entries, but **all 712 logical parameters had
-  empty slot lists**. The map was unusable and was moved to
-  `/tmp/opencode/effects-empty-20261203.json`; `tg500/data/effects.json` is not
-  present, so the app refuses with "no measured map".
-- Cause is not yet established. The write path itself works (H05/H06), so the
-  sweep's edit-buffer/parameter-change probing needs a bench investigation
-  before H04 can be retried.
+- First attempt produced 91 type entries but 0/712 slots. Root cause: the sweep
+  reused the initial edit-buffer baseline for every logical parameter, so later
+  parameters inherited earlier slots; it also read before the unit applied the
+  change. The bad map was moved to `/tmp/opencode/effects-empty-20261203.json`.
+- Fixed `tools/fxsweep.py`: read the current buffer before each parameter,
+  `--settle` (default 0.15 s) after every parameter change, a preflight that
+  refuses when no slot responds, and a completeness gate that refuses to write
+  a map with any empty non-reserved parameter.
+- After the TG500 was restarted and put in VCE PLAY (INT1 voice 000), the full
+  sweep wrote `tg500/data/effects.json`: 91 types, 712 logical parameters,
+  **0 empty slots**. Spot checks of types 1, 6 and 90 matched the map for all
+  eight logical parameters using low/high raw probes. Multi-slot rows (types 31,
+  47, 90) were also reproduced and remain ambiguous for `param_slot`.
+- The voice edit buffer was restored from H02 afterwards; voice 000, performance
+  000, multi 000, drum 063 and setup all still match H02.
 
 ## H06 — bulk-protect round-trip, 2026-12-04
 
