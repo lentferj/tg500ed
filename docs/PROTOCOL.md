@@ -117,7 +117,10 @@ Reserved and unknown rows carry no value and are never bound.
 The physical effect block is E2's twelve two-byte slots (24 bytes) that hold the
 eight logical effect parameters; E2 marks the logical-to-physical order "Not in
 order". The mapping is measured per type by `tools/fxsweep.py` through the edit
-buffer and parameter change, and lives in the gitignored `tg500/data/effects.json`.
+buffer and parameter change, and lives in the committed
+`tg500/data/effects.json` with measurement provenance (date, port, profile,
+device number, tool). It is one unit's measurement; re-run H04 if another unit
+or firmware differs.
 `fxsweep` settles after every change, preflights a known parameter, and refuses
 to write a map with an empty non-reserved slot. H04 measured 91 types and 712
 logical parameters with no empty slots.

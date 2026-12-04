@@ -15,8 +15,10 @@ build/
 
 # Names read from the user's own unit or backup. Yamaha's voice, performance,
 # multi, drum and wave names are not ours to redistribute: regenerate the
-# catalogue locally, keep it out of git.
-tg500/data/
+# catalogue and live-name cache are local generated data, kept out of git;
+# the measured effect map is a committed fact table with provenance.
+tg500/data/*
+!tg500/data/effects.json
 
 # Backups of the user's instrument, and raw dumps in general.
 backups/

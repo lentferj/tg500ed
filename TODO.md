@@ -32,6 +32,9 @@ The full plan is `docs/IMPLEMENTATION-PROMPT.md`.
 
 ## Open, general
 
+- **Effect map provenance.** `tg500/data/effects.json` is committed as one
+  TG500's measurement with its date, port, profile and device number. Re-run
+  H04 if another unit or firmware differs; do not present it as universal.
 - **Hardware verification.** The TG500 bench work is orchestrator-only and
   is tracked in the run log; the software cards must stay green when the
   unit is unreachable. Do not claim a hardware pass that did not happen.

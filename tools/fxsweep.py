@@ -279,6 +279,12 @@ def measure(
         "version": 1,
         "measured_utc": datetime.now(UTC).isoformat(timespec="seconds"),
         "port": port,
+        "profile": bridge.profile.name,
+        "device_number": bridge.device_number,
+        "tool": "tools/fxsweep.py",
+        "note": (
+            "Measured on one TG500; re-run H04 if another unit or firmware differs."
+        ),
         "format": target.fmt,
         "group": target.group,
         "subgroup": target.subgroup,

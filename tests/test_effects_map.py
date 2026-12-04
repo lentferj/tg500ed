@@ -136,6 +136,38 @@ def test_load_reads_a_map_from_disk(tmp_path: Path) -> None:
     assert mapping.param_slot(90, 1) == 1
 
 
+def test_committed_map_is_complete_and_has_provenance() -> None:
+    mapping = effects.load_map()
+
+    assert len(mapping.types) == 91
+    assert mapping.path == effects.DEFAULT_MAP_PATH
+    empty = [
+        (type_number, parameter.logical)
+        for type_number, measured in mapping.types.items()
+        for parameter in measured.parameters
+        if not parameter.slots
+    ]
+    assert empty == []
+    assert (
+        sum(
+            1
+            for measured in mapping.types.values()
+            for parameter in measured.parameters
+            if len(parameter.slots) == 2
+        )
+        == 139
+    )
+
+
+def test_committed_map_document_carries_provenance() -> None:
+    document = json.loads(effects.DEFAULT_MAP_PATH.read_text(encoding="utf-8"))
+
+    assert document["profile"] == "tg500"
+    assert document["device_number"] == 15
+    assert document["tool"] == "tools/fxsweep.py"
+    assert document["note"]
+
+
 def test_load_stores_the_default_path_constant() -> None:
     assert effects.DEFAULT_MAP_PATH.parts[-3:] == ("tg500", "data", "effects.json")
 

@@ -1,0 +1,7108 @@
+{
+  "version": 1,
+  "measured_utc": "2026-12-04T07:24:39+00:00",
+  "port": "ESI M4U XT MIDI 4",
+  "format": "0065VC",
+  "group": 2,
+  "subgroup": 0,
+  "effect": 1,
+  "slots_per_effect": 12,
+  "types": {
+    "0": {
+      "number": 0,
+      "name": "Through",
+      "parameters": {}
+    },
+    "1": {
+      "number": 1,
+      "name": "Rev. Hall1",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Density",
+          "range": "0 ~ 4",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 4
+        },
+        "5": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "6": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "7": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "2": {
+      "number": 2,
+      "name": "Rev. Hall2",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 150ms",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 150
+        },
+        "5": {
+          "name": "Rev. Dly [ms]",
+          "range": "0 ~ 100ms",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "6": {
+          "name": "Density",
+          "range": "0 ~ 4",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 4
+        },
+        "7": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "3": {
+      "number": 3,
+      "name": "Rev. Room1",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "5": {
+          "name": "Rev. Dly [ms]",
+          "range": "0 ~ 130ms",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 130
+        },
+        "6": {
+          "name": "Density",
+          "range": "0 ~ 4",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 4
+        },
+        "7": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "4": {
+      "number": 4,
+      "name": "Rev. Room2",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "5": {
+          "name": "Rev. Dly [ms]",
+          "range": "0 ~ 130ms",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 130
+        },
+        "6": {
+          "name": "Density",
+          "range": "0 ~ 4",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 4
+        },
+        "7": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "5": {
+      "number": 5,
+      "name": "Rev. Room3",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "5": {
+          "name": "Rev. Dly [ms]",
+          "range": "0 ~ 130ms",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 130
+        },
+        "6": {
+          "name": "Density",
+          "range": "0 ~ 4",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 4
+        },
+        "7": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "6": {
+      "number": 6,
+      "name": "Rev. Stage1",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 60ms",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 60
+        },
+        "5": {
+          "name": "Rev. Dly [ms]",
+          "range": "0 ~ 30ms",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 30
+        },
+        "6": {
+          "name": "Density",
+          "range": "0 ~ 4",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 4
+        },
+        "7": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "7": {
+      "number": 7,
+      "name": "Rev. Stage2",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 60ms",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 60
+        },
+        "5": {
+          "name": "Rev. Dly [ms]",
+          "range": "0 ~ 30ms",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 30
+        },
+        "6": {
+          "name": "Density",
+          "range": "0 ~ 4",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 4
+        },
+        "7": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "8": {
+      "number": 8,
+      "name": "Rev. Plate",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "5": {
+          "name": "Rev. Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "6": {
+          "name": "Density",
+          "range": "0 ~ 4",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 4
+        },
+        "7": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "9": {
+      "number": 9,
+      "name": "Rev. WhRoom",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Width [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "5": {
+          "name": "Height [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "6": {
+          "name": "Depth [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "7": {
+          "name": "WallVary",
+          "range": "0 ~ 30",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 30
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "10": {
+      "number": 10,
+      "name": "Rev. Tunnel",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Width [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "5": {
+          "name": "Height [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "6": {
+          "name": "Depth [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "7": {
+          "name": "WallVary",
+          "range": "0 ~ 30",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 30
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "11": {
+      "number": 11,
+      "name": "Rev. Canyon",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Width [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "5": {
+          "name": "Height [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "6": {
+          "name": "Depth [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "7": {
+          "name": "WallVary",
+          "range": "0 ~ 30",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 30
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "12": {
+      "number": 12,
+      "name": "Rev. Basmnt",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Width [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "5": {
+          "name": "Height [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "6": {
+          "name": "Depth [m]",
+          "range": "0.5 ~ 23.6m",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 84
+        },
+        "7": {
+          "name": "WallVary",
+          "range": "0 ~ 30",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 30
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "13": {
+      "number": 13,
+      "name": "Early Ref1",
+      "parameters": {
+        "1": {
+          "name": "Type",
+          "range": "Smll, Lrge, Rnd, Rvrs, Plte, Sprg",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 5
+        },
+        "2": {
+          "name": "RoomSize",
+          "range": "0.1 ~ 20.0",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 199
+        },
+        "3": {
+          "name": "Liveness",
+          "range": "0 ~ 10",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "5": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 150ms",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 150
+        },
+        "6": {
+          "name": "FB Dly [ms]",
+          "range": "0 ~ 400ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 400
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "14": {
+      "number": 14,
+      "name": "Early Ref2",
+      "parameters": {
+        "1": {
+          "name": "Type",
+          "range": "Smll, Lrge, Rnd, Rvrs, Plte, Sprg",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 5
+        },
+        "2": {
+          "name": "RoomSize",
+          "range": "0.1 ~ 20.0",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 199
+        },
+        "3": {
+          "name": "Liveness",
+          "range": "0 ~ 10",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "5": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 150ms",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 150
+        },
+        "6": {
+          "name": "FB Dly [ms]",
+          "range": "0 ~ 400ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 400
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "15": {
+      "number": 15,
+      "name": "Gate Rev.",
+      "parameters": {
+        "1": {
+          "name": "Type",
+          "range": "A, B",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 1
+        },
+        "2": {
+          "name": "RoomSize",
+          "range": "0.1 ~ 20.0",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 199
+        },
+        "3": {
+          "name": "Liveness",
+          "range": "0 ~ 10",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "5": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 150ms",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 150
+        },
+        "6": {
+          "name": "FB Dly [ms]",
+          "range": "0 ~ 400ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 400
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "16": {
+      "number": 16,
+      "name": "Revrs Gate",
+      "parameters": {
+        "1": {
+          "name": "Type",
+          "range": "A, B",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 1
+        },
+        "2": {
+          "name": "RoomSize",
+          "range": "0.1 ~ 20.0",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 199
+        },
+        "3": {
+          "name": "Liveness",
+          "range": "0 ~ 10",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "5": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 150ms",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 150
+        },
+        "6": {
+          "name": "FB Dly [ms]",
+          "range": "0 ~ 400ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 400
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "17": {
+      "number": 17,
+      "name": "Dly L, R",
+      "parameters": {
+        "1": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "2": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "3": {
+          "name": "FB1 Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "4": {
+          "name": "FB1 Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "5": {
+          "name": "FB2 Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "6": {
+          "name": "FB2 Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "7": {
+          "name": "FB High",
+          "range": "0.1 ~ 1.0",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 9
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "18": {
+      "number": 18,
+      "name": "Dly L, C, R",
+      "parameters": {
+        "1": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "2": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "3": {
+          "name": "Cntr Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "4": {
+          "name": "FB Sync",
+          "range": "Lch, Rch, Cntr, L, R",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 3
+        },
+        "5": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "6": {
+          "name": "FB High",
+          "range": "0.1 ~ 1.0",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 9
+        },
+        "7": {
+          "name": "HPF [Hz]",
+          "range": "thru, 32 ~ 1000Hz",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 31
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "19": {
+      "number": 19,
+      "name": "St. Echo",
+      "parameters": {
+        "1": {
+          "name": "L IntDly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "2": {
+          "name": "L FB Dly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "3": {
+          "name": "L FBGain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "4": {
+          "name": "R IntDly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "5": {
+          "name": "R FB Dly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "6": {
+          "name": "R FBGain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "7": {
+          "name": "FB High",
+          "range": "0.1 ~ 1.0",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 9
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "20": {
+      "number": 20,
+      "name": "Pit Chnge1",
+      "parameters": {
+        "1": {
+          "name": "1 Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "2": {
+          "name": "1 Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "3": {
+          "name": "1 Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "4": {
+          "name": "2 Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "5": {
+          "name": "2 Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "6": {
+          "name": "2 Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "1/2 Bal. [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "21": {
+      "number": 21,
+      "name": "Pit Chnge2",
+      "parameters": {
+        "1": {
+          "name": "L Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "2": {
+          "name": "L Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "3": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "4": {
+          "name": "L FBGain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "5": {
+          "name": "R Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "6": {
+          "name": "R Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "7": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "8": {
+          "name": "R FBGain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        }
+      }
+    },
+    "22": {
+      "number": 22,
+      "name": "Pit Chnge3",
+      "parameters": {
+        "1": {
+          "name": "1 Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "2": {
+          "name": "1 Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "3": {
+          "name": "2 Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "4": {
+          "name": "2 Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "5": {
+          "name": "3 Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "6": {
+          "name": "3 Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "7": {
+          "name": "Dly Time [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "8": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        }
+      }
+    },
+    "23": {
+      "number": 23,
+      "name": "Aural Exc.",
+      "parameters": {
+        "1": {
+          "name": "HPF [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "2": {
+          "name": "Enhance [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Exc. Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Init Dly [ms]",
+          "range": "0.0 ~ 99.9ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 999
+        }
+      }
+    },
+    "24": {
+      "number": 24,
+      "name": "EG Flanger",
+      "parameters": {
+        "1": {
+          "name": "Atk Time [ms]",
+          "range": "2.0ms ~ 22.0s",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "2": {
+          "name": "Atk Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Rls Time [ms]",
+          "range": "2.0ms ~ 22.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "4": {
+          "name": "EG Targt",
+          "range": "Freq, Dpth",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 1
+        },
+        "5": {
+          "name": "Mod. Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod. Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Mod. Dly [ms]",
+          "range": "0.1 ~ 99.9ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 998
+        },
+        "8": {
+          "name": "Mod. FBG [%]",
+          "range": "0 ~ 99%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 99
+        }
+      }
+    },
+    "25": {
+      "number": 25,
+      "name": "EG Chorus",
+      "parameters": {
+        "1": {
+          "name": "Atk Time [ms]",
+          "range": "2.0ms ~ 22.0s",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "2": {
+          "name": "Atk Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Rls Time [ms]",
+          "range": "2.0ms ~ 22.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "4": {
+          "name": "EG Targt",
+          "range": "Freq, Dpth",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 1
+        },
+        "5": {
+          "name": "Mod. Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "26": {
+      "number": 26,
+      "name": "EG Sympho",
+      "parameters": {
+        "1": {
+          "name": "Atk Time [ms]",
+          "range": "2.0ms ~ 22.0s",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "2": {
+          "name": "Atk Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Rls Time [ms]",
+          "range": "2.0ms ~ 22.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "4": {
+          "name": "EG Targt",
+          "range": "Freq, Dpth",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 1
+        },
+        "5": {
+          "name": "Mod. Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod. Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "27": {
+      "number": 27,
+      "name": "EG Phaser",
+      "parameters": {
+        "1": {
+          "name": "Atk Time [ms]",
+          "range": "2.0ms ~ 22.0s",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "2": {
+          "name": "Atk Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Rls Time [ms]",
+          "range": "2.0ms ~ 22.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "4": {
+          "name": "EG Targt",
+          "range": "Freq, Dpth",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 1
+        },
+        "5": {
+          "name": "Mod. Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod. Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Mod. Dly [ms]",
+          "range": "0.1 ~ 5.0ms",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 49
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "28": {
+      "number": 28,
+      "name": "Rotary SP.",
+      "parameters": {
+        "1": {
+          "name": "Mid. Spd [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "TrnsTime [ms]",
+          "range": "2.0ms ~ 22.0s",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "4": {
+          "name": "Spd Diff [Hz]",
+          "range": "0.05 ~ 5.80Hz",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 115
+        },
+        "5": {
+          "name": "L/M/H Sw",
+          "range": "Low, Mid, High",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 2
+        },
+        "6": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "7": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "29": {
+      "number": 29,
+      "name": "Ring Mod.",
+      "parameters": {
+        "1": {
+          "name": "WaveType",
+          "range": "tri, dwn, up, squ, sin",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 4
+        },
+        "2": {
+          "name": "WaveFreq [Hz]",
+          "range": "1 ~ 180Hz",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 179
+        },
+        "3": {
+          "name": "PM Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "4": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "5": {
+          "name": "AM Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "30": {
+      "number": 30,
+      "name": "D.Flt (Wah)",
+      "parameters": {
+        "1": {
+          "name": "Flt Freq [kHz]",
+          "range": "315Hz ~ 14.0kHz",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 29
+        },
+        "2": {
+          "name": "Flt1 Q",
+          "range": "1.0 ~ 5.0",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 3
+        },
+        "3": {
+          "name": "Flt1Gain [dB]",
+          "range": "0 ~ +12dB",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 2
+        },
+        "4": {
+          "name": "Flt2 Q",
+          "range": "0.1 ~ 0.7",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 3
+        },
+        "5": {
+          "name": "Wah Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "6": {
+          "name": "FB Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Dly Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "31": {
+      "number": 31,
+      "name": "Dly → Rev",
+      "parameters": {
+        "1": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 400ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 400
+        },
+        "2": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 400ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 400
+        },
+        "3": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "4": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "5": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "6": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "32": {
+      "number": 32,
+      "name": "Echo → Rev",
+      "parameters": {
+        "1": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "2": {
+          "name": "L FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "3": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "4": {
+          "name": "R FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "33": {
+      "number": 33,
+      "name": "Flg → Rev",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 30.0ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 299
+        },
+        "4": {
+          "name": "Mod.FBG [%]",
+          "range": "0 ~ 99%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 99
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "34": {
+      "number": 34,
+      "name": "Cho → Rev",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "5": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "6": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "7": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "35": {
+      "number": 35,
+      "name": "Sym → Rev",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "4": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "5": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "6": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "7": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "36": {
+      "number": 36,
+      "name": "Pha → Rev",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 5.0ms",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 49
+        },
+        "4": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "5": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "6": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "7": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "37": {
+      "number": 37,
+      "name": "Pit → Rev",
+      "parameters": {
+        "1": {
+          "name": "L Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "2": {
+          "name": "L Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "3": {
+          "name": "R Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "4": {
+          "name": "R Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "38": {
+      "number": 38,
+      "name": "Exc → Rev",
+      "parameters": {
+        "1": {
+          "name": "HPF [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "2": {
+          "name": "Enhance [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Exc.Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "5": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "6": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "7": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "39": {
+      "number": 39,
+      "name": "Dist → Rev",
+      "parameters": {
+        "1": {
+          "name": "Dist.Level [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "2": {
+          "name": "Mid.Freq [kHz]",
+          "range": "315Hz ~ 6.3kHz",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Mid.Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "4": {
+          "name": "Tre.Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "40": {
+      "number": 40,
+      "name": "Pan → Rev",
+      "parameters": {
+        "1": {
+          "name": "Type",
+          "range": "L→R, R→L, L<>R",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 2
+        },
+        "2": {
+          "name": "Speed",
+          "range": "1 ~ 52",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "3": {
+          "name": "Fade In [%]",
+          "range": "-100 ~ +100%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "4": {
+          "name": "L/R Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "41": {
+      "number": 41,
+      "name": "Flg → Dly",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 30.0ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 299
+        },
+        "4": {
+          "name": "Mod.FBG [%]",
+          "range": "0 ~ 99%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 99
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Dly Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "42": {
+      "number": 42,
+      "name": "Cho → Dly",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Dly Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "43": {
+      "number": 43,
+      "name": "Sym → Dly",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Dly Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "44": {
+      "number": 44,
+      "name": "Pha → Dly",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 5.0ms",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 49
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Dly Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "45": {
+      "number": 45,
+      "name": "Pit → Dly",
+      "parameters": {
+        "1": {
+          "name": "L Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "2": {
+          "name": "L Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "3": {
+          "name": "R Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "4": {
+          "name": "R Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Dly Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "46": {
+      "number": 46,
+      "name": "Exc → Dly",
+      "parameters": {
+        "1": {
+          "name": "HPF [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "2": {
+          "name": "Enhance [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Exc.Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Init Dly [ms]",
+          "range": "0.0 ~ 80.0ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 800
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Dly Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "47": {
+      "number": 47,
+      "name": "Dist → Dly",
+      "parameters": {
+        "1": {
+          "name": "Dist.Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "2": {
+          "name": "Mid.Freq [kHz]",
+          "range": "315Hz ~ 6.3kHz",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Mid.Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "4": {
+          "name": "Tre.Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Dly Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "48": {
+      "number": 48,
+      "name": "Pan → Dly",
+      "parameters": {
+        "1": {
+          "name": "Type",
+          "range": "L→R, R→L, L<>R",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 2
+        },
+        "2": {
+          "name": "Speed",
+          "range": "1 ~ 52",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "3": {
+          "name": "Fade In [%]",
+          "range": "-100 ~ +100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "4": {
+          "name": "L/R Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Dly Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "49": {
+      "number": 49,
+      "name": "Dist → Echo",
+      "parameters": {
+        "1": {
+          "name": "Dist.Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "2": {
+          "name": "Mid.Freq [kHz]",
+          "range": "315Hz ~ 6.3kHz",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Mid.Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "4": {
+          "name": "Tre.Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Echo Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "50": {
+      "number": 50,
+      "name": "EQ → Rev1",
+      "parameters": {
+        "1": {
+          "name": "Low Freq [kHz]",
+          "range": "32Hz ~ 2.0kHz",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 18
+        },
+        "2": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "3": {
+          "name": "Hi Freq [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "51": {
+      "number": 51,
+      "name": "EQ → Rev2",
+      "parameters": {
+        "1": {
+          "name": "Low Freq [kHz]",
+          "range": "32Hz ~ 2.0kHz",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 18
+        },
+        "2": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "3": {
+          "name": "Hi Freq [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 250ms",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 250
+        },
+        "8": {
+          "name": "Rev Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "52": {
+      "number": 52,
+      "name": "EQ → ER",
+      "parameters": {
+        "1": {
+          "name": "Low Freq [kHz]",
+          "range": "32Hz ~ 2.0kHz",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 18
+        },
+        "2": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "3": {
+          "name": "Hi Freq [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Type",
+          "range": "Smll, Lrge, Rnd, Rvrs, Plte, Sprg",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 5
+        },
+        "6": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "8": {
+          "name": "ER Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "53": {
+      "number": 53,
+      "name": "EQ → Dly",
+      "parameters": {
+        "1": {
+          "name": "Low Freq [kHz]",
+          "range": "32Hz ~ 2.0kHz",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 18
+        },
+        "2": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "3": {
+          "name": "Hi Freq [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Dly Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "54": {
+      "number": 54,
+      "name": "EQ → Echo",
+      "parameters": {
+        "1": {
+          "name": "Low Freq [kHz]",
+          "range": "32Hz ~ 2.0kHz",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 18
+        },
+        "2": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "3": {
+          "name": "Hi Freq [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Echo Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "55": {
+      "number": 55,
+      "name": "EQ → Flg",
+      "parameters": {
+        "1": {
+          "name": "Low Freq [kHz]",
+          "range": "32Hz ~ 2.0kHz",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 18
+        },
+        "2": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "3": {
+          "name": "Hi Freq [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod. Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Mod.FBG [%]",
+          "range": "0 ~ 99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 99
+        },
+        "8": {
+          "name": "Flg Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "56": {
+      "number": 56,
+      "name": "EQ → Cho",
+      "parameters": {
+        "1": {
+          "name": "Low Freq [kHz]",
+          "range": "32Hz ~ 2.0kHz",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 18
+        },
+        "2": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "3": {
+          "name": "Hi Freq [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "Cho Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "57": {
+      "number": 57,
+      "name": "EQ → Sym",
+      "parameters": {
+        "1": {
+          "name": "Low Freq [kHz]",
+          "range": "32Hz ~ 2.0kHz",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 18
+        },
+        "2": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "3": {
+          "name": "Hi Freq [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "8": {
+          "name": "Sym Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "58": {
+      "number": 58,
+      "name": "EQ → Pha",
+      "parameters": {
+        "1": {
+          "name": "Low Freq [kHz]",
+          "range": "32Hz ~ 2.0kHz",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 18
+        },
+        "2": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "3": {
+          "name": "Hi Freq [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 5.0ms",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 49
+        },
+        "8": {
+          "name": "Pha Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "59": {
+      "number": 59,
+      "name": "EQ → Pit",
+      "parameters": {
+        "1": {
+          "name": "Low Freq [kHz]",
+          "range": "32Hz ~ 2.0kHz",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 18
+        },
+        "2": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "3": {
+          "name": "Hi Freq [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Fine",
+          "range": "-999 ~ +999",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 1998
+        },
+        "6": {
+          "name": "R Fine",
+          "range": "-999 ~ +999",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 1998
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "8": {
+          "name": "Pit Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "60": {
+      "number": 60,
+      "name": "EQ → Pan",
+      "parameters": {
+        "1": {
+          "name": "Low Freq [kHz]",
+          "range": "32Hz ~ 2.0kHz",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 18
+        },
+        "2": {
+          "name": "Low Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "3": {
+          "name": "Hi Freq [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Type",
+          "range": "L→R, R→L, L<>R",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 2
+        },
+        "6": {
+          "name": "Speed",
+          "range": "1 ~ 52",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "7": {
+          "name": "Fade In [%]",
+          "range": "-100 ~ +100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "8": {
+          "name": "L/R Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        }
+      }
+    },
+    "61": {
+      "number": 61,
+      "name": "Hall & Plate",
+      "parameters": {
+        "1": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "2": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "4": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "62": {
+      "number": 62,
+      "name": "Echo & Rev",
+      "parameters": {
+        "1": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "2": {
+          "name": "L FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "3": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "4": {
+          "name": "R FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "63": {
+      "number": 63,
+      "name": "Flg & Rev",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 30.0ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 299
+        },
+        "4": {
+          "name": "Mod.FBG [%]",
+          "range": "0 ~ 99%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 99
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "64": {
+      "number": 64,
+      "name": "Cho & Rev",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "65": {
+      "number": 65,
+      "name": "Sym & Rev",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "66": {
+      "number": 66,
+      "name": "Pha & Rev",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 5.0ms",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 49
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "67": {
+      "number": 67,
+      "name": "Pit & Rev",
+      "parameters": {
+        "1": {
+          "name": "L Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "2": {
+          "name": "L Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "3": {
+          "name": "R Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "4": {
+          "name": "R Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "68": {
+      "number": 68,
+      "name": "Exc & Rev",
+      "parameters": {
+        "1": {
+          "name": "HPF [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "2": {
+          "name": "Enhance [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Exc Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Init Dly [ms]",
+          "range": "0.0 ~ 50.0ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 500
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "69": {
+      "number": 69,
+      "name": "Dist & Rev",
+      "parameters": {
+        "1": {
+          "name": "Dist.Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "2": {
+          "name": "Mid.Freq [kHz]",
+          "range": "315Hz ~ 6.3kHz",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Mid.Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "4": {
+          "name": "Tre.Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 200ms",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "70": {
+      "number": 70,
+      "name": "Pan & Rev",
+      "parameters": {
+        "1": {
+          "name": "Type",
+          "range": "L→R, R→L, L<>R",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 2
+        },
+        "2": {
+          "name": "Speed",
+          "range": "1 ~ 52",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "3": {
+          "name": "Fade In [%]",
+          "range": "-100 ~ +100%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "4": {
+          "name": "L/R Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "5": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "6": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 150ms",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 150
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "71": {
+      "number": 71,
+      "name": "Dly & Rev",
+      "parameters": {
+        "1": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 400ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 400
+        },
+        "2": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 400ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 400
+        },
+        "3": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "4": {
+          "name": "Rev.Time [s]",
+          "range": "0.3 ~ 30.0s",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 69
+        },
+        "5": {
+          "name": "High",
+          "range": "0.1 ~ 1.5",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "6": {
+          "name": "Dffusion",
+          "range": "0 ~ 10",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 10
+        },
+        "7": {
+          "name": "ER/Rev [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "LPF [kHz]",
+          "range": "1.0 ~ 16.0kHz, thru",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 25
+        }
+      }
+    },
+    "72": {
+      "number": 72,
+      "name": "Dly & Dly",
+      "parameters": {
+        "1": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "2": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "3": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "4": {
+          "name": "Hi Gain [%]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 340ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 340
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "73": {
+      "number": 73,
+      "name": "Flg & Dly",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [ms]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 30.0ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 299
+        },
+        "4": {
+          "name": "Mod.FBG [%]",
+          "range": "0 ~ 99%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 99
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "74": {
+      "number": 74,
+      "name": "Cho & Dly",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "75": {
+      "number": 75,
+      "name": "Sym & Dly",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "76": {
+      "number": 76,
+      "name": "Pha & Dly",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 5.0ms",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 49
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "77": {
+      "number": 77,
+      "name": "Pit & Dly",
+      "parameters": {
+        "1": {
+          "name": "L Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "2": {
+          "name": "L Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "3": {
+          "name": "R Pitch",
+          "range": "-24 ~ +24",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 48
+        },
+        "4": {
+          "name": "R Fine",
+          "range": "-100 ~ +100",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "78": {
+      "number": 78,
+      "name": "Exc & Dly",
+      "parameters": {
+        "1": {
+          "name": "HPF [kHz]",
+          "range": "500Hz ~ 16.0kHz",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 15
+        },
+        "2": {
+          "name": "Enhance [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Exc.Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Init Dly [ms]",
+          "range": "0.0 ~ 80.0ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 800
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 600ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 600
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "79": {
+      "number": 79,
+      "name": "Dist & Dly",
+      "parameters": {
+        "1": {
+          "name": "Dist.Lvl [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "2": {
+          "name": "Mid.Freq [kHz]",
+          "range": "315Hz ~ 6.3kHz",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 14
+        },
+        "3": {
+          "name": "Mid.Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "4": {
+          "name": "Tre.Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "80": {
+      "number": 80,
+      "name": "Pan & Dly",
+      "parameters": {
+        "1": {
+          "name": "Type",
+          "range": "L→R, R→L, L<>R",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 2
+        },
+        "2": {
+          "name": "Speed",
+          "range": "1 ~ 52",
+          "slots": [
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 51
+        },
+        "3": {
+          "name": "Fade In [%]",
+          "range": "-100 ~ +100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 200
+        },
+        "4": {
+          "name": "L/R Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "5": {
+          "name": "L Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "6": {
+          "name": "R Dly [ms]",
+          "range": "0 ~ 680ms",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 680
+        },
+        "7": {
+          "name": "FB Gain [%]",
+          "range": "-99 ~ +99%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 198
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "81": {
+      "number": 81,
+      "name": "Flg & Flg",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 99.9ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 998
+        },
+        "4": {
+          "name": "Mod.FBG [%]",
+          "range": "0 ~ 99%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 99
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 99.9ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 998
+        },
+        "8": {
+          "name": "Mod.FBG [%]",
+          "range": "0 ~ 99%",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 99
+        }
+      }
+    },
+    "82": {
+      "number": 82,
+      "name": "Flg & Cho",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 99.9ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 998
+        },
+        "4": {
+          "name": "Mod.FBG [%]",
+          "range": "0 ~ 99%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 99
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "83": {
+      "number": 83,
+      "name": "Flg & Sym",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 99.9ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 998
+        },
+        "4": {
+          "name": "Mod.FBG [%]",
+          "range": "0 ~ 99%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 99
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "84": {
+      "number": 84,
+      "name": "Flg & Pha",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 99.9ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 998
+        },
+        "4": {
+          "name": "Mod.FBG [%]",
+          "range": "0 ~ 99%",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 99
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 5.0ms",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 49
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "85": {
+      "number": 85,
+      "name": "Cho & Cho",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "86": {
+      "number": 86,
+      "name": "Cho & Sym",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "87": {
+      "number": 87,
+      "name": "Cho & Pha",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "PM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "AM Depth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 5.0ms",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 49
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "88": {
+      "number": 88,
+      "name": "Sym & Sym",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            7,
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "89": {
+      "number": 89,
+      "name": "Sym & Pha",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Init Dly [ms]",
+          "range": "0 ~ 300ms",
+          "slots": [
+            3,
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 300
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 5.0ms",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 49
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    },
+    "90": {
+      "number": 90,
+      "name": "Pha & Pha",
+      "parameters": {
+        "1": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            1,
+            2
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "2": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            9
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "3": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 5.0ms",
+          "slots": [
+            4
+          ],
+          "raw_min": 0,
+          "raw_max": 49
+        },
+        "4": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            10
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        },
+        "5": {
+          "name": "Mod.Freq [Hz]",
+          "range": "0.1 ~ 40.0Hz",
+          "slots": [
+            5,
+            6
+          ],
+          "raw_min": 0,
+          "raw_max": 399
+        },
+        "6": {
+          "name": "Mod.Dpth [%]",
+          "range": "0 ~ 100%",
+          "slots": [
+            11
+          ],
+          "raw_min": 0,
+          "raw_max": 100
+        },
+        "7": {
+          "name": "Mod.Dly [ms]",
+          "range": "0.1 ~ 5.0ms",
+          "slots": [
+            8
+          ],
+          "raw_min": 0,
+          "raw_max": 49
+        },
+        "8": {
+          "name": "Hi Gain [dB]",
+          "range": "-12 ~ +12dB",
+          "slots": [
+            12
+          ],
+          "raw_min": 0,
+          "raw_max": 12
+        }
+      }
+    }
+  },
+  "profile": "tg500",
+  "device_number": 15,
+  "tool": "tools/fxsweep.py",
+  "note": "Measured on one TG500; re-run H04 if another unit or firmware differs."
+}

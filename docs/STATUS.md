@@ -20,6 +20,9 @@ effort, read-only and unverified.
   hardware was used.
 - The opt-in read-only hardware suite (`tests/test_hardware.py`, 6 tests) passes
   with `TG500ED_HARDWARE=1 make hardware-test`; normal `make check` skips it.
+- The measured effect map is committed at `tg500/data/effects.json` with
+  provenance (`measured_utc`, port, profile, device number, tool). It is one
+  TG500's measurement; re-run H04 if another unit or firmware differs.
 - Documentation card D01, full QA D02, the final run log D03 and the
   branch review are complete. Review fixes cover SY85 write refusal, the
   backup skipped-record manifest, the bridge real-time-byte frame split,
@@ -48,6 +51,8 @@ for resumption.
 - H04 measured 139 two-slot effect parameters. `fx`/`set-fx` now read and write
   them as a 16-bit big-endian pair; `param_slot` still refuses them for callers
   that require exactly one slot, by design.
+- The committed map is one unit's measurement, not a universal claim; the
+  provenance note says so.
 - Setup/init/restore writes require bulk protect to be off. The new
   `protect status|off|on` command can read/toggle it; restore it after the write
   window. The hardware tools already do this in a `finally`.
