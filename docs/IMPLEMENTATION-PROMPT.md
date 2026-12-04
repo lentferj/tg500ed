@@ -1087,7 +1087,7 @@ use the ladder, fix the test, or record the gap.
   H02; only the voice and multi edit buffers differ. `backups/2026-12-04-autonomous-final9/`
   has 208 records with 5 read timeouts, so the full read comparison is authoritative.
   Bulk protect is 1.
-- 2026-12-04 — Hardware test suite: added read-only `tests/test_hardware.py` (5 tests)
+- 2026-12-04 — Hardware test suite: added read-only `tests/test_hardware.py` (6 tests)
   for profile detection, setup/key records against H02, PC-table shape and effect-map
-  completeness. `TG500ED_HARDWARE=1 make hardware-test` passes 5/5; `make check` skips
+  completeness. `TG500ED_HARDWARE=1 make hardware-test` passes 6/6; `make check` skips
   the module. Commit `46d96dc`.

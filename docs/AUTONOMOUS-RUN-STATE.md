@@ -10,9 +10,9 @@ Update after every atomic task.
   all 12 switches and one init record of each kind, restoring everything. H08's post-H07
   read comparison found every stored record matches H02; only the two volatile edit
   buffers differ. The final gate is green with 1223 tests + 1 skipped hardware module,
-  86% overall coverage. `make hardware-test` passes 5/5.
+  86% overall coverage. `make hardware-test` passes 6/6.
 - Next action: none. Optional follow-ups are listed below.
-- Last completed card: H07/H08 hardware close-out (hardware suite commit `46d96dc`)
+- Last completed card: H07/H08 hardware close-out (hardware suite commit `f900720`)
 
 RUN COMPLETE
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
@@ -47,8 +47,8 @@ RUN COMPLETE
 | H04 effect sweep | done | 9fa0de7 | 91 types, 712 params, 0 empty; types 1/6/90 spot-checked; map `tg500/data/effects.json` |
 | H05 first gated writes | done | d016f7d | voice/perf/multi/setup renamed+toggled, read back, restored from H02; protect off during writes, restored in finally; run log 2081111 |
 | H06 bulk protect round-trip | done | 3e3b61c | voice 000 restored; protect 1 |
-| H07 PC table/switches/init | done | 46d96dc | PC entry write/read/restore; init voice/perf/multi/drum write/restore; all 12 switches with EXIT; stored state matches H02 |
-| H08 final regression | done | 46d96dc | post-H07: 210/210 readable stored records match H02; voice+multi edit buffers drift; backup final9 had 5 read timeouts |
+| H07 PC table/switches/init | done | f900720 | PC entry write/read/restore; init voice/perf/multi/drum write/restore; all 12 switches with EXIT; stored state matches H02 |
+| H08 final regression | done | f900720 | post-H07: 210/210 readable stored records match H02; voice+multi edit buffers drift; backup final9 had 5 read timeouts |
 | H09 SY85 | done | b1d7707 | offline; differences documented in RESOLUTION_NOTES.md H09; profile stays read-only/unverified |
 | D01 documentation | done | 063c3c1 | PROTOCOL, STATUS, KEY-MAP, DISCLAIMER, QUALITY_CHECKS, TODO, LICENSE reviewed; gate green |
 | D02 full QA | done | — | make check green; no defects found |
@@ -95,7 +95,7 @@ RUN COMPLETE
 - H06 safety backup: `backups/2026-12-03-autonomous/pre-h05-20261204-001336/` (212 records); voice 000 restored; protect 1.
 - H07 final: PC entry 127 written from bank 3/program 63 to 0/0 through the gated setup write, read back, then setup restored byte-identically. Init voice 000, performance 000, multi 000 and drum 063 were written, read back, and restored. All 12 switches were pressed/released with EXIT after each; stored records still match H02. The earlier corrupted voice 000 was restored and re-verified.
 - H08 final: full resilient read comparison after H07 found 210/210 readable stored records match H02; only the voice and multi edit buffers differ (volatile). `backups/2026-12-04-autonomous-final9/` has 208 records with 5 read timeouts, so the read comparison is the authoritative pass. Protect is 1.
-- Hardware test suite: `tests/test_hardware.py` (5 read-only tests) runs with `TG500ED_HARDWARE=1 make hardware-test`; normal `make check` skips it.
+- Hardware test suite: `tests/test_hardware.py` (6 read-only tests) runs with `TG500ED_HARDWARE=1 make hardware-test`; normal `make check` skips it.
 
 ## Review ledger
 

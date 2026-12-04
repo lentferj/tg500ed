@@ -18,7 +18,7 @@ effort, read-only and unverified.
   read comparison found all readable stored records match H02, with only the
   volatile edit buffers differing. H09 (SY85) is documented offline; no SY85
   hardware was used.
-- The opt-in read-only hardware suite (`tests/test_hardware.py`, 5 tests) passes
+- The opt-in read-only hardware suite (`tests/test_hardware.py`, 6 tests) passes
   with `TG500ED_HARDWARE=1 make hardware-test`; normal `make check` skips it.
 - Documentation card D01, full QA D02, the final run log D03 and the
   branch review are complete. Review fixes cover SY85 write refusal, the
