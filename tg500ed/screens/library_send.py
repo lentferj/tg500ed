@@ -193,7 +193,431 @@ AuditionPage = LibrarySendScreen
 LibraryPrelisten = LibrarySendScreen
 PrelistenScreen = LibrarySendScreen
 
+
+# --- A18: library send / preview / audition ----------------------------------
+#
+# The dataclass holder above keeps its safe no-op surface.  The classes below
+# are the *real* device adapters handed to ``vinsynlib.ui.library.LibraryScreen``
+# as ``send_handler`` / ``previewer`` (and a write-gate shim).  The shared
+# library owns list/search/rate/tag/note; these adapters own the TG500 wire
+# path, and every write goes through ``SessionGate`` + ``WriteSession`` with a
+# full safety backup first, read-back, and a kept undo inverse.  A locked gate
+# sends nothing.  No MIDI port is opened here; a demo/no-port app refuses.
+
+#: A short phrase for audition: a C-major arpeggio, a few semitones up.
+_AUDITION_PHRASE: tuple[int, ...] = (60, 64, 67, 72)
+_AUDITION_VELOCITY = 96
+
+# Memory type for the (non-store) edit buffer, per TG500E2.
+_EDIT_BUFFER_MT = 127
+
+
+def _kind_fmt() -> dict[str, str]:
+    from tg500 import dumps
+
+    return {
+        dumps.VOICE: dumps.FMT_VOICE,
+        dumps.DRUM: dumps.FMT_DRUM,
+        dumps.PERFORMANCE: dumps.FMT_PERF,
+        dumps.MULTI: dumps.FMT_MULTI,
+    }
+
+
+def _is_demo(app: Any) -> bool:
+    """True when no real MIDI port backs this app; nothing may be sent."""
+    if getattr(app, "demo", False):
+        return True
+    if not getattr(app, "port", ""):
+        return True
+    device = getattr(app, "device", None)
+    if device is None:
+        return True
+    try:
+        from tg500ed.demo import DemoDevice
+
+        if isinstance(device, DemoDevice):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _gate(app: Any) -> Any:
+    """The app's shared :class:`tg500.undo.SessionGate`, or ``None``."""
+    gate = getattr(app, "gate", None)
+    try:
+        from tg500.undo import SessionGate
+
+        if isinstance(gate, SessionGate):
+            return gate
+    except Exception:
+        pass
+    return None
+
+
+def _gate_refusal(app: Any) -> str | None:
+    """A refusal sentence when the shared write gate is not armed, else None."""
+    if _is_demo(app):
+        return "no real MIDI port; nothing sent"
+    gate = _gate(app)
+    if gate is None:
+        return "write gate is locked; press w to arm it"
+    if not bool(getattr(gate, "armed", False)):
+        return "write gate is locked; press w to arm it"
+    device = getattr(app, "device", None)
+    profile = getattr(device, "profile", None)
+    if profile is not None and not bool(getattr(profile, "writes_allowed", True)):
+        return "writes are disabled for this profile"
+    return None
+
+
+def _attach_gate(device: Any, gate: Any) -> None:
+    """Point the device at the armed gate, best effort."""
+    if gate is None:
+        return
+    try:
+        device.gate = gate
+    except Exception:
+        pass
+
+
+def _audition(
+    device: Any, channel: int, notes: tuple[int, ...] = _AUDITION_PHRASE
+) -> None:
+    """Send a short phrase (note on/off) then all-notes-off on ``channel``.
+
+    A mid-phrase failure cannot leave a note hanging: note-offs and CC 123
+    all-notes-off are sent in a ``finally``.  Nothing here writes a stored
+    slot; it only drives sound output.
+    """
+    ch = int(channel) & 0x0F
+    note_on = 0x90 | ch
+    note_off = 0x80 | ch
+    all_off = 0xB0 | ch
+    try:
+        for note in notes:
+            device.send(bytes((note_on, note & 0x7F, _AUDITION_VELOCITY)))
+            device.send(bytes((note_off, note & 0x7F, 0)))
+    finally:
+        try:
+            device.send(bytes((all_off, 123, 0)))
+        except Exception:
+            pass
+
+
+def _writable_target(app: Any, kind: str) -> Any:
+    """First writable, present stored bank of ``kind`` in the profile, or None."""
+    profile = getattr(getattr(app, "device", None), "profile", None)
+    if profile is None:
+        profile = getattr(app, "profile_obj", None)
+    if profile is None:
+        return None
+    if not bool(getattr(profile, "writes_allowed", True)):
+        return None
+    for bank in getattr(profile, "banks", ()) or ():
+        if str(getattr(bank, "kind", "")) != kind:
+            continue
+        if getattr(bank, "rom", False):
+            continue
+        if not getattr(bank, "present", True):
+            continue
+        if not getattr(bank, "writable", False):
+            continue
+        if getattr(bank, "memory_type", None) is None:
+            continue
+        return bank
+    return None
+
+
+class AppWriteGate:
+    """Adapt the app's shared ``SessionGate`` to vinsynlib's gate protocol.
+
+    vinsynlib's ``_write_gate_refusal`` calls ``check()`` with no argument and
+    reads ``armed``; its ``w`` key calls ``toggle()``.  tg500's
+    :class:`~tg500.undo.SessionGate` spells neither that way (``check`` needs
+    an action and *raises*, arming needs a backup), so this shim translates.
+    A missing or locked gate fails closed.  Nothing here opens a MIDI port.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+
+    @property
+    def armed(self) -> bool:
+        gate = _gate(self._app)
+        return bool(gate is not None and getattr(gate, "armed", False))
+
+    def check(self, *_args: Any, **_kwargs: Any) -> str | None:
+        if not self.armed:
+            return "write gate is locked; press w to arm it"
+        return None
+
+    def refuse(self, _action: str = "") -> str:
+        return "write gate is locked; press w to arm it"
+
+    def describe(self) -> str:
+        return "write gate ARMED" if self.armed else "write gate locked"
+
+    def toggle(self) -> bool:
+        """Arm a locked gate (with a safety backup) or disarm an armed one."""
+        gate = _gate(self._app)
+        if gate is not None and getattr(gate, "armed", False):
+            try:
+                gate.disarm()
+            except Exception:
+                pass
+            return False
+        arm = getattr(self._app, "action_arm_write", None)
+        if callable(arm):
+            try:
+                arm()
+            except Exception:
+                pass
+        return self.armed
+
+
+# Aliases.
+WriteGateShim = AppWriteGate
+AppGateAdapter = AppWriteGate
+
+
+class Tg500LibraryPreviewer:
+    """vinsynlib ``Previewer`` over the TG500 edit buffer.
+
+    :meth:`preview` loads one record into the (non-store) edit buffer, reads
+    it back, and classifies: byte-for-byte agreement is ``PREVIEW_VERIFIED``;
+    a differing read-back is ``PREVIEW_MISMATCH`` (first differing offset
+    named); a failed exchange is ``PREVIEW_FAILED``; a locked gate, a
+    demo/no-port app or an unsupported kind is ``PREVIEW_REFUSED``.  Nothing
+    is stored.  When the shared screen's auto-play is on and the load
+    verified, a short phrase is auditioned and ``played`` says honestly
+    whether it happened.
+    """
+
+    def __init__(
+        self, app: Any, *, autoplay: Any = None, channel: int | None = None
+    ) -> None:
+        self._app = app
+        self._autoplay = autoplay
+        self._channel = channel
+
+    def _autoplay_on(self) -> bool:
+        if callable(self._autoplay):
+            try:
+                return bool(self._autoplay())
+            except Exception:
+                return False
+        screen = getattr(self._app, "screen", None)
+        return bool(getattr(screen, "_auto_play", False))
+
+    def _audition_channel(self) -> int:
+        if self._channel is not None:
+            return int(self._channel)
+        try:
+            return int(getattr(self._app, "channel", 0))
+        except Exception:
+            return 0
+
+    def preview(self, record: bytes, kind: str):  # noqa: C901, PLR0911, PLR0912
+        """Load ``record`` into the edit buffer, read back, classify, audition."""
+        from tg500 import dumps, messages
+        from vinsynlib.ui.library import (
+            PREVIEW_FAILED,
+            PREVIEW_MISMATCH,
+            PREVIEW_REFUSED,
+            PREVIEW_VERIFIED,
+            PreviewResult,
+        )
+
+        app = self._app
+        data = bytes(record)
+        kind = str(kind or "")
+
+        refusal = _gate_refusal(app)
+        if refusal is not None:
+            return PreviewResult(PREVIEW_REFUSED, refusal)
+        fmt = _kind_fmt().get(kind)
+        if fmt is None:
+            return PreviewResult(PREVIEW_REFUSED, f"cannot preview kind {kind!r}")
+        device = getattr(app, "device", None)
+        if device is None:
+            return PreviewResult(PREVIEW_REFUSED, "no device")
+
+        # library stores raw record data; rebuild a bulk dump for the
+        # non-store edit buffer (memory type 127, memory number 0).
+        try:
+            frame = messages.bulk_dump(0, fmt, _EDIT_BUFFER_MT, 0, data)
+            target = dumps.parse_dump(frame)
+        except ValueError as exc:
+            return PreviewResult(PREVIEW_REFUSED, f"bad record: {exc}")
+
+        gate = _gate(app)
+        _attach_gate(device, gate)
+        sent_len = len(data)
+        try:
+            # tg500 writes are gated; the edit-buffer load goes through the
+            # same armed gate as a stored write (never a stored slot here).
+            write = getattr(device, "write_record", None)
+            if not callable(write):
+                return PreviewResult(PREVIEW_REFUSED, "device has no write path")
+            write(target)
+        except Exception as exc:
+            return PreviewResult(PREVIEW_FAILED, str(exc))
+
+        # read back and compare
+        try:
+            read_record = getattr(device, "read_record", None)
+            if not callable(read_record):
+                return PreviewResult(PREVIEW_MISMATCH, "no read-back")
+            readback = read_record(fmt, _EDIT_BUFFER_MT, 0)
+        except Exception as exc:
+            return PreviewResult(PREVIEW_FAILED, str(exc))
+
+        rb_data = bytes(getattr(readback, "data", b"") or b"")
+        if rb_data == data:
+            verdict_detail = ""
+            outcome = PREVIEW_VERIFIED
+        elif len(rb_data) != sent_len:
+            outcome = PREVIEW_MISMATCH
+            verdict_detail = f"length differs (sent {sent_len}, read {len(rb_data)})"
+        else:
+            outcome = PREVIEW_MISMATCH
+            diffs = [str(i) for i in range(sent_len) if data[i] != rb_data[i]]
+            verdict_detail = f"differing offset(s) {', '.join(diffs)}"
+
+        if outcome != PREVIEW_VERIFIED:
+            return self._preview_result(outcome, verdict_detail)
+
+        if not self._autoplay_on():
+            return self._preview_result(PREVIEW_VERIFIED, "")
+        try:
+            _audition(device, self._audition_channel())
+        except Exception as exc:
+            note = f"audition failed: {exc}"
+            return self._preview_result(PREVIEW_VERIFIED, note, played=False)
+        return self._preview_result(PREVIEW_VERIFIED, "", played=True)
+
+    def _preview_result(self, outcome: str, detail: str, played: bool = False):
+        from vinsynlib.ui.library import PreviewResult
+
+        return PreviewResult(outcome, detail, played)
+
+
+# Aliases.
+Tg500Previewer = Tg500LibraryPreviewer
+LibraryPreviewer = Tg500LibraryPreviewer
+
+
+class Tg500LibrarySender:
+    """vinsynlib ``Sender``: send a library selection to *stored* slots.
+
+    :meth:`send` is called with a frozen :class:`SourceBank`.  Everything is
+    refused (nothing sent) unless the app has a real port, is not demo, and
+    the shared ``SessionGate`` is armed.  Before any write a **full safety
+    backup** is taken (``tg500.backup.backup_all``); the same gate is
+    re-armed with that backup; each record is written through
+    :class:`tg500.undo.WriteSession` to a writable stored slot (read-back
+    verified), and the inverse is kept on ``app.session`` for undo.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+
+    def send(self, bank: Any) -> None:  # noqa: C901, PLR0912, PLR0915
+        import tempfile
+        from pathlib import Path
+
+        from tg500 import backup, dumps, messages
+        from tg500.undo import WriteSession
+
+        app = self._app
+        rows = list(getattr(bank, "rows", ()) or ())
+        if not rows:
+            raise ValueError("nothing to send: the selection is empty")
+
+        refusal = _gate_refusal(app)
+        if refusal is not None:
+            raise ValueError(refusal)
+
+        device = getattr(app, "device", None)
+        if device is None:
+            raise ValueError("no device; nothing sent")
+
+        kinds = {str(getattr(row, "kind", "")) for row in rows}
+        if len(kinds) != 1:
+            raise ValueError(f"send needs a single record kind, got {sorted(kinds)}")
+        kind = kinds.pop()
+        fmt = _kind_fmt().get(kind)
+        if fmt is None:
+            raise ValueError(f"cannot send kind {kind!r} to a stored slot")
+        target = _writable_target(app, kind)
+        if target is None:
+            raise ValueError(f"no writable stored bank for kind {kind!r}")
+        mt = getattr(target, "memory_type", None)
+        first = int(getattr(target, "first", 0))
+        count = int(getattr(target, "count", 0))
+        if mt is None or count <= 0:
+            raise ValueError(f"{getattr(target, 'label', kind)} has no stored slots")
+
+        # full safety backup FIRST.
+        gate = _gate(app)
+        destination = Path(tempfile.mkdtemp(prefix="pre-library-send-"))
+        try:
+            safety = backup.backup_all(device, destination)
+        except Exception as exc:
+            raise ValueError(f"safety backup failed; nothing sent: {exc}") from exc
+        try:
+            gate.arm(safety)
+        except Exception as exc:
+            raise ValueError(f"cannot arm gate; nothing sent: {exc}") from exc
+        _attach_gate(device, gate)
+
+        session = WriteSession(device)
+        app.session = session
+        app.gate = gate
+        app.backup = safety
+
+        label = getattr(target, "label", getattr(target, "key", kind))
+        sequential = first
+        for row in rows:
+            data = bytes(getattr(row, "record", b"") or b"")
+            # stored slot: the row's own slot when it is a valid index here,
+            # else sequential from the bank start.
+            slot = getattr(row, "slot", None)
+            if isinstance(slot, bool) or not isinstance(slot, int):
+                mn = sequential
+            elif first <= slot < first + count:
+                mn = slot
+            else:
+                mn = sequential
+            try:
+                frame = messages.bulk_dump(0, fmt, mt, mn, data)
+                record = dumps.parse_dump(frame)
+            except ValueError as exc:
+                raise ValueError(f"bad record for {kind}: {exc}") from exc
+            name = str(getattr(row, "name", "?"))
+            session.write(
+                record, action=f"library-send {kind} {label} {mn:03d} ({name})"
+            )
+            sequential = mn + 1
+
+        n = len(rows)
+        try:
+            app._set_status(
+                f"sent {n} record(s) to stored slot(s); "
+                f"safety backup at {safety.directory}; undo available"
+            )
+        except Exception:
+            pass
+
+
+# Aliases.
+Tg500Sender = Tg500LibrarySender
+LibrarySender = Tg500LibrarySender
+
 __all__ = [
+    "AppGateAdapter",
+    "AppWriteGate",
     "AuditionPage",
     "AuditionScreen",
     "AuditionView",
@@ -206,10 +630,12 @@ __all__ = [
     "LibraryPreviewPage",
     "LibraryPreviewScreen",
     "LibraryPreviewView",
+    "LibraryPreviewer",
     "LibrarySend",
     "LibrarySendPage",
     "LibrarySendScreen",
     "LibrarySendView",
+    "LibrarySender",
     "PrelistenScreen",
     "PreviewPage",
     "PreviewScreen",
@@ -217,5 +643,10 @@ __all__ = [
     "SendPage",
     "SendScreen",
     "SendView",
+    "Tg500LibraryPreviewer",
+    "Tg500LibrarySender",
+    "Tg500Previewer",
+    "Tg500Sender",
+    "WriteGateShim",
     "_literal",
 ]

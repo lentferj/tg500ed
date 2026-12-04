@@ -727,12 +727,50 @@ class Tg500edApp(App):
             UndoScreen(session=self.session).undo()
 
     def action_arm_write(self) -> None:
-        # Write arming is wired through the shared gate in later cards.
-        if self.gate is not None and self.backup is not None:
+        """``w``: arm the shared ``SessionGate`` — only with a full backup.
+
+        A locked gate sends nothing; arming first takes a full safety
+        backup (``backup.backup_all``) and arms only on a checksum-clean
+        one.  A demo or no-port app cannot arm.
+        """
+        self._arm_write_gate()
+
+    def _arm_write_gate(self) -> bool:
+        def say(text: str) -> None:
             try:
-                self.gate.arm(self.backup)
+                self._set_status(text)
             except Exception:
                 pass
+
+        if self.demo or not self.port or self.device is None:
+            say("cannot arm write gate without a real MIDI port")
+            return False
+        device = self.device
+        if isinstance(device, DemoDevice):
+            say("cannot arm write gate without a real MIDI port")
+            return False
+        if self.gate is None or not isinstance(self.gate, SessionGate):
+            self.gate = SessionGate()
+        gate = self.gate
+        try:
+            import tempfile
+            from pathlib import Path
+
+            destination = Path(tempfile.mkdtemp(prefix="pre-arm-"))
+            safety = backup.backup_all(device, destination)
+            gate.arm(safety)
+            self.backup = safety
+            try:
+                device.gate = gate  # type: ignore[attr-defined]
+            except Exception:
+                pass
+            if self.session is None:
+                self.session = WriteSession(device)
+            say(f"write gate armed; safety backup at {safety.directory}")
+            return True
+        except Exception as exc:
+            say(f"cannot arm write gate: {exc}")
+            return False
 
     def action_focus_search(self) -> None:
         self.query_one("#search", Input).focus()
@@ -884,11 +922,20 @@ class Tg500edApp(App):
 
         capture_source = _CaptureSource()
 
+        from tg500ed.screens.library_send import (
+            AppWriteGate,
+            Tg500LibraryPreviewer,
+            Tg500LibrarySender,
+        )
+
+        gate_adapter = AppWriteGate(app)
         screen = LibraryScreen(
             library=lib,
             import_source=import_source,
             capture_source=capture_source,
-            write_gate=self.gate,
+            write_gate=gate_adapter,
+            send_handler=Tg500LibrarySender(app).send,
+            previewer=Tg500LibraryPreviewer(app),
         )
         screen_ref["screen"] = screen
         self.push_screen(screen)
