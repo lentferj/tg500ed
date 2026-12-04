@@ -8,8 +8,8 @@ Update after every atomic task.
 - Phase: H09 done. H07 remains blocked (partial). H08 final backup (`backups/
   2026-12-04-autonomous-final5/`, 212 records) matches every stored H02 record; only the
   volatile multi edit buffer differs. Bulk protect is 1.
-- Next action: D01 remaining docs (QUALITY_CHECKS review, TODO, LICENSE, KEY-MAP regeneration).
-- Last completed card: H09 (SY85 offline profile documented; profile stays read-only/unverified)
+- Next action: D02 full QA.
+- Last completed card: D01 (documentation)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
 
@@ -45,8 +45,8 @@ Update after every atomic task.
 | H07 PC table/switches/init | blocked (partial) | — | PC table read verified; SW1 remote sent; init write caused transient corruption, restored from H02 |
 | H08 final regression | done | — | final5: 212 records, stored records match H02; multi edit buffer drift only |
 | H09 SY85 | done | b1d7707 | offline; differences documented in RESOLUTION_NOTES.md H09; profile stays read-only/unverified |
-| D01 documentation | in progress | — | remaining docs updated; gate pending || D02 full QA | todo | — | |
-| D03 final run log | todo | — | |
+| D01 documentation | done | 063c3c1 | PROTOCOL, STATUS, KEY-MAP, DISCLAIMER, QUALITY_CHECKS, TODO, LICENSE reviewed; gate green |
+| D02 full QA | todo | — | || D03 final run log | todo | — | |
 | Branch review | todo | — | emulate `/review branch` |
 
 ## T26b atomic tasks

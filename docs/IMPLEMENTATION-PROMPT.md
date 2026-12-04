@@ -1034,3 +1034,8 @@ use the ladder, fix the test, or record the gap.
   `docs/KEY-MAP.md` from `Tg500edApp.BINDINGS`; updated `docs/DISCLAIMER.md`
   and `docs/PROTOCOL.md`; fixed `make check` audit path to use an absolute
   path. `make check` green (1066 tests). Commit `063c3c1`. Status: in progress.
+- 2026-12-04 — D01: documentation complete. Reviewed PROTOCOL.md, QUALITY_CHECKS.md,
+  KEY-MAP.md, STATUS.md, TODO.md, DISCLAIMER.md, LICENSE, README.md; regenerated
+  KEY-MAP from `Tg500edApp.BINDINGS`; corrected the disclaimer's stale
+  "write path not implemented" note; STATUS.md records the honest handoff.
+  `make check` green (1066 tests). Commit `063c3c1`. Status: done.
