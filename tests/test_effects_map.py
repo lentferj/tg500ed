@@ -106,6 +106,29 @@ def test_module_param_slot_uses_a_supplied_mapping() -> None:
     assert effects.param_slot(1, 2, mapping=mapping) == 4
 
 
+def test_two_slot_measurement_round_trips_a_16_bit_value() -> None:
+    payload = document(
+        {
+            "17": {
+                "parameters": {
+                    "1": {
+                        "name": "L Dly [ms]",
+                        "slots": [1, 2],
+                        "raw_min": 0,
+                        "raw_max": 680,
+                    }
+                }
+            }
+        }
+    )
+    mapping = effects.EffectMap.from_document(payload)
+    measurement = mapping.measurement(17, 1)
+
+    assert mapping.param_slots(17, 1) == (1, 2)
+    assert effects.encode_slots(measurement, 680) == (2, 168)
+    assert effects.encode_slots(measurement, 400) == (1, 144)
+
+
 def test_load_reads_a_map_from_disk(tmp_path: Path) -> None:
     path = write_map(tmp_path / "effects.json", document())
     mapping = effects.EffectMap.load(path)

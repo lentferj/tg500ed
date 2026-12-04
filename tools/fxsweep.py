@@ -134,7 +134,17 @@ def _changed_slots(before: bytes, after: bytes, first_bulk: int) -> tuple[int, .
 
 
 def _read_edit_buffer(bridge: Bridge, fmt: str, mt: int) -> bytes:
-    return bridge.read_edit_buffer(fmt, mt=mt).data
+    """Read the edit buffer, retrying a dropped reply a couple of times."""
+    last: Exception | None = None
+    for _attempt in range(3):
+        try:
+            return bridge.read_edit_buffer(fmt, mt=mt).data
+        except Exception as exc:
+            last = exc
+            time.sleep(0.1)
+    if last is None:  # pragma: no cover - the loop always sets it
+        raise RuntimeError("edit-buffer read failed without an exception")
+    raise last
 
 
 def _probe_slots(
@@ -165,9 +175,13 @@ def _probe_raw_range(
     bridge: Bridge,
     target: Target,
     param: int,
-    slot: int,
+    slots: tuple[int, ...],
 ) -> tuple[int, int]:
-    """What the unit accepts at the raw ends of one physical slot."""
+    """What the unit accepts at the raw ends of one measured parameter.
+
+    A two-slot parameter carries a 16-bit big-endian value split across the
+    pair (H04 confirmed this for type 17); read both words together.
+    """
     observed: list[int] = []
     for value in RANGE_PROBES:
         if bridge.gate:
@@ -175,7 +189,13 @@ def _probe_raw_range(
         bridge.send_param(target.group, target.subgroup, param, value)
         time.sleep(target.settle)
         data = _read_edit_buffer(bridge, target.fmt, target.mt)
-        observed.append(_words(data, target.first_bulk)[slot - 1])
+        words = _words(data, target.first_bulk)
+        if len(slots) == 1:
+            observed.append(words[slots[0] - 1])
+        elif len(slots) == 2:
+            observed.append((words[slots[0] - 1] << 8) | words[slots[1] - 1])
+        else:
+            raise ValueError(f"unsupported measured slot count: {len(slots)}")
     return min(observed), max(observed)
 
 
@@ -229,7 +249,7 @@ def measure_type(
                 "raw_max": None,
             }
             continue
-        raw_min, raw_max = _probe_raw_range(bridge, target, param, slots[0])
+        raw_min, raw_max = _probe_raw_range(bridge, target, param, slots)
         parameters[str(logical)] = {
             "name": metadata.name,
             "range": metadata.range,

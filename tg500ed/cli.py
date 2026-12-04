@@ -1262,6 +1262,17 @@ def _slot_value(data: bytes, base: int, slot: int) -> int:
     return messages.decode_14bit(data[offset], data[offset + 1])
 
 
+def _effect_raw(data: bytes, base: int, slots: tuple[int, ...]) -> int:
+    """Read one logical parameter from its one- or two-slot measurement."""
+    if len(slots) == 1:
+        return _slot_value(data, base, slots[0])
+    if len(slots) == 2:
+        return (_slot_value(data, base, slots[0]) << 8) | _slot_value(
+            data, base, slots[1]
+        )
+    raise CliError(f"cannot decode {len(slots)} effect slots", code=2)
+
+
 def _effect_rows(
     kind: str,
     data: bytes,
@@ -1277,7 +1288,7 @@ def _effect_rows(
         if only is not None and parameter.logical != only:
             continue
         base = _FX_BASE[effect]
-        raw = ", ".join(str(_slot_value(data, base, slot)) for slot in parameter.slots)
+        raw = str(_effect_raw(data, base, parameter.slots))
         raw_range = (
             "-"
             if parameter.raw_min is None or parameter.raw_max is None
@@ -1412,7 +1423,7 @@ def _cmd_set_fx(device: Bridge, args: argparse.Namespace) -> None:
             code=2,
         )
     try:
-        slot = mapping.param_slot(type_number, args.param)
+        slots = mapping.param_slots(type_number, args.param)
     except effects.EffectMapError as exc:
         raise CliError(str(exc), code=2) from None
     if (
@@ -1425,15 +1436,17 @@ def _cmd_set_fx(device: Bridge, args: argparse.Namespace) -> None:
             f"got {args.value}",
             code=2,
         )
+    values = effects.encode_slots(parameter, args.value)
     base = _FX_BASE[args.effect]
-    offset = base + (slot - 1) * 2
     data = bytearray(record.data)
-    if offset + 1 >= len(data):  # pragma: no cover - measured slots fit
-        raise CliError("the record is too short for its effect block", code=2)
-    before = messages.decode_14bit(data[offset], data[offset + 1])
-    high, low = messages.encode_14bit(args.value)
-    data[offset] = high
-    data[offset + 1] = low
+    before = _effect_raw(record.data, base, slots)
+    for slot, value in zip(slots, values, strict=True):
+        offset = base + (slot - 1) * 2
+        if offset + 1 >= len(data):  # pragma: no cover - measured slots fit
+            raise CliError("the record is too short for its effect block", code=2)
+        high, low = messages.encode_14bit(value)
+        data[offset] = high
+        data[offset + 1] = low
     _write_edit(
         device,
         args,
@@ -1533,6 +1546,17 @@ def _switch_number(raw: str) -> int:
     )
 
 
+def _cmd_protect(device: Bridge, args: argparse.Namespace) -> None:
+    if args.protect_command == "status":
+        record = device.read_record(dumps.FMT_SETUP, 0, 0)
+        value = _SETUP_BINDINGS.get(record.data, "bulk_protect_switch")
+        print(f"bulk protect {'on' if value else 'off'}")
+        return
+    value = 0 if args.protect_command == "off" else 1
+    device.send(messages.parameter_change(device.device_number, 4, 0, 6, value))
+    print(f"bulk protect {'off' if value == 0 else 'on'}")
+
+
 def _cmd_switch(device: Bridge | None, args: argparse.Namespace) -> None:
     if args.list:
         rows = [
@@ -1617,6 +1641,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "pctable": _cmd_pctable,
     "set-pctable": _cmd_set_pctable,
     "switch": _cmd_switch,
+    "protect": _cmd_protect,
 }
 
 #: Commands that read local data and must not connect at all.
@@ -1901,6 +1926,12 @@ def _add_fx_parsers(sub: argparse._SubParsersAction) -> None:
     sp.add_argument("--off", action="store_true", help="release instead of press")
     sp.add_argument("--list", action="store_true", help="list the switches (no unit)")
 
+    sp = sub.add_parser("protect", help="read or change bulk protect")
+    psub = sp.add_subparsers(dest="protect_command", required=True)
+    psub.add_parser("status", help="show the unit's bulk-protect state")
+    psub.add_parser("off", help="turn bulk protect off (needs --yes)")
+    psub.add_parser("on", help="turn bulk protect on (needs --yes)")
+
 
 def _add_edit_parsers(sub: argparse._SubParsersAction) -> None:
     _add_voice_drum_parsers(sub)
@@ -2114,6 +2145,12 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
             raise CliError(
                 f"{args.command} changes the unit; pass --yes to confirm", code=2
             )
+        if (
+            args.command == "protect"
+            and args.protect_command in ("off", "on")
+            and not args.yes
+        ):
+            raise CliError("protect changes the unit; pass --yes to confirm", code=2)
         device = _connect(args)
         try:
             handler(device, args)

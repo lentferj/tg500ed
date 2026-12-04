@@ -568,7 +568,7 @@ def test_set_fx_refuses_an_unmeasured_parameter(
     assert "has no logical parameter 8" in capsys.readouterr().err
 
 
-def test_set_fx_refuses_an_ambiguous_slot(
+def test_set_fx_writes_a_two_slot_parameter(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -595,8 +595,11 @@ def test_set_fx_refuses_an_ambiguous_slot(
         ]
     )
 
-    assert code == 2
-    assert "2 slots" in capsys.readouterr().err
+    assert code == 0
+    written = device.writes[0]
+    assert messages.decode_14bit(written.data[10], written.data[11]) == 0
+    assert messages.decode_14bit(written.data[12], written.data[13]) == 1
+    assert "effect1 parameter1" in capsys.readouterr().out
 
 
 def test_set_fx_writes_the_edit_buffer(

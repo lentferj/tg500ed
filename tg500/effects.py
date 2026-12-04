@@ -59,6 +59,7 @@ __all__ = [
     "SlotMeasurement",
     "effect_parameter",
     "effect_type",
+    "encode_slots",
     "load_map",
     "param_slot",
 ]
@@ -1376,6 +1377,15 @@ class EffectMap:
             )
         return result
 
+    def param_slots(self, type_number: int, logical: int) -> tuple[int, ...]:
+        """The measured physical slots for one logical parameter."""
+        measurement = self.measurement(type_number, logical)
+        if not measurement.slots:
+            raise EffectMapError(
+                f"effect type {type_number} parameter {logical} has no slot"
+            )
+        return measurement.slots
+
     def param_slot(self, type_number: int, logical: int) -> int:
         """The one-based physical slot holding logical parameter ``logical``."""
         measurement = self.measurement(type_number, logical)
@@ -1385,6 +1395,23 @@ class EffectMap:
                 f"{len(measurement.slots)} slots; refusing to pick one"
             )
         return measurement.slots[0]
+
+
+def encode_slots(measurement: SlotMeasurement, value: int) -> tuple[int, ...]:
+    """Encode one measured parameter into its physical slot words.
+
+    A one-slot parameter carries the 14-bit value directly.  A two-slot
+    parameter carries a 16-bit raw value as high byte then low byte; the
+    TG500's own parameter-change path produced exactly that split in H04.
+    """
+    if len(measurement.slots) == 1:
+        return (value,)
+    if len(measurement.slots) == 2:
+        return (value >> 8, value & 0xFF)
+    raise EffectMapError(
+        f"effect type {measurement.logical} parameter measured "
+        f"{len(measurement.slots)} slots; refusing to guess an encoding"
+    )
 
 
 def _map_number(value: object, label: str, low: int, high: int) -> int:
