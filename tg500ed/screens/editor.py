@@ -57,6 +57,7 @@ class EditorScreen(ModalScreen[None]):
         data: Any = None,
         record: Any = None,
         title: str | None = None,
+        gate: Any = None,
         **kwargs: Any,
     ) -> None:
         super().__init__()
@@ -69,6 +70,7 @@ class EditorScreen(ModalScreen[None]):
         self._record = record
         self._data = data
         self._title_override = title
+        self.gate = gate
 
     @property
     def title_text(self) -> str:
@@ -86,6 +88,16 @@ class EditorScreen(ModalScreen[None]):
             except Exception:
                 pass
         return "Editor"
+
+    @property
+    def armed(self) -> bool:
+        gate = self.gate
+        if gate is None:
+            return False
+        try:
+            return bool(getattr(gate, "armed", False))
+        except Exception:
+            return False
 
     def compose(self) -> ComposeResult:
         yield Static(self.title_text, id="editor-title")

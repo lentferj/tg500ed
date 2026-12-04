@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  tg500ed contributors
+
+from __future__ import annotations
+
+import pytest
+from textual.widgets import DataTable
+
+from tg500ed.app import EditorScreen, Tg500edApp
+from tg500ed.demo import DemoDevice
+from tg500ed.screens.voice_common import VoiceCommonScreen
+from tg500ed.screens.voice_osc import VoiceOscScreen
+
+
+@pytest.mark.asyncio
+async def test_voice_editor_common_page() -> None:
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        bank_table = app.query_one("#bank-table", DataTable)
+        # Int1 voices is the first bank in demo data.
+        bank_table.move_cursor(row=0)
+        await pilot.pause()
+        bank_table.focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        slots = app.query_one("#slot-table", DataTable)
+        slots.focus()
+        await pilot.pause()
+        slots.move_cursor(row=0)
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, EditorScreen)
+        assert isinstance(app.screen.screen_data, VoiceCommonScreen)
+        sd = app.screen.screen_data
+        assert len(sd.rows()) == len(sd.values())
+        assert len(sd.rows()) == 129
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_voice_editor_osc_page_no_port() -> None:
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = app._editor_screen_for(app.banks[0], 0, page="osc")
+        assert isinstance(screen, EditorScreen)
+        assert isinstance(screen.screen_data, VoiceOscScreen)
+        assert len(screen.screen_data.rows()) == 129
+        assert screen.armed is False

@@ -428,14 +428,25 @@ class Tg500edApp(App):
         self._set_status(f"reloading {self.port} ...")
         self._load_device()
 
-    def _editor_screen_for(self, bank: Any, index: int) -> EditorScreen:
-        kind = str(getattr(bank, "kind", "") or "").lower()
-        screen_data: Any = None
-        try:
-            if "voice" in kind:
-                from tg500ed.screens.voice_common import VoiceCommonScreen
+    def _voice_screen_data(self, bank: Any, index: int, page: Any) -> Any:
+        from tg500ed.screens.voice_common import VoiceCommonScreen
+        from tg500ed.screens.voice_osc import VoiceOscScreen
 
-                screen_data = VoiceCommonScreen()
+        device = getattr(self, "device", None)
+        data = getattr(device, "voice", None)
+        page_name = str(page).lower() if page is not None else "common"
+        if page_name in ("osc", "oscillator", "1", "true"):
+            return VoiceOscScreen(data=data, bank=bank, slot=index)
+        return VoiceCommonScreen(data=data, bank=bank, slot=index)
+
+    def _editor_screen_for(
+        self, bank: Any, index: int, page: Any = None, screen: Any = None
+    ) -> EditorScreen:
+        kind = str(getattr(bank, "kind", "") or "").lower()
+        screen_data: Any = screen
+        if screen_data is None:
+            if "voice" in kind:
+                screen_data = self._voice_screen_data(bank, index, page)
             elif "performance" in kind:
                 from tg500ed.screens.performance import PerformanceScreen
 
@@ -452,8 +463,6 @@ class Tg500edApp(App):
                 from tg500ed.screens.setup import SetupScreen
 
                 screen_data = SetupScreen()
-        except Exception:
-            screen_data = None
         title = None
         if screen_data is not None and hasattr(screen_data, "title"):
             try:
@@ -462,7 +471,7 @@ class Tg500edApp(App):
                 title = None
         if title is None:
             title = str(getattr(bank, "kind", "Editor") or "Editor").title()
-        return EditorScreen(screen_data, title=title)
+        return EditorScreen(screen_data, title=title, gate=getattr(self, "gate", None))
 
     def action_select(self) -> None:
         bank_table = self.query_one("#bank-table", DataTable)
