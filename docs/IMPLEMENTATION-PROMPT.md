@@ -1306,3 +1306,28 @@ use the ladder, fix the test, or record the gap.
   21 focused tests; `make check` green (1445 passed, 1 skipped; lint/
   typecheck/audit clean). Commit `f68bfa38fbe84e111fb84459f9526d96f3c065fa`.
   Status: done.
+
+- 2026-12-05 — A26b (review follow-ups, key-driven test rewrites + residual
+  minors): this session's fresh review (safety / tests / UX-parity subagents)
+  drove app-level key-dispatch fixes in `tg500ed/app.py`: app-level
+  `priority=True` keys (`h`/`l`/`j`/`k`/`up`/`down`/`enter`) no longer leak
+  into or swallow keys inside modals (`textual.actions.SkipAction`; modal-first
+  dispatch); `_forward_enter_to_modal` also tries `action_press` so `enter`
+  inside shared `ConfirmScreen` confirms; removed the `DedupeModal` `k`/`up`
+  alias; `_Slot` is `@dataclass(eq=False)` (identity); slot truth via
+  `_slot_number` for Index + Bank Select/PC + editor target (no `list.index`
+  duplicate keying); `_update_detail` tracks cursor not always first row;
+  `_set_channel` always persists + keeps selection + reports device error
+  without dropping the change; persistent `Gate: armed/locked` in the detail
+  line. Shared `EditorScreen`: `title` property/setter alias, `backspace`
+  "Back (close)" + shown in legend; `ImportPreviewScreen` `w`→arm_write;
+  `ExportScreen` drops false `q cancel`; shared `Legend` on `HelpModal`;
+  help/KEY-MAP wording (`Esc`, `reload banks and live names`, backspace).
+  Tests: key-driven rewrites (`pilot.press`) replacing direct `app.action_*`
+  calls across flagged files; vacuous asserts removed; 5 focused A26b
+  follow-up tests + (this session) keymap/regression suite from A26b1/2;
+  no MIDI port; invented names. `make check` green. Commits `d3c594a`
+  (+ `f68bfa3`, `4530fe1`). No native `Footer`. No hardware writes.
+- A26c close-out: final `make check` green (1456 passed, 1 skipped); no native
+  `Footer`; no MIDI port opened in tests; no hardware writes; review ledger
+  updated. `RUN COMPLETE`. Commit (state update below).

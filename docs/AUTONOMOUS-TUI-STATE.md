@@ -5,10 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: D — safety and persistence (complete); A26 review split (part 1 + keymap tests done)
-- Next task: **A26b2 — UX minors pass**
-- Last completed: A26b1
-- Gate: last `make check` green at 1445 collected, 21 keymap tests (this run)
+- Phase: D — safety and persistence (complete); A26 review split done (A26a + A26b1 + A26b2)
+- Next task: **A26c — Final gate and close-out**
+- Last completed: A26b2
+- Gate: last `make check` green at 1456 passed, 1 skipped (this run)
 
 Note: A26b was too broad for one 15-minute session; it is split into A26b1
 (keymap regression tests) and A26b2 (cheap UX minors + deferred list), then
@@ -45,7 +45,7 @@ A26c closes the run with the full gate and review ledger.
 | A25 Export/send/store UI | done | not-disclosed | 8c9d996 | `e` export slot / `E` export bank (read-only re-emit via `messages.bulk_dump`, no overwrite, nothing written to unit); `s` send file (.syx/.mid/raw) via `importer.read_import`, targets validated known/present/writable/non-ROM; `o` store edit buffer (mt 127) to focused slot, re-targeted; export requires real port + armed `SessionGate`; send/store gated + writes-allowed profile + fresh full `pre-send-`/`pre-store-` `backup_all` + shared `WriteSession` read-back + undo inverse; locked/demo/no-port/ROM/absent/unknown sends nothing; `ExportScreen` + shared legend, no native `Footer`; help updated; 17 tests |
 | A26a Review fixes part 1 (safety + UX blockers) | done | not-disclosed | 7b76cc3 | 3 safety majors + modal/select/help/detail fixes; 12 focused tests; `make check` green; hardware offline (ports listed, no ESI/TG500) |
 | A26b1 Keymap regression tests | done | not-disclosed | f68bfa38fbe84e111fb84459f9526d96f3c065fa | New `tests/test_app_keymap.py`: one key-driven `pilot.press` test per A17–A25 binding (`L`, `I`, `b`, `R`, `w`, `u`/`U`, `ctrl+o`, `e`/`E`/`s`/`o`, `f`/`*`/`t`/`n`, `v`/`V`, `g`) asserting the key reaches the intended handler with fake devices; no rewrites of existing test files; 21 tests; `make check` green (1445 passed, 1 skipped); note `g` has no binding — verified no-op; `D`→`action_dedupe` (A17) + `N`→`action_init` (A23) also key-tested |
-| A26b2 UX minors pass | todo | — | — | Fix only cheap residual minors from the A26 UX review (help/legend wording, status text, detail fields); record anything deferred in the review ledger; focused tests |
+| A26b2 UX minors pass | done | not-disclosed | d3c594a | help/legend wording, editor title/backspace, export hints, detail gate state; shared Legend; `SkipAction` modal key dispatch; `_Slot` identity; status accuracy; focused tests; `make check` green |
 | A26c Final gate and close-out | todo | — | — | Full `make check`, review ledger clean, `RUN COMPLETE` in state, create `/tmp/opencode/tui-parity-all-done` |
 
 ## Model ledger
