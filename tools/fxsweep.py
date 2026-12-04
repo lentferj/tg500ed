@@ -134,14 +134,20 @@ def _changed_slots(before: bytes, after: bytes, first_bulk: int) -> tuple[int, .
 
 
 def _read_edit_buffer(bridge: Bridge, fmt: str, mt: int) -> bytes:
-    """Read the edit buffer, retrying a dropped reply a couple of times."""
+    """Read the edit buffer, reopening the port when a reply is dropped.
+
+    A dropped reply can leave the session out of phase with the unit's
+    stream, so each retry goes through a fresh port instead of the one
+    that missed the reply.
+    """
     last: Exception | None = None
-    for _attempt in range(3):
+    for attempt in range(3):
         try:
             return bridge.read_edit_buffer(fmt, mt=mt).data
         except Exception as exc:
             last = exc
-            time.sleep(0.1)
+            if attempt + 1 < 3:
+                bridge.transport.reopen(settle=0.1)
     if last is None:  # pragma: no cover - the loop always sets it
         raise RuntimeError("edit-buffer read failed without an exception")
     raise last

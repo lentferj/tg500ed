@@ -124,6 +124,8 @@ class Transport(Protocol):
 
     def close(self) -> None: ...
 
+    def reopen(self, *, settle: float = 0.0) -> None: ...
+
 
 @runtime_checkable
 class WriteGate(Protocol):
@@ -204,7 +206,9 @@ class RtMidiTransport:
             raise DeviceError("a port-name substring is required")
         self._substring = substring
         self._timeout = timeout
+        self._open()
 
+    def _open(self) -> None:
         inputs, outputs = list_ports()
         out_name = self._match(outputs, "output")
         in_name = self._match(inputs, "input")
@@ -223,6 +227,18 @@ class RtMidiTransport:
                 f"could not open ports {out_name!r}/{in_name!r}: {exc}"
             ) from exc
         self._name = out_name
+
+    def reopen(self, *, settle: float = 0.0) -> None:
+        """Close the ports, wait ``settle`` seconds, and open them again.
+
+        A dropped reply can leave this session out of phase with the unit's
+        stream, and waiting gives the operating system time to release the
+        port before it is asked for again.
+        """
+        self.close()
+        if settle:
+            time.sleep(settle)
+        self._open()
 
     def _match(self, names: list[str], direction: str) -> str:
         matches = [name for name in names if self._substring.lower() in name.lower()]

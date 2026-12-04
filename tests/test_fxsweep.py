@@ -22,8 +22,18 @@ from typing import cast
 
 import pytest
 
-from tg500.bridge import Bridge
+from tg500.bridge import Bridge, DeviceError
 from tools import fxsweep
+
+
+class FakeTransport:
+    """A transport that only records the reopens it was asked for."""
+
+    def __init__(self) -> None:
+        self.reopened: list[float] = []
+
+    def reopen(self, *, settle: float = 0.0) -> None:
+        self.reopened.append(settle)
 
 
 class FakeBridge:
@@ -34,6 +44,7 @@ class FakeBridge:
         self.data = bytearray(206)
         self.slots = slots or {}
         self.mutate = mutate
+        self.transport = FakeTransport()
         self.sent: list[tuple[int, int, int, int]] = []
 
     def send_param(self, group: int, subgroup: int, param: int, value: int) -> None:
@@ -76,6 +87,39 @@ def test_measure_type_refuses_when_the_edit_buffer_does_not_answer() -> None:
 
     with pytest.raises(RuntimeError, match="no edit-buffer response"):
         fxsweep.measure_type(bridge, 1, target())
+
+
+class FlakyBridge(FakeBridge):
+    """A bridge whose first edit-buffer replies are dropped."""
+
+    def __init__(self, failures: int) -> None:
+        super().__init__()
+        self.failures = failures
+
+    def read_edit_buffer(self, fmt: str, mt: int = 127) -> SimpleNamespace:
+        if self.failures:
+            self.failures -= 1
+            raise DeviceError("dropped reply")
+        return super().read_edit_buffer(fmt, mt)
+
+
+def test_read_edit_buffer_reopens_the_port_between_retries() -> None:
+    bridge = FlakyBridge(failures=2)
+
+    data = fxsweep._read_edit_buffer(cast(Bridge, bridge), fxsweep.dumps.FMT_VOICE, 127)
+
+    assert data == bytes(bridge.data)
+    assert bridge.transport.reopened == [0.1, 0.1]
+
+
+def test_read_edit_buffer_raises_when_the_port_never_answers() -> None:
+    bridge = FlakyBridge(failures=99)
+
+    with pytest.raises(DeviceError, match="dropped reply"):
+        fxsweep._read_edit_buffer(cast(Bridge, bridge), fxsweep.dumps.FMT_VOICE, 127)
+
+    # The final attempt does not reopen: there is no retry left to prepare.
+    assert bridge.transport.reopened == [0.1, 0.1]
 
 
 def test_empty_parameters_finds_only_empty_rows() -> None:

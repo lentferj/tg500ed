@@ -60,6 +60,11 @@ class FakeTransport:
     def close(self) -> None:
         self.closed = True
 
+    def reopen(self, *, settle: float = 0.0) -> None:
+        """Reopen after :meth:`close`; a fake holds no port to reopen."""
+        del settle
+        self.closed = False
+
     def enqueue(self, chunk: bytes | None) -> None:
         """Append one more reply chunk after construction."""
         self._chunks.append(None if chunk is None else bytes(chunk))
