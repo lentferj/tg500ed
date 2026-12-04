@@ -10,7 +10,7 @@ effort, read-only and unverified.
 ## Where the project stands
 
 - Software cards T26b through T44 are complete and gated (`make check`
-  green, 1223 tests; 86% overall coverage).
+  green, 1227 tests; 86% overall coverage).
 - Hardware cards H01–H09 completed on the bench. H04 measured the full effect
   map: 91 types, 712 logical parameters, no empty slots. H07 exercised a
   PC-table write, one init record of each kind, and all 12 panel switches;
@@ -45,9 +45,10 @@ for resumption.
 
 ## Remaining risks
 
-- H04's map has a few multi-slot rows; `param_slot` refuses those rather than
-  guessing which slot to write.
-- Setup/init/restore writes require bulk protect to be off. The CLI does not
-  toggle it automatically; the hardware tools do. Turn it off for the write
-  window and restore it in a `finally`.
+- H04 measured 139 two-slot effect parameters. `fx`/`set-fx` now read and write
+  them as a 16-bit big-endian pair; `param_slot` still refuses them for callers
+  that require exactly one slot, by design.
+- Setup/init/restore writes require bulk protect to be off. The new
+  `protect status|off|on` command can read/toggle it; restore it after the write
+  window. The hardware tools already do this in a `finally`.
 - SY85 writes stay disabled until a real SY85 is on the bench.

@@ -118,10 +118,16 @@ The physical effect block is E2's twelve two-byte slots (24 bytes) that hold the
 eight logical effect parameters; E2 marks the logical-to-physical order "Not in
 order". The mapping is measured per type by `tools/fxsweep.py` through the edit
 buffer and parameter change, and lives in the gitignored `tg500/data/effects.json`.
-`EffectMap.param_slot` refuses — instead of guessing — when the map, type, logical
-row, slot list or ambiguity is missing. The effect sweep was blocked at H04 (91
-type entries, 0 of 712 logical parameters measured; the map was unusable), so the
-write path reports the missing map rather than inventing slots.
+`fxsweep` settles after every change, preflights a known parameter, and refuses
+to write a map with an empty non-reserved slot. H04 measured 91 types and 712
+logical parameters with no empty slots.
+
+Most parameters occupy one slot. 139 parameters across 64 types occupy two
+adjacent slots and encode a 16-bit big-endian raw value: high byte in the first
+slot, low byte in the second (for example type 17 P1, L delay: 400 = 1,144).
+`EffectMap.param_slots`/`encode_slots` handle both forms; `param_slot` still
+refuses a multi-slot row for callers that require exactly one slot. A missing
+map, type, logical row or empty slot list is refused rather than guessed.
 
 ## Preset ROM access
 

@@ -1091,3 +1091,11 @@ use the ladder, fix the test, or record the gap.
   for profile detection, setup/key records against H02, PC-table shape and effect-map
   completeness. `TG500ED_HARDWARE=1 make hardware-test` passes 6/6; `make check` skips
   the module. Commit `46d96dc`.
+- 2026-12-04 — Two-slot effects and bulk-protect control. H04's 139 two-slot
+  parameters were confirmed to be 16-bit big-endian pairs (type 17 P1: 400 = 1,144).
+  Added `EffectMap.param_slots`/`effects.encode_slots`; `fx` displays a two-slot
+  parameter as one raw value and `set-fx` writes high/low to both slots. Hardware
+  check: type 17 P1 set to 400 through `set-fx edit`, read back 400, then the voice
+  edit buffer was restored from H02. Added `protect status|off|on` to the CLI for
+  the bulk-protect write window. Map raw ranges were re-measured for all two-slot
+  rows (0..measured maximum). Tests and gate green (1227 tests). Commit `c9586f5`.

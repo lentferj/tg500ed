@@ -9,7 +9,7 @@ Update after every atomic task.
   cards H01-H09 are done. H04 measured the full effect map; H07 exercised the PC table,
   all 12 switches and one init record of each kind, restoring everything. H08's post-H07
   read comparison found every stored record matches H02; only the two volatile edit
-  buffers differ. The final gate is green with 1223 tests + 1 skipped hardware module,
+  buffers differ. The final gate is green with 1227 tests + 1 skipped hardware module,
   86% overall coverage. `make hardware-test` passes 6/6.
 - Next action: none. Optional follow-ups are listed below.
 - Last completed card: H07/H08 hardware close-out (hardware suite commit `f900720`)
@@ -53,7 +53,7 @@ RUN COMPLETE
 | D01 documentation | done | 063c3c1 | PROTOCOL, STATUS, KEY-MAP, DISCLAIMER, QUALITY_CHECKS, TODO, LICENSE reviewed; gate green |
 | D02 full QA | done | — | make check green; no defects found |
 | D03 final run log | done | ffcd0be | final run log appended; hardware result, backups, coverage, model usage, risks recorded |
-| Branch review | done | 2986c08 | 3 review streams; 41 findings fixed or covered; final gate 1223 tests |
+| Branch review | done | 2986c08 | 3 review streams; 41 findings fixed or covered; final gate 1227 tests |
 
 ## T26b atomic tasks
 
