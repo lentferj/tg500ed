@@ -4,7 +4,7 @@
 # Key map
 
 Generated from `Tg500edApp.BINDINGS`. Later screens add their own bindings;
-this file is regenerated from the code, not hand-edited.
+this file mirrors the application shell, not every modal.
 
 | Key | Action | Description |
 |---|---|---|
@@ -18,7 +18,10 @@ this file is regenerated from the code, not hand-edited.
 | Up | cursor_up | Move up |
 | j | cursor_down | Move down |
 | k | cursor_up | Move up |
-| Enter | select | Select |
+| Enter | select | Select / open editor |
+| [ | channel_down | Channel - |
+| ] | channel_up | Channel + |
+| c | pick_channel | Set channel |
 | f | toggle_favourite | Favourite |
 | * | edit_rating | Rating |
 | t | edit_tags | Tags |
@@ -26,8 +29,28 @@ this file is regenerated from the code, not hand-edited.
 | v | cycle_favourites | View |
 | F | cycle_favourites | View |
 | V | rating_filter | Rating filter |
+| C | pick_categories | Categories |
+| S | search_fields | Search fields |
 | u | undo | Undo |
+| U | undo_all | Undo all |
 | w | arm_write | Arm write |
+| N | init | Init record |
+| Ctrl+O | remote | Remote panel |
+| b | backup | Backup |
+| R | restore | Restore |
 | r | reload | Reload |
 | / | focus_search | Search |
+| I | import | Import |
+| L | library | Library |
+| D | dedupe | Dedupe |
+| x | effects | Effects editor |
+| e | export | Export slot |
+| E | export_bank | Export bank |
+| s | send | Send file |
+| o | store | Store edit buffer |
 | Esc | clear_search | Clear search |
+
+Inside the editor / import preview, `[` and `]` step editor pages (voice osc/pitch/LFO/…,
+performance layer, multi part, drum key) and `Esc`/`q` close. Other pushed
+screens use their own bindings (`RemoteScreen`, `DedupeModal`, `BackupModal`,
+library). The import preview adds `i` to map and write the parsed records.

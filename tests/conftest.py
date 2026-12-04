@@ -15,6 +15,10 @@
 
 from __future__ import annotations
 
+import tempfile
+from os import PathLike
+from pathlib import Path
+
 import pytest
 
 from tg500ed.demo import DemoDevice
@@ -27,6 +31,32 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=False,
         help="also run the opt-in hardware tests",
     )
+
+
+@pytest.fixture(autouse=True)
+def _keep_safety_backups_in_tmp(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Never leak an app safety backup into the system temporary directory.
+
+    The app creates ``pre-arm-``/``pre-send-``/``pre-store-``/``pre-import-``/
+    ``pre-init-``/``pre-restore-``/``pre-library-send-`` directories.  Tests
+    must not accumulate them in ``/tmp``; redirect every such mkdtemp into the
+    test's own ``tmp_path``.  Non-safety uses keep the normal location.
+    """
+    real_mkdtemp = tempfile.mkdtemp
+
+    def mkdtemp(
+        suffix: str | None = None,
+        prefix: str | None = None,
+        dir: str | PathLike[str] | None = None,
+    ) -> str:
+        used_prefix = prefix or ""
+        if used_prefix.startswith("pre-"):
+            return real_mkdtemp(suffix=suffix, prefix=prefix, dir=str(tmp_path))
+        return real_mkdtemp(suffix=suffix, prefix=prefix, dir=dir)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
 
 
 @pytest.fixture

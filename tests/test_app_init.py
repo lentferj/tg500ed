@@ -265,6 +265,12 @@ async def test_N_key_initialises_focused_slot(tmp_path: Path) -> None:
         slot_table.move_cursor(row=0, column=0)
         await pilot.press("N")
         await pilot.pause()
+        from vinsynlib.ui.confirm import ConfirmScreen
+
+        assert isinstance(app.screen, ConfirmScreen)
+        assert _writes(mem) == []  # nothing until the confirmation
+        await pilot.press("y")
+        await pilot.pause()
         assert app.session is not None
         assert len(app.session.log) == 1
         assert app.session.log.last.action == "init Int1 voices 000"

@@ -572,17 +572,37 @@ class Tg500LibrarySender:
             raise ValueError(f"cannot arm gate; nothing sent: {exc}") from exc
         _attach_gate(device, gate)
 
-        session = WriteSession(device)
-        app.session = session
+        # Reuse the one shared session so earlier import/init/store inverses
+        # remain undoable after a library send.
+        shared = getattr(app, "_shared_session", None)
+        session = None
+        if callable(shared):
+            try:
+                session = shared(device, gate)
+            except Exception:
+                session = None
+        if not isinstance(session, WriteSession):
+            session = WriteSession(device)
+            app.session = session
         app.gate = gate
         app.backup = safety
 
         label = getattr(target, "label", getattr(target, "key", kind))
+        target_fmt = str(getattr(target, "format", fmt) or fmt)
+        if target_fmt != fmt:
+            raise ValueError(
+                f"{label} holds {target_fmt}, not the selected record format {fmt}"
+            )
+        # Plan and validate every target before the first write: an overrun
+        # must refuse without leaving a half-sent selection behind.
+        planned: list[tuple[Any, int, dumps.Record]] = []
         sequential = first
         for row in rows:
             data = bytes(getattr(row, "record", b"") or b"")
             # stored slot: the row's own slot when it is a valid index here,
-            # else sequential from the bank start.
+            # else sequential from the bank start.  Never walk past the bank:
+            # memory types collide, so an overrun would spill into another
+            # kind's records.
             slot = getattr(row, "slot", None)
             if isinstance(slot, bool) or not isinstance(slot, int):
                 mn = sequential
@@ -590,16 +610,24 @@ class Tg500LibrarySender:
                 mn = slot
             else:
                 mn = sequential
+            if not first <= mn < first + count:
+                raise ValueError(
+                    f"{label} has {count} slot(s); refusing to write {mn:03d}"
+                )
             try:
                 frame = messages.bulk_dump(0, fmt, mt, mn, data)
                 record = dumps.parse_dump(frame)
             except ValueError as exc:
                 raise ValueError(f"bad record for {kind}: {exc}") from exc
+            if record.fmt != fmt:
+                raise ValueError(f"bad record format for {kind}: {record.fmt!r}")
+            planned.append((row, mn, record))
+            sequential = mn + 1
+        for row, mn, record in planned:
             name = str(getattr(row, "name", "?"))
             session.write(
                 record, action=f"library-send {kind} {label} {mn:03d} ({name})"
             )
-            sequential = mn + 1
 
         n = len(rows)
         try:

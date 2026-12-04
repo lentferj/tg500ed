@@ -1,27 +1,220 @@
 from __future__ import annotations
 
-import pytest
-from textual.widgets import Static
+from pathlib import Path
+from typing import Any
 
+import pytest
+from fake_midi import FakeTransport
+from textual.widgets import Input, Static
+
+from tg500 import backup, banks, dumps, importer, messages
+from tg500.bridge import Bridge
+from tg500.undo import SessionGate
 from tg500ed.app import Tg500edApp
 from tg500ed.demo import DemoDevice
 
 
-@pytest.mark.asyncio
-async def test_import_write_demo_refuses(tmp_path) -> None:
-    data = bytearray(206)
-    from tg500 import dumps as d
+class MemoryDevice(FakeTransport):
+    """A fake unit answering bulk requests from an in-memory record store."""
 
-    data[d.NAME_SLICE] = d.encode_name("Gamma")
-    path = tmp_path / "rec.bin"
-    path.write_bytes(bytes(data))
-    app = Tg500edApp(device=DemoDevice(), demo=True)
+    def __init__(self, records: list[dumps.Record]) -> None:
+        super().__init__()
+        self.records = {(r.fmt, r.mt, r.mn): r.raw for r in records}
+        self.gate: Any = None
+
+    def send(self, frame: bytes) -> None:
+        self.sent.append(bytes(frame))
+        if not messages.is_sysex(frame):
+            return
+        parsed = messages.parse(frame)
+        if parsed.kind == messages.KIND_BULK_DUMP:
+            record = dumps.parse_dump(frame)
+            self.records[(record.fmt, record.mt, record.mn)] = bytes(frame)
+        elif parsed.kind == messages.KIND_BULK_REQUEST:
+            if parsed.fmt is None or parsed.mt is None or parsed.mn is None:
+                return
+            stored = self.records.get((parsed.fmt, parsed.mt, parsed.mn))
+            if stored is not None:
+                self.enqueue(stored)
+
+
+def _record_for(target: backup.BackupTarget, name: str = "slot") -> dumps.Record:
+    length = dumps.FORMATS[target.fmt][1] or 206
+    data = bytearray(length)
+    data[dumps.NAME_SLICE] = dumps.encode_name(f"{name}{target.index:03d}")
+    frame = messages.bulk_dump(0, target.fmt, target.mt, target.mn, bytes(data))
+    return dumps.parse_dump(frame)
+
+
+def _all_records(name: str = "slot") -> list[dumps.Record]:
+    return [_record_for(t, name) for t in backup.default_targets()]
+
+
+def _memory_bridge(name: str = "slot") -> tuple[Bridge, MemoryDevice]:
+    mem = MemoryDevice(_all_records(name))
+    return Bridge(banks.TG500, mem, device_number=15), mem
+
+
+def _make_app(device: Any, tmp_path: Path, *, demo: bool = False) -> Tg500edApp:
+    return Tg500edApp(
+        device=device,
+        demo=demo,
+        port="" if demo else "fake",
+        config_path=str(tmp_path / "config.toml"),
+        favorites_path=":memory:",
+        library_path=str(tmp_path / "library.db"),
+    )
+
+
+def _writes(mem: MemoryDevice) -> list[dumps.Record]:
+    out: list[dumps.Record] = []
+    for frame in mem.sent:
+        try:
+            if messages.parse(frame).kind == messages.KIND_BULK_DUMP:
+                out.append(dumps.parse_dump(frame))
+        except Exception:
+            continue
+    return out
+
+
+def _raw_file(path: Path, names: tuple[str, ...]) -> Path:
+    width = dumps.FORMATS[dumps.FMT_VOICE][1] or 206
+    chunks: list[bytes] = []
+    for name in names:
+        data = bytearray(width)
+        data[dumps.NAME_SLICE] = dumps.encode_name(name)
+        chunks.append(bytes(data))
+    path.write_bytes(b"".join(chunks))
+    return path
+
+
+@pytest.mark.asyncio
+async def test_import_write_demo_refuses(tmp_path: Path) -> None:
+    path = _raw_file(tmp_path / "rec.bin", ("Gamma",))
+    app = _make_app(DemoDevice(), tmp_path, demo=True)
     async with app.run_test() as pilot:
         await pilot.pause()
         app._import_path_chosen(str(path))
         await pilot.pause()
         assert app._import_write() is False
         assert "demo mode" in str(app.query_one("#status", Static).content).lower()
+
+
+@pytest.mark.asyncio
+async def test_import_write_locked_gate_sends_nothing(tmp_path: Path) -> None:
+    bridge, mem = _memory_bridge()
+    app = _make_app(bridge, tmp_path)
+    path = _raw_file(tmp_path / "rec.bin", ("Gamma",))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_path_chosen(str(path))
+        await pilot.pause()
+        mem.sent.clear()
+        assert app._import_write(bank="int1-voices", slot=0) is False
+        assert mem.sent == []
+        assert _writes(mem) == []
+
+
+@pytest.mark.asyncio
+async def test_import_write_maps_records_and_keeps_undo(tmp_path: Path) -> None:
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    path = _raw_file(tmp_path / "rec.bin", ("Gamma", "Delta"))
+    source = importer.read_import(str(path))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_path_chosen(str(path))
+        await pilot.pause()
+        app.action_arm_write()
+        assert isinstance(app.gate, SessionGate) and app.gate.armed
+        mem.sent.clear()
+
+        assert app._import_write(bank="int1-voices", slot=3) is True
+
+        stored = [
+            record
+            for record in _writes(mem)
+            if record.fmt == dumps.FMT_VOICE and record.mt == 0
+        ]
+        assert [record.mn for record in stored] == [3, 4]
+        assert stored[0].data == source.records[0].raw
+        assert stored[1].data == source.records[1].raw
+        assert mem.records[(dumps.FMT_VOICE, 0, 3)] == messages.bulk_dump(
+            15,
+            dumps.FMT_VOICE,
+            0,
+            3,
+            source.records[0].raw,
+        )
+        # read-back request follows each stored write
+        for record in stored:
+            write_index = next(
+                i
+                for i, frame in enumerate(mem.sent)
+                if messages.parse(frame).kind == messages.KIND_BULK_DUMP
+                and dumps.parse_dump(frame).mn == record.mn
+            )
+            assert any(
+                messages.parse(frame).kind == messages.KIND_BULK_REQUEST
+                and messages.parse(frame).mt == 0
+                and messages.parse(frame).mn == record.mn
+                for frame in mem.sent[write_index + 1 :]
+            )
+        assert app.backup is not None
+        assert app.backup.directory.name.startswith("pre-import-")
+        assert app.session is not None
+        assert len(app.session.log) == 2
+        assert app.session.log.last is not None
+        assert app.session.log.last.action.startswith("import Int1 voices")
+
+
+@pytest.mark.asyncio
+async def test_import_refuses_before_any_write_when_a_later_record_is_bad(
+    tmp_path: Path,
+) -> None:
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+
+    def row(name: str, mt: int) -> Any:
+        data = bytearray(dumps.FORMATS[dumps.FMT_VOICE][1] or 206)
+        data[dumps.NAME_SLICE] = dumps.encode_name(name)
+        return type(
+            "R",
+            (),
+            {
+                "name": name,
+                "fmt": dumps.FMT_VOICE,
+                "mt": mt,
+                "mn": 0,
+                "raw": bytes(data),
+            },
+        )()
+
+    source = type("S", (), {"records": [row("Alpha", 0), row("Beta", 99)]})()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        armed_backup = app.backup
+        mem.sent.clear()
+        assert app._import_write(bank="int1-voices", slot=0, source=source) is False
+        # The first record was valid but nothing may be written: the whole
+        # batch is validated before the safety backup and the first write.
+        assert _writes(mem) == []
+        assert app.backup is armed_backup
+        assert "no writable target" in str(app.query_one("#status", Static).render())
+
+
+def test_target_resolution_uses_the_record_format() -> None:
+    from tg500ed.app import _target_bank_for_record
+
+    voice = _target_bank_for_record(banks.TG500, 0, 0, dumps.FMT_VOICE)
+    perf = _target_bank_for_record(banks.TG500, 0, 0, dumps.FMT_PERF)
+    multi = _target_bank_for_record(banks.TG500, 0, 0, dumps.FMT_MULTI)
+    setup = _target_bank_for_record(banks.TG500, 0, 0, dumps.FMT_SETUP)
+    assert voice is not None and voice.key == "int1-voices"
+    assert perf is not None and perf.key == "int1-performances"
+    assert multi is not None and multi.key == "multi"
+    assert setup is not None and setup.key == "setup"
 
 
 def test_import_screen_target_mapping() -> None:
@@ -33,3 +226,39 @@ def test_import_screen_target_mapping() -> None:
     rec = type("R", (), {"name": "Alpha", "rating": 0, "data": b""})()
     screen2 = LibraryImportScreen(records=[rec], bank="int1-voices", slot=3)
     assert screen2.target_mapping("int1-voices", 3) == ["Alpha -> int1-voices 003"]
+
+
+@pytest.mark.asyncio
+async def test_import_preview_has_a_write_key(tmp_path: Path) -> None:
+    from tg500ed.screens.editor import ImportPreviewScreen
+    from vinsynlib.ui.confirm import ConfirmScreen
+
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    path = _raw_file(tmp_path / "rec.bin", ("Gamma",))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_path_chosen(str(path))
+        await pilot.pause()
+        assert isinstance(app.screen, ImportPreviewScreen)
+        # locked gate: the key refuses without a prompt or a write
+        mem.sent.clear()
+        await pilot.press("i")
+        await pilot.pause()
+        assert _writes(mem) == []
+        # armed: the key asks for a target, then a danger confirmation
+        app.action_arm_write()
+        await pilot.press("i")
+        await pilot.pause()
+        from vinsynlib.ui.prompt import PromptScreen
+
+        assert isinstance(app.screen, PromptScreen)
+        app.screen.query_one(Input).value = "int1-voices 5"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmScreen)
+        await pilot.press("y")
+        await pilot.pause()
+        stored = [w for w in _writes(mem) if w.fmt == dumps.FMT_VOICE and w.mn == 5]
+        assert len(stored) == 1
+        assert stored[0].name == "Gamma"

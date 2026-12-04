@@ -169,6 +169,25 @@ def _literal(text: object) -> str:
     return str(text)
 
 
+def _close_device(device: Any) -> None:
+    """Close a live bridge/transport best-effort; never raise on teardown."""
+    if device is None:
+        return
+    transport = getattr(device, "transport", None)
+    if transport is not None:
+        try:
+            transport.close()
+        except Exception:
+            pass
+        return
+    close = getattr(device, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:
+            pass
+
+
 def load_banks(profile: banks.Profile, device: object) -> list[_Bank]:
     """Read every present bank's names from a unit.
 
@@ -228,6 +247,38 @@ def _target_bank(profile: banks.Profile, mt: int, mn: int) -> banks.Bank | None:
         if bank.memory_type == mt and 0 <= mn - bank.first < bank.count:
             return bank
     return None
+
+
+def _target_bank_for_record(
+    profile: banks.Profile, mt: int, mn: int, fmt: str
+) -> banks.Bank | None:
+    """Resolve a record target by memory type *and* format.
+
+    ``mt`` alone is ambiguous: voices, drum, performances, multi and setup all
+    use memory type 0 for Int1.  The format is part of the address on the
+    wire, so a voice frame must never resolve to a performance or multi bank.
+    """
+    for bank in banks.banks(profile):
+        if bank.memory_type != mt:
+            continue
+        if not 0 <= mn - bank.first < bank.count:
+            continue
+        if bank.format == fmt:
+            return bank
+    return None
+
+
+def _target_is_safe(bank: banks.Bank) -> tuple[bool, str]:
+    """Whether a resolved target may be written, with a refusal sentence."""
+    if bank.rom:
+        return False, f"{bank.label} is read only"
+    if not bank.present:
+        return False, f"{bank.label} is not present"
+    if not bank.writable:
+        return False, f"{bank.label} is not writable"
+    if bank.memory_type is None:
+        return False, f"{bank.label} has no memory type"
+    return True, ""
 
 
 def _profile_bank_for(profile: banks.Profile, bank: Any) -> banks.Bank | None:
@@ -332,6 +383,7 @@ class Tg500edApp(App):
         Binding("I", "import", "Import"),
         Binding("L", "library", "Library"),
         Binding("D", "dedupe", "Dedupe"),
+        Binding("x", "effects", "Effects editor"),
         Binding("e", "export", "Export slot"),
         Binding("E", "export_bank", "Export bank"),
         Binding("s", "send", "Send file"),
@@ -339,7 +391,7 @@ class Tg500edApp(App):
         Binding("escape", "clear_search", "Clear search", show=False),
     ]
 
-    def __init__(  # noqa: PLR0913
+    def __init__(  # noqa: PLR0913, PLR0915
         self,
         *,
         port: str = "",
@@ -349,6 +401,7 @@ class Tg500edApp(App):
         config_path: str | None = None,
         favorites_path: str | None = None,
         favorites: Favorites | None = None,
+        library_path: str | None = None,
     ) -> None:
         super().__init__()
         self.port = port
@@ -362,7 +415,10 @@ class Tg500edApp(App):
         remembered = config.load_channel(self._config_path)
         if remembered is not None:
             self.channel = remembered
-        self.device: DemoDevice | None
+        # A sysex-library path override keeps tests and demos off the user's
+        # real database; ``None`` uses the shared per-platform default.
+        self.library_path = library_path
+        self.device: Any
         if device is not None:
             self.device = device
         else:
@@ -376,6 +432,9 @@ class Tg500edApp(App):
             _demo_banks() if self.demo or not port else cached_banks(self.profile_obj)
         )
         self.current_bank_index = 0
+        # True while the bank table is being rebuilt: the row-0 highlight a
+        # clear() emits must not silently select bank 0.
+        self._bank_populating = False
         self.search_query = ""
         # A22: which fields a search matches; printed/live name, tags, note.
         self.search_fields: dict[str, bool] = {
@@ -449,7 +508,14 @@ class Tg500edApp(App):
 
     @work(thread=True)
     def _load_device(self) -> None:
-        """Read the unit's banks off the worker thread, then fill the tables."""
+        """Read the unit's banks off the worker thread, then keep the bridge.
+
+        The same live :class:`~tg500.bridge.Bridge` is retained as
+        ``self.device`` so selection and every gated write use the port the
+        names were read from.  The previous bridge is closed on a reload;
+        a failed connect leaves no dead device behind.
+        """
+        previous = self.device
         bridge = None
         try:
             bridge = Bridge(
@@ -459,14 +525,16 @@ class Tg500edApp(App):
             )
             bridge.channel = self.channel  # type: ignore[attr-defined]
             loaded = load_banks(self.profile_obj, bridge)
+            self.device = bridge
+            if previous is not None and previous is not bridge:
+                _close_device(previous)
             self.call_from_thread(
                 self._show_loaded_banks, loaded, f"online ({self.port})"
             )
         except Exception as exc:
+            if bridge is not None and bridge is not self.device:
+                _close_device(bridge)
             self.call_from_thread(self._set_status, f"offline: {exc}")
-        finally:
-            if bridge is not None:
-                bridge.transport.close()
 
     def _show_loaded_banks(self, loaded: list[_Bank], status: str) -> None:
         cache_bank_names(loaded)
@@ -482,10 +550,33 @@ class Tg500edApp(App):
 
     def _populate_banks(self) -> None:
         table = self.query_one("#bank-table", DataTable)
-        table.clear()
-        for bank in self._visible_banks():
-            table.add_row(_literal(bank.name))
-        self._clamp_bank_index()
+        self._bank_populating = True
+        try:
+            table.clear()
+            for bank in self._visible_banks():
+                table.add_row(_literal(bank.name))
+            self._clamp_bank_index()
+            # Put the cursor back on the selected bank.  Without this the
+            # clear()/add_row sequence leaves row 0 highlighted, and the
+            # posted highlight moves the browser to bank 0 on every reload.
+            target = 0
+            visible = self._visible_banks()
+            if self.banks and 0 <= self.current_bank_index < len(self.banks):
+                current = self.banks[self.current_bank_index]
+                for row, bank in enumerate(visible):
+                    if bank is current:
+                        target = row
+                        break
+            if table.row_count:
+                table.move_cursor(row=target)
+        finally:
+            try:
+                self.call_after_refresh(self._end_bank_populate)
+            except Exception:
+                self._bank_populating = False
+
+    def _end_bank_populate(self) -> None:
+        self._bank_populating = False
 
     # --- A22: search fields + category filter -----------------------------
 
@@ -632,9 +723,13 @@ class Tg500edApp(App):
             # best effort: keep first selected
             index = 0
         name = slots[index].name if slots else ""
+        try:
+            number = bank.slots.index(slots[index]) if slots else 0
+        except ValueError:
+            number = index
         detail = (
             f"Bank: {_literal(bank.name)}  Kind: {_literal(bank.kind)}  "
-            f"Index: {index}  Name: {_literal(name)}  "
+            f"Index: {number}  Name: {_literal(name)}  "
             f"Channel: {self.channel + 1}"
         )
         detail += self._favourites_detail(bank, slots[index] if slots else None)
@@ -650,6 +745,8 @@ class Tg500edApp(App):
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         table = event.data_table
         if table.id == "bank-table":
+            if getattr(self, "_bank_populating", False):
+                return
             self.current_bank_index = self._bank_index_for_row(event.cursor_row)
             self.search_query = self.query_one("#search", Input).value
             self._populate_slots()
@@ -664,13 +761,21 @@ class Tg500edApp(App):
         slots = self._filtered_slots()
         if 0 <= row < len(slots):
             slot = slots[row]
+            try:
+                number = bank.slots.index(slot)
+            except ValueError:
+                number = row
             detail = (
                 f"Bank: {_literal(bank.name)}  Kind: {_literal(bank.kind)}  "
-                f"Index: {row}  Name: {_literal(slot.name)}  "
+                f"Index: {number}  Name: {_literal(slot.name)}  "
                 f"Channel: {self.channel + 1}"
             )
             detail += self._favourites_detail(bank, slot)
-            self.query_one("#detail", Static).update(detail)
+            try:
+                self.query_one("#detail", Static).update(detail)
+            except Exception:
+                # Detail widget not yet mounted (e.g., during screen transitions)
+                pass
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         if event.data_table.id == "bank-table":
@@ -688,6 +793,8 @@ class Tg500edApp(App):
             self._update_detail()
 
     def action_next_pane(self) -> None:
+        if self.screen is not self.screen_stack[0]:
+            return
         bank = self.query_one("#bank-table", DataTable)
         slot = self.query_one("#slot-table", DataTable)
         if self.focused is bank:
@@ -696,9 +803,18 @@ class Tg500edApp(App):
             bank.focus()
 
     def action_prev_pane(self) -> None:
-        self.action_next_pane()
+        if self.screen is not self.screen_stack[0]:
+            return
+        bank = self.query_one("#bank-table", DataTable)
+        slot = self.query_one("#slot-table", DataTable)
+        if self.focused is bank:
+            slot.focus()
+        else:
+            bank.focus()
 
     def action_cursor_down(self) -> None:
+        if self.screen is not self.screen_stack[0]:
+            return
         table = self._focused_table()
         table.action_cursor_down()
         if table.id == "slot-table":
@@ -712,6 +828,8 @@ class Tg500edApp(App):
             screen, "action_keep_best"
         ):
             screen.action_keep_best()  # type: ignore[attr-defined]
+            return
+        if screen is not self.screen_stack[0]:
             return
         table = self._focused_table()
         table.action_cursor_up()
@@ -735,6 +853,41 @@ class Tg500edApp(App):
         self._set_status(f"reloading {self.port} ...")
         self._load_device()
 
+    def _stored_record_data(self, bank: Any, index: int) -> bytes | None:
+        """The focused slot's record payload, from a live unit or demo device.
+
+        The browser cache holds names only, so an editor page must read the
+        selected record before rendering its values.  Demo devices expose
+        one invented record per kind; a live bridge is read with the same
+        ``read_record`` path every other screen uses.  Failure or an
+        unreadable bank returns ``None`` (rows still render, values stay
+        blank) rather than opening a port or guessing bytes.
+        """
+        device = getattr(self, "device", None)
+        if device is None:
+            return None
+        profile_bank = _profile_bank_for(self.profile_obj, bank)
+        kind = _normalised_init_kind(
+            str(getattr(profile_bank, "kind", "") or getattr(bank, "kind", "") or "")
+        )
+        if isinstance(device, DemoDevice) or not hasattr(device, "read_record"):
+            if kind not in ("voice", "drum", "performance", "multi", "setup"):
+                return None
+            value = getattr(device, kind, None)
+            return bytes(value) if isinstance(value, (bytes, bytearray)) else None
+        if profile_bank is None or profile_bank.memory_type is None:
+            return None
+        try:
+            record = device.read_record(
+                profile_bank.format,
+                profile_bank.memory_type,
+                profile_bank.first + int(index),
+            )
+        except Exception:
+            return None
+        value = getattr(record, "data", None)
+        return bytes(value) if isinstance(value, (bytes, bytearray)) else None
+
     def _voice_screen_data(self, bank: Any, index: int, page: Any) -> Any:
         from tg500ed.screens.voice_amp import VoiceAmpScreen
         from tg500ed.screens.voice_amp_filter import VoiceAmpFilterScreen
@@ -746,8 +899,7 @@ class Tg500edApp(App):
         from tg500ed.screens.voice_osc import VoiceOscScreen
         from tg500ed.screens.voice_pitch import VoicePitchScreen
 
-        device = getattr(self, "device", None)
-        data = getattr(device, "voice", None)
+        data = self._stored_record_data(bank, index)
         page_name = str(page).lower().strip() if page is not None else "common"
         norm = page_name.replace("_", " ").replace("-", " ").replace("/", " ")
         cls: Any = VoiceCommonScreen
@@ -790,50 +942,39 @@ class Tg500edApp(App):
     def _performance_screen_data(self, bank: Any, index: int, page: Any = None) -> Any:
         from tg500ed.screens.performance import PerformanceScreen
 
-        device = getattr(self, "device", None)
-        data = None
-        for attr in ("performance", "perf"):
-            value = getattr(device, attr, None)
-            if value is not None:
-                data = value
-                break
-        return PerformanceScreen(data=data, bank=bank, slot=index, page=page)
+        return PerformanceScreen(
+            data=self._stored_record_data(bank, index),
+            bank=bank,
+            slot=index,
+            page=page,
+        )
 
     def _multi_screen_data(self, bank: Any, index: int, page: Any = None) -> Any:
         from tg500ed.screens.multi import MultiScreen
 
-        device = getattr(self, "device", None)
-        data = None
-        for attr in ("multi",):
-            value = getattr(device, attr, None)
-            if value is not None:
-                data = value
-                break
-        return MultiScreen(data=data, bank=bank, slot=index, page=page)
+        return MultiScreen(
+            data=self._stored_record_data(bank, index),
+            bank=bank,
+            slot=index,
+            page=page,
+        )
 
     def _drum_screen_data(self, bank: Any, index: int, page: Any = None) -> Any:
         from tg500ed.screens.drum import DrumScreen
 
-        device = getattr(self, "device", None)
-        data = None
-        for attr in ("drum",):
-            value = getattr(device, attr, None)
-            if value is not None:
-                data = value
-                break
-        return DrumScreen(data=data, bank=bank, slot=index, page=page)
+        return DrumScreen(
+            data=self._stored_record_data(bank, index),
+            bank=bank,
+            slot=index,
+            page=page,
+        )
 
     def _setup_screen_data(self, bank: Any, index: int, page: Any = None) -> Any:
         from tg500ed.screens.setup import SetupScreen
 
-        device = getattr(self, "device", None)
-        data = None
-        for attr in ("setup",):
-            value = getattr(device, attr, None)
-            if value is not None:
-                data = value
-                break
-        return SetupScreen(data=data, bank=bank, slot=index)
+        return SetupScreen(
+            data=self._stored_record_data(bank, index), bank=bank, slot=index
+        )
 
     def _screen_data_for_kind(
         self, kind: str, bank: Any, index: int, page: Any = None
@@ -852,6 +993,59 @@ class Tg500edApp(App):
         elif "setup" in kind:
             result = self._setup_screen_data(bank, index, page)
         return result
+
+    def _editor_data_for(self, bank: Any, index: int, page: Any = None) -> Any:
+        """Build the dataclass for one editor page (``fx`` is effects)."""
+        kind = str(getattr(bank, "kind", "") or "").lower()
+        page_name = str(page).lower().strip() if page is not None else ""
+        if "effect" in page_name or "fx" in page_name or page_name in ("x",):
+            return self._effects_screen_data(bank, index, page)
+        return self._screen_data_for_kind(kind, bank, index, page)
+
+    def _editor_pages_for(  # noqa: PLR0911
+        self, bank: Any, page: Any = None
+    ) -> tuple[Any, ...]:
+        """The pages the open editor can cycle through for this bank kind."""
+        kind = _normalised_init_kind(str(getattr(bank, "kind", "") or "").lower())
+        page_name = str(page).lower().strip() if page is not None else ""
+        if "effect" in page_name or "fx" in page_name or page_name in ("x",):
+            return ("fx",)
+        if kind == banks.Kind.VOICE:
+            return (
+                "common",
+                "osc",
+                "pitch",
+                "lfo",
+                "amp",
+                "amp filter",
+                "filter",
+                "feg",
+                "ctrl",
+            )
+        if kind == banks.Kind.PERFORMANCE:
+            from tg500 import model
+
+            return (
+                "common",
+                *(key for key in sorted(model.PERF_BINDINGS) if key),
+            )
+        if kind == banks.Kind.MULTI:
+            from tg500 import model
+
+            return (
+                "common",
+                *(key for key in sorted(model.MULTI_BINDINGS) if key),
+            )
+        if kind == banks.Kind.DRUM:
+            from tg500 import model
+
+            return (
+                "common",
+                *(key for key in sorted(model.DRUM_BINDINGS) if key),
+            )
+        if kind == banks.Kind.SETUP:
+            return ("common",)
+        return ()
 
     def _editor_screen_for(
         self, bank: Any, index: int, page: Any = None, screen: Any = None
@@ -873,11 +1067,20 @@ class Tg500edApp(App):
                 title = None
         if title is None:
             title = str(getattr(bank, "kind", "Editor") or "Editor").title()
+        pages = () if screen is not None else self._editor_pages_for(bank, page)
+        loader = None
+        if pages:
+            loader = lambda requested: self._editor_data_for(  # noqa: E731
+                bank, index, requested
+            )
         return EditorScreen(
             screen_data,
             title=title,
             gate=getattr(self, "gate", None),
             session=getattr(self, "session", None),
+            pages=pages,
+            page_loader=loader,
+            page=page,
         )
 
     async def _forward_enter_to_modal(self, screen: Any) -> None:
@@ -911,7 +1114,7 @@ class Tg500edApp(App):
             if inspect.isawaitable(result):
                 await result
 
-    async def action_select(self) -> None:  # noqa: PLR0911
+    async def action_select(self) -> None:  # noqa: C901, PLR0911
         # In the dedupe modal, `enter` keeps the group's best rather than
         # selecting a slot; the app's priority `enter` would otherwise shadow
         # the modal's own binding.
@@ -947,9 +1150,9 @@ class Tg500edApp(App):
         except ValueError:
             index = row
         self._update_detail_for_cursor(row)
-        # Open the matching read-only editor page for this slot's bank kind.
-        self.push_screen(self._editor_screen_for(bank, index))
-        # A real MIDI port is required to send anything to the unit.
+        # Select on the unit first so the channel/CC/program result exists
+        # before the editor covers the status line; the same message is
+        # then surfaced on the editor's own status line.
         device = self.device
         if (
             self.demo
@@ -958,21 +1161,54 @@ class Tg500edApp(App):
             or isinstance(device, DemoDevice)
             or not hasattr(device, "send")
         ):
+            self.push_screen(self._editor_screen_for(bank, index))
             self._set_status("demo mode (no MIDI port opened)")
             return
         try:
             selection = banks.selection(self.profile_obj, bank.key, index)
             messages = selection.messages(self.channel)
         except (KeyError, ValueError) as exc:
+            self.push_screen(self._editor_screen_for(bank, index))
             self._set_status(f"cannot select: {exc}")
             return
         for message in messages:
             device.send(bytes(message))
-        self._set_status(
+        status = (
             f"selected {bank.name} {index:03d} on channel {self.channel + 1} "
             f"(CC0 {selection.cc0}, CC32 {selection.cc32}, "
             f"program {selection.program}) bytes {messages}"
         )
+        screen = self._editor_screen_for(bank, index)
+        try:
+            screen._pending_status = status  # type: ignore[attr-defined]
+        except Exception:
+            pass
+        self.push_screen(screen)
+        self._set_status(status)
+        try:
+            screen._page_status(status)  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+    def action_effects(self) -> None:
+        """``x``: open the effects editor for the focused slot.
+
+        Effects are a measured-map page rather than a stored record, so it
+        has its own route: no profile bank has an ``effect`` kind.  With no
+        measured map the page shows the documented refusal; this action never
+        writes and never opens a port.
+        """
+        target = self._current_favourite_target()
+        if target is None:
+            self._set_status("effects: no slot selected")
+            return
+        bank, _slot, _bank_id, number = target
+        self.push_screen(self._editor_screen_for(bank, number, page="fx"))
+
+    # Friendly aliases.
+    action_effects_editor = action_effects
+    action_open_effects = action_effects
+    action_fx = action_effects
 
     # --- A21: persistent favourites / ratings / tags / notes -----------------
 
@@ -1108,7 +1344,7 @@ class Tg500edApp(App):
 
         self.push_screen(
             PromptScreen(f"Rating 0-5 for {slot.name}:", str(current)), apply
-        )
+        )  # type: ignore[arg-type]
 
     def action_edit_tags(self) -> None:
         """``t``: edit a slot's comma-separated tags (persisted)."""
@@ -1133,7 +1369,7 @@ class Tg500edApp(App):
         self.push_screen(
             PromptScreen(f"Tags (comma-separated) for {slot.name}:", current),
             apply,
-        )
+        )  # type: ignore[arg-type]
 
     def action_edit_note(self) -> None:
         """``n``: edit a slot's free-text note (persisted)."""
@@ -1155,7 +1391,7 @@ class Tg500edApp(App):
             )
             self._set_status(f"note for {_literal(slot.name)} saved")
 
-        self.push_screen(PromptScreen(f"Note for {slot.name}:", current), apply)
+        self.push_screen(PromptScreen(f"Note for {slot.name}:", current), apply)  # type: ignore[arg-type]
 
     def action_cycle_favourites(self) -> None:
         """``v``/``F``: cycle all → favourites → non-favourites → all."""
@@ -1295,7 +1531,7 @@ class Tg500edApp(App):
 
         self.push_screen(
             PromptScreen("MIDI channel (1-16):", str(self.channel + 1)), apply
-        )
+        )  # type: ignore[arg-type]
 
     def action_undo(self) -> None:
         """``u``: undo the most recent gated write.
@@ -1304,6 +1540,8 @@ class Tg500edApp(App):
         gate or demo/no-port session sends nothing.  Safe when no session
         is attached.  Undo state is owned by the shared ``WriteSession``.
         """
+        if self.screen is not self.screen_stack[0]:
+            return
         session = self.session
         if not isinstance(session, WriteSession):
             self._set_status("undo: nothing to undo")
@@ -1331,6 +1569,8 @@ class Tg500edApp(App):
         nothing.  Safe when no session is attached.  Stops at the first
         failure, leaving that entry on the undo log.
         """
+        if self.screen is not self.screen_stack[0]:
+            return
         session = self.session
         if not isinstance(session, WriteSession):
             self._set_status("undo all: nothing to undo")
@@ -1683,7 +1923,7 @@ class Tg500edApp(App):
 
         self.push_screen(
             PromptScreen("Send file (.syx/.mid/raw):", ""), self._send_chosen
-        )
+        )  # type: ignore[arg-type]
 
     # Friendly aliases for callers/tests.
     action_send_file = action_send
@@ -1693,9 +1933,21 @@ class Tg500edApp(App):
     def _send_chosen(self, path: str | None) -> None:
         if not path:
             return
-        self._do_send_file(str(path))
+        if self._armed_gate_for_write("send") is None:
+            return
+        self.push_screen(
+            ConfirmScreen(
+                f"Send the records in {path} to the unit?\n"
+                "Every target is validated first; each write is backed up, "
+                "read back and undoable.",
+                confirm="Send",
+                cancel="Cancel",
+                danger=True,
+            ),
+            lambda ok: self._do_send_file(str(path)) if ok else None,  # type: ignore[arg-type]
+        )
 
-    def _do_send_file(self, path: str) -> bool:  # noqa: C901, PLR0911, PLR0912
+    def _do_send_file(self, path: str) -> bool:  # noqa: C901, PLR0911
         """Send a file's records to their own targets through ``WriteSession``."""
         gate = self._armed_gate_for_write("send")
         if gate is None:
@@ -1725,29 +1977,18 @@ class Tg500edApp(App):
                     f"send refused: record {name!r} has no memory target; nothing sent"
                 )
                 return False
-            target = _target_bank(self.profile_obj, mt, mn)
+            fmt = str(getattr(source_record, "fmt", "") or "")
+            target = _target_bank_for_record(self.profile_obj, mt, mn, fmt)
             if target is None:
                 self._set_status(
                     f"send refused: record {name!r} target mt={mt} mn={mn} "
-                    "is unknown; nothing sent"
+                    f"format {fmt!r} is unknown or mismatched; nothing sent"
                 )
                 return False
-            if target.rom:
+            safe, why = _target_is_safe(target)
+            if not safe:
                 self._set_status(
-                    f"send refused: record {name!r} targets a read-only bank; "
-                    "nothing sent"
-                )
-                return False
-            if not target.present:
-                self._set_status(
-                    f"send refused: record {name!r} targets an absent bank; "
-                    "nothing sent"
-                )
-                return False
-            if not target.writable:
-                self._set_status(
-                    f"send refused: record {name!r} targets a non-writable bank; "
-                    "nothing sent"
+                    f"send refused: record {name!r} targets {why}; nothing sent"
                 )
                 return False
         # Full safety backup first; re-arm the shared gate on it.
@@ -1794,8 +2035,25 @@ class Tg500edApp(App):
         (``pre-store-``), writes through ``WriteSession`` with read-back and
         keeps the previous stored record as an undo inverse.  A locked gate,
         demo/no-port session, ROM/read-only or absent bank sends nothing.
+        The write is confirmed after the gate check.
         """
-        self._do_store()
+        if self._armed_gate_for_write("store") is None:
+            return
+        target = self._current_favourite_target()
+        if target is None:
+            self._set_status("store refused: no slot selected; nothing sent")
+            return
+        bank, _slot, _bank_id, number = target
+        self.push_screen(
+            ConfirmScreen(
+                f"Store the edit buffer into {_literal(bank.name)} "
+                f"{number:03d}?\nThis overwrites the stored record.",
+                confirm="Store",
+                cancel="Cancel",
+                danger=True,
+            ),
+            lambda ok: self._do_store() if ok else None,  # type: ignore[arg-type]
+        )
 
     # Friendly aliases for callers/tests.
     action_store_edit_buffer = action_store
@@ -2041,9 +2299,25 @@ class Tg500edApp(App):
         refuses setup/ROM/read-only targets, requires an armed shared
         :class:`SessionGate`, takes a fresh full safety backup, writes through
         the shared :class:`WriteSession`, verifies read-back and keeps the
-        previous record as an undo inverse.
+        previous record as an undo inverse.  The write is confirmed first.
         """
-        self._do_init()
+        if self._armed_gate_for_write("init") is None:
+            return
+        target = self._current_init_target()
+        if target is None:
+            self._set_status("init refused: no slot selected")
+            return
+        bank, number = target
+        self.push_screen(
+            ConfirmScreen(
+                f"Initialise {_literal(getattr(bank, 'name', bank))} "
+                f"{number:03d}?\nThis overwrites the stored record.",
+                confirm="Initialise",
+                cancel="Cancel",
+                danger=True,
+            ),
+            lambda ok: self._do_init() if ok else None,  # type: ignore[arg-type]
+        )
 
     # Friendly aliases for callers/tests.
     action_init_record = action_init
@@ -2262,7 +2536,7 @@ class Tg500edApp(App):
         default = str(self._default_backup_dir())
         self.push_screen(
             PromptScreen("Backup directory:", default), self._backup_dir_chosen
-        )
+        )  # type: ignore[arg-type]
 
     def _backup_dir_chosen(self, path: str | None) -> None:
         self._do_backup(path)
@@ -2307,7 +2581,7 @@ class Tg500edApp(App):
         self.push_screen(
             PromptScreen("Restore from backup directory:", "backups/"),
             self._restore_dir_chosen,
-        )
+        )  # type: ignore[arg-type]
 
     def _restore_dir_chosen(self, path: str | None) -> None:
         if not path or not str(path).strip():
@@ -2325,7 +2599,7 @@ class Tg500edApp(App):
         self.push_screen(
             BackupModal(manifest, title="Restore manifest"),
             lambda _r: self._restore_confirm_one(),
-        )
+        )  # type: ignore[arg-type]
 
     def _restore_confirm_one(self) -> None:
         directory = getattr(self, "_restore_directory", "")
@@ -2392,16 +2666,21 @@ class Tg500edApp(App):
             cast(Any, device).gate = gate
         except Exception:
             pass
+        session = self._shared_session(device, gate)
+        # Keep the inverse before the first write: restore_all may fail after
+        # it has written part of the set, and `u` must still be able to undo
+        # whatever landed.  Re-writing a record that was not reached is a
+        # harmless no-op, so the conservative order is safe.
+        self._record_restore_undo(session, safety.directory, directory)
+        self.backup = safety
         try:
             report = backup.restore_all(device, directory)  # type: ignore[arg-type]
         except Exception as exc:
-            self.backup = safety
-            self._set_status(f"restore failed: {exc}")
+            self._set_status(
+                f"restore failed: {exc}; safety backup at {safety.directory}; "
+                "undo available"
+            )
             return False
-        self.backup = safety
-        if self.session is None:
-            self.session = WriteSession(device)  # type: ignore[arg-type]
-        self._record_restore_undo(self.session, safety.directory, directory)
         restored = len(getattr(report, "restored", ()) or ())
         self._set_status(
             f"restored {restored} record(s); safety backup at {safety.directory}"
@@ -2436,6 +2715,8 @@ class Tg500edApp(App):
         inp.value = ""
 
     def action_help(self) -> None:
+        if isinstance(self.screen, HelpModal):
+            return
         self.push_screen(HelpModal())
 
     def action_library(self) -> None:
@@ -2443,11 +2724,17 @@ class Tg500edApp(App):
         self._open_library()
 
     def _open_library(self) -> None:  # noqa: C901
+        from tg500 import dumps as dumps_mod
         from tg500 import syxdb
         from tg500ed.demo import DemoDevice
         from vinsynlib.ui.library import CaptureItem, LibraryScreen, SourceRow
 
-        lib = syxdb.SyxLibrary()
+        path = self.library_path
+        if path is None and self.demo:
+            # Demo runs must not read, create or mutate the user's real
+            # sysex library (capture and dedupe are destructive).
+            path = ":memory:"
+        lib = syxdb.SyxLibrary(path) if path is not None else syxdb.SyxLibrary()
         screen_ref: dict[str, Any] = {"screen": None}
 
         def import_source() -> list[SourceRow] | None:
@@ -2483,7 +2770,7 @@ class Tg500edApp(App):
                 if scr is not None:
                     scr.stage_import(rows)
 
-            self.push_screen(PromptScreen("Import file (.syx/.mid/raw):", ""), picked)
+            self.push_screen(PromptScreen("Import file (.syx/.mid/raw):", ""), picked)  # type: ignore[arg-type]
             return None
 
         app = self
@@ -2500,54 +2787,46 @@ class Tg500edApp(App):
                 if device is None:
                     return []
                 if isinstance(device, DemoDevice):
+                    target = app._current_favourite_target()
+                    if target is None:
+                        return []
+                    bank, slot, _bank_id, number = target
+                    kind = _normalised_init_kind(str(bank.kind).lower())
+                    data = getattr(device, kind, None)
+                    if not isinstance(data, (bytes, bytearray)):
+                        return []
                     return [
                         CaptureItem(
-                            slot=0,
-                            name="Demo Voice 1",
-                            record=bytes(device.voice),
-                            kind="voice",
+                            slot=number,
+                            name=slot.name,
+                            record=bytes(data),
+                            kind=kind,
                         )
                     ]
                 if not hasattr(device, "read_record"):
                     return []
-                try:
-                    bank = app.banks[app.current_bank_index]
-                except Exception:
-                    return []
-                slot_index = 0
-                try:
-                    table = app.query_one("#slot-table", DataTable)
-                    if table.cursor_row is not None and table.cursor_row >= 0:
-                        slot_index = int(table.cursor_row)
-                except Exception:
-                    pass
+                target = app._current_favourite_target()
+                if target is None:
+                    try:
+                        bank = app.banks[app.current_bank_index]
+                    except Exception:
+                        return []
+                    slot_index = 0
+                else:
+                    bank, _slot, _bank_id, slot_index = target
                 fmt_map = {
-                    "voice": ("voice", __import__("tg500").dumps.FMT_VOICE),
-                    "performance": ("performance", __import__("tg500").dumps.FMT_PERF),
-                    "multi": ("multi", __import__("tg500").dumps.FMT_MULTI),
-                    "drum": ("drum", __import__("tg500").dumps.FMT_DRUM),
-                    "drum kit": ("drum", __import__("tg500").dumps.FMT_DRUM),
-                    "setup": ("setup", __import__("tg500").dumps.FMT_SETUP),
+                    "voice": ("voice", dumps_mod.FMT_VOICE),
+                    "performance": ("performance", dumps_mod.FMT_PERF),
+                    "multi": ("multi", dumps_mod.FMT_MULTI),
+                    "drum": ("drum", dumps_mod.FMT_DRUM),
+                    "drum kit": ("drum", dumps_mod.FMT_DRUM),
+                    "setup": ("setup", dumps_mod.FMT_SETUP),
                 }
                 mapped = fmt_map.get(str(bank.kind).lower())
                 if mapped is None:
                     return []
                 kind_name = mapped[0]
-                # resolve profile bank for memory_type
-                try:
-                    profile_bank = None
-                    for pb in app.profile_obj.banks:
-                        if getattr(pb, "key", None) == getattr(bank, "key", None):
-                            profile_bank = pb
-                            break
-                    if profile_bank is None:
-                        # fall back to first bank of same kind
-                        for pb in app.profile_obj.banks:
-                            if pb.kind == bank.kind:
-                                profile_bank = pb
-                                break
-                except Exception:
-                    profile_bank = None
+                profile_bank = _profile_bank_for(app.profile_obj, bank)
                 if (
                     profile_bank is None
                     or getattr(profile_bank, "memory_type", None) is None
@@ -2557,7 +2836,7 @@ class Tg500edApp(App):
                     record = device.read_record(
                         profile_bank.format,
                         profile_bank.memory_type,
-                        profile_bank.first + slot_index,
+                        profile_bank.first + int(slot_index),
                     )
                 except Exception:
                     return []
@@ -2587,6 +2866,7 @@ class Tg500edApp(App):
         gate_adapter = AppWriteGate(app)
         screen = LibraryScreen(
             library=lib,
+            favorites=self.favourites,
             import_source=import_source,
             capture_source=capture_source,
             write_gate=gate_adapter,
@@ -2615,8 +2895,13 @@ class Tg500edApp(App):
         if library is None:
             from tg500 import syxdb
 
+            chosen = path if path is not None else self.library_path
+            if chosen is None and self.demo:
+                chosen = ":memory:"
             library = (
-                syxdb.SyxLibrary() if path is None else syxdb.SyxLibrary(str(path))
+                syxdb.SyxLibrary(str(chosen))
+                if chosen is not None
+                else syxdb.SyxLibrary()
             )
         self.push_screen(DedupeModal(library=library))
 
@@ -2639,7 +2924,7 @@ class Tg500edApp(App):
         def picked(path: str | None) -> None:
             self._import_path_chosen(path)
 
-        self.push_screen(PromptScreen("Import file (.syx/.mid/raw):", ""), picked)
+        self.push_screen(PromptScreen("Import file (.syx/.mid/raw):", ""), picked)  # type: ignore[arg-type]
 
     def _import_path_chosen(self, path: str | None) -> None:
         if not path:
@@ -2653,32 +2938,104 @@ class Tg500edApp(App):
             return
         records = getattr(source, "records", ()) or ()
         self._import_source = source
-        from tg500ed.screens.editor import EditorScreen
+        from tg500ed.screens.editor import ImportPreviewScreen
         from tg500ed.screens.library_import import LibraryImportScreen
 
         screen_data = LibraryImportScreen(
             file=path, source=source, records=list(records)
         )
         self.push_screen(
-            EditorScreen(
+            ImportPreviewScreen(
                 screen_data,
                 title="Import preview",
                 gate=self.gate,
                 session=self.session,
+                on_write=self._prompt_import_write,
             )
         )
         self._set_status(
             f"import: {getattr(source, 'container', '?')}, "
-            f"{len(list(records))} record(s) from {path}"
+            f"{len(list(records))} record(s) from {path}; press i to map/write"
         )
+
+    def _default_import_target(self) -> tuple[str, int]:
+        target = self._current_favourite_target()
+        if target is None:
+            return "", 0
+        bank, _slot, _bank_id, number = target
+        key = str(getattr(bank, "key", "") or "")
+        return key, number
+
+    def _prompt_import_write(self) -> None:
+        """``i`` in the import preview: choose a target, confirm, then write."""
+        if self._import_source is None:
+            self._set_status("import: no source chosen")
+            return
+        if self._armed_gate_for_write("import") is None:
+            return
+        default_key, default_slot = self._default_import_target()
+        default = f"{default_key} {default_slot}".strip()
+        self.push_screen(
+            PromptScreen("Import target (bank-key slot):", default),
+            self._import_target_chosen,
+        )  # type: ignore[arg-type]
+
+    def _import_target_chosen(self, text: str | None) -> None:
+        if not text or not text.strip():
+            self._set_status("import cancelled: no target")
+            return
+        parts = text.split()
+        bank_key = parts[0]
+        try:
+            slot = int(parts[1]) if len(parts) > 1 else 0
+        except ValueError:
+            self._set_status("import target must be: bank-key slot")
+            return
+        try:
+            target = banks.bank(self.profile_obj, bank_key)
+        except KeyError:
+            self._set_status(f"import refused: no bank {bank_key!r}")
+            return
+        source = self._import_source
+        records = list(getattr(source, "records", ()) or ())
+        if not records:
+            self._set_status("import: no records to write")
+            return
+        mapping = [
+            f"{getattr(record, 'name', '?')} -> {target.label} {slot + i:03d}"
+            for i, record in enumerate(records)
+        ]
+        preview = "\n".join(mapping[:8])
+        if len(mapping) > 8:
+            preview += f"\n... and {len(mapping) - 8} more"
+        self.push_screen(
+            ConfirmScreen(
+                f"Import {len(records)} record(s) into {target.label}?\n"
+                f"{preview}\n\nThis overwrites stored memory.",
+                confirm="Import",
+                cancel="Cancel",
+                danger=True,
+            ),
+            lambda ok: self._import_confirm_done(ok, bank_key, slot),
+        )  # type: ignore[arg-type]
+
+    def _import_confirm_done(
+        self, answer: bool | None, bank_key: str, slot: int
+    ) -> None:
+        if not answer:
+            self._set_status("import cancelled")
+            return
+        self._import_write(bank=bank_key, slot=slot)
 
     def _import_target_for(self, source_record: Any, bank: Any = None) -> Any:
         mt = getattr(source_record, "mt", None)
         mn = getattr(source_record, "mn", None)
         if mt is not None and mn is not None:
-            target = _target_bank(self.profile_obj, mt, mn)
-            if target is not None:
-                return target
+            fmt = str(getattr(source_record, "fmt", "") or "")
+            # An explicit source target must resolve to the *same format*;
+            # falling back to the focused bank would silently retarget a
+            # mislabelled record into another kind's memory.
+            return _target_bank_for_record(self.profile_obj, mt, mn, fmt)
         return bank
 
     def _import_write(  # noqa: PLR0915, PLR0912, PLR0911, C901, PLR0913, PLR0917
@@ -2721,37 +3078,15 @@ class Tg500edApp(App):
                 bank = banks.bank(self.profile_obj, bank)
             except Exception:
                 bank = None
-        # No write without an armed shared SessionGate (press `w` first): a
-        # locked gate sends nothing.
-        gate = self.gate if isinstance(self.gate, SessionGate) else None
-        if gate is None or not gate.armed:
-            self._set_status("import refused: write gate is not armed (press w first)")
+        # No write without an armed shared SessionGate (press `w` first):
+        # a locked gate, demo/no-port session or read-only profile sends
+        # nothing.
+        gate = self._armed_gate_for_write("import")
+        if gate is None:
             return False
-        # Safety backup first.
-        import tempfile
-        from pathlib import Path
-
-        destination = Path(tempfile.mkdtemp(prefix="pre-import-"))
-        try:
-            safety = backup.backup_all(device, destination)
-        except Exception as exc:
-            self._set_status(f"import: backup failed: {exc}")
-            return False
-        try:
-            if hasattr(device, "gate"):
-                device.gate = gate
-        except Exception:
-            pass
-        # Use the shared gated session; record undo on it.
-        if (
-            isinstance(self.session, WriteSession)
-            and getattr(self.session, "bridge", None) is device
-        ):
-            session = self.session
-        else:
-            session = WriteSession(device)
-        self.backup = safety
-        self.session = session
+        # Plan and validate every record before the first write: a bad record
+        # must refuse without leaving an earlier record half-written.
+        from tg500 import dumps, messages
 
         cursor = 0
         if bank is not None:
@@ -2761,16 +3096,26 @@ class Tg500edApp(App):
                 cursor = bank.first
         else:
             cursor = int(slot) if slot is not None else 0
-        mapping: list[str] = []
-        wrote = 0
+        planned: list[tuple[Any, int, Any, str, str]] = []
         for source_record in records:
             target = self._import_target_for(source_record, bank)
             if target is None:
                 name = getattr(source_record, "name", source_record)
                 self._set_status(f"import: no writable target for {name}")
                 return False
+            safe, why = _target_is_safe(target)
+            if not safe:
+                self._set_status(f"import refused: {why}")
+                return False
+            source_fmt = str(getattr(source_record, "fmt", "") or "")
+            if source_fmt != target.format:
+                name = getattr(source_record, "name", source_record)
+                self._set_status(
+                    f"import refused: {name!r} is {source_fmt!r}, not {target.format!r}"
+                )
+                return False
             mt = target.memory_type
-            if mt is None:
+            if mt is None:  # pragma: no cover - _target_is_safe checked
                 self._set_status(f"import: {target.label} has no memory type")
                 return False
             if bank is not None and (getattr(source_record, "mt", None) is None):
@@ -2779,8 +3124,13 @@ class Tg500edApp(App):
                 mn = getattr(source_record, "mn", None)
                 new_slot = mn if mn is not None else cursor
             if not (target.first <= new_slot < target.first + target.count):
-                new_slot = target.first
-            # old name best-effort
+                name = getattr(source_record, "name", source_record)
+                self._set_status(
+                    f"import refused: {name!r} slot {new_slot} is outside "
+                    f"{target.label}; nothing sent"
+                )
+                return False
+            # old name best-effort (read only)
             old_name = "?"
             try:
                 old_rec = device.read_record(target.format, mt, new_slot)
@@ -2789,8 +3139,6 @@ class Tg500edApp(App):
                 pass
             record = _source_to_record(source_record)
             # rebuild with the chosen target address
-            from tg500 import dumps, messages
-
             record = dumps.parse_dump(
                 messages.bulk_dump(
                     0,
@@ -2800,16 +3148,35 @@ class Tg500edApp(App):
                     getattr(source_record, "raw", record.data),
                 )
             )
+            planned.append(
+                (
+                    target,
+                    new_slot,
+                    record,
+                    old_name,
+                    str(getattr(source_record, "name", "?")),
+                )
+            )
+            cursor += 1
+            if bank is not None and cursor >= bank.first + bank.count:
+                break
+        # Full safety backup first; every target has now been validated.
+        # Re-arm the shared gate on the fresh backup (fail closed).
+        safety = self._fresh_safety(device, gate, "pre-import-", "import")
+        if safety is None:
+            return False
+        session = self._shared_session(device, gate)
+
+        mapping: list[str] = []
+        wrote = 0
+        for target, new_slot, record, old_name, source_name in planned:
             try:
                 session.write(record, action=f"import {target.label} {new_slot:03d}")
             except Exception as exc:
                 self._set_status(f"import: write failed: {exc}")
                 return False
-            mapping.append(f"{old_name} -> {getattr(source_record, 'name', '?')}")
+            mapping.append(f"{old_name} -> {source_name}")
             wrote += 1
-            cursor += 1
-            if bank is not None and cursor >= bank.first + bank.count:
-                break
         self._import_source = source
         msg = "imported {} record(s); {}; safety backup at {}".format(
             wrote,

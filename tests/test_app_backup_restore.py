@@ -228,6 +228,32 @@ async def test_restore_refused_without_armed_gate(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_failed_restore_still_keeps_the_undo_inverse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge, mem = _memory_bridge("Alpha")
+    app = _make_app(bridge, tmp_path)
+    src = tmp_path / "src"
+    backup.backup_all(bridge, src)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        mem.sent.clear()
+
+        def boom(*_args: object, **_kwargs: object) -> object:
+            raise backup.RestoreError("partial failure")
+
+        monkeypatch.setattr(backup, "restore_all", boom)
+        assert app._do_restore(str(src)) is False
+        assert app.session is not None
+        assert len(app.session.log) >= 1
+        status = str(app.query_one("#status").render()).lower()
+        assert "partial failure" in status
+        assert "undo available" in status
+        assert "safety backup" in status
+
+
+@pytest.mark.asyncio
 async def test_restore_refused_in_demo(tmp_path: Path) -> None:
     from tg500ed.demo import DemoDevice
 
@@ -252,24 +278,55 @@ async def test_armed_restore_takes_safety_reads_back_keeps_undo(
         app.action_arm_write()  # `w`: arm SessionGate with a full backup
         assert isinstance(app.gate, SessionGate)
         assert app.gate.armed
+        # Change every stored record first, so the restore has real work to
+        # do and a no-op would be visible.
+        alternate = {(r.fmt, r.mt, r.mn): r.raw for r in _all_records("Beta")}
+        mem.records.update(alternate)
         mem.sent.clear()
 
         assert app._do_restore(str(src)) is True
 
-        # restore wrote records back to the unit...
+        manifest = backup.read_manifest(src)
         writes = _writes(mem)
-        assert writes
-        # ...and read each one back (bulk request after bulk dump)
-        assert any(
-            messages.parse(f).kind == messages.KIND_BULK_REQUEST for f in mem.sent
-        )
+        by_key = {(r.fmt, r.mt, r.mn): r for r in writes}
+        # Every manifest record was written with exactly its saved bytes...
+        for entry in manifest.records:
+            key = (entry.fmt, entry.mt, entry.mn)
+            saved = dumps.parse_dump((src / entry.file).read_bytes())
+            assert key in by_key
+            # Restore re-emits the payload under the bridge's device number,
+            # so compare the record body, not the transport framing.
+            assert by_key[key].data == saved.data
+            assert mem.records[key] == by_key[key].raw
+        # ...and a bulk request for the same address followed each write.
+        written: set[tuple[str, int, int]] = set()
+        read_back: set[tuple[str, int, int]] = set()
+        for frame in mem.sent:
+            parsed = messages.parse(frame)
+            if parsed.kind == messages.KIND_BULK_DUMP:
+                record = dumps.parse_dump(frame)
+                written.add((record.fmt, record.mt, record.mn))
+            elif (
+                parsed.kind == messages.KIND_BULK_REQUEST
+                and parsed.fmt is not None
+                and parsed.mt is not None
+                and parsed.mn is not None
+            ):
+                key = (parsed.fmt, parsed.mt, parsed.mn)
+                if key in written:
+                    read_back.add(key)
+        assert read_back >= set(by_key)
         # a full pre-restore safety backup was taken first
         assert app.backup is not None
         assert (Path(app.backup.directory) / "manifest.json").is_file()
         assert "pre-restore-" in Path(app.backup.directory).name
         # per-record undo inverse kept on the shared session
         assert app.session is not None
-        assert len(app.session.log) >= 1
+        assert len(app.session.log) >= len(manifest.records)
         entry = app.session.log.last
         assert entry is not None
         assert entry.before.fmt == entry.after.fmt
+        assert (
+            entry.before.raw
+            == alternate[(entry.before.fmt, entry.before.mt, entry.before.mn)]
+        )

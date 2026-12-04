@@ -28,8 +28,10 @@ HELP_TEXT = """tg500ed keys
 
   arrows / j k   move
   tab / h l      switch pane
-  enter          select on the unit
+  enter          open the editor / select on the unit
+  [ ] / c        MIDI channel down / up / picker (1-16)
   r              reload
+  x              effects editor (measured map or refusal)
   /              search (printed/live name, tags, notes)
   f              favourite (persisted)
   *              rating 0-5
@@ -42,12 +44,15 @@ HELP_TEXT = """tg500ed keys
   u              undo last write
   U              undo all writes
   w              arm write gate
+  I              import a file (preview, then i to map/write)
+  L              sysex library browser
+  D              sysex library dedupe
   N              init voice/drum/performance/multi (needs w)
   ctrl+o         remote panel: 12 panel switches (needs w; EXIT/cancel after each)
   e / E          export focused slot / whole bank to a .syx file (needs w)
   s              send a file (.syx/.mid/raw) to the unit (needs w)
   o              store edit buffer to focused slot (needs w)
-  b              backup selection
+  b              backup whole unit (manifest shown)
   R              restore (two confirmations; needs w)
   ?              this help
   q              quit

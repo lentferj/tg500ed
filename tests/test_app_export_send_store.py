@@ -14,6 +14,7 @@ Names in tests are invented; no real Yamaha names; no hardware writes.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +25,11 @@ from textual.widgets import Footer
 from tg500 import backup, banks, dumps, messages
 from tg500.bridge import Bridge
 from tg500.undo import SessionGate, WriteSession
+from tg500ed import app as app_module
 from tg500ed.app import Tg500edApp
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.export import ExportScreen
+from vinsynlib.ui.confirm import ConfirmScreen
 
 # --- a fake in-memory unit; no MIDI port is ever opened ---------------------
 
@@ -298,6 +301,23 @@ async def test_send_file_writes_gated_readback_undo(tmp_path: Path) -> None:
         stored = [w for w in writes if w.mn == 5 and w.fmt == dumps.FMT_VOICE]
         assert len(stored) == 1
         assert stored[0].name == "sentvoi"
+        from tg500 import importer
+
+        source = importer.read_import(str(src))
+        assert stored[0].data == source.records[0].raw
+        # a read-back request follows the stored write
+        write_index = next(
+            i
+            for i, frame in enumerate(mem.sent)
+            if messages.parse(frame).kind == messages.KIND_BULK_DUMP
+            and dumps.parse_dump(frame).mn == 5
+        )
+        assert any(
+            messages.parse(frame).kind == messages.KIND_BULK_REQUEST
+            and messages.parse(frame).mt == 0
+            and messages.parse(frame).mn == 5
+            for frame in mem.sent[write_index + 1 :]
+        )
         # full safety backup happened before any write
         session = app.session
         assert isinstance(session, WriteSession)
@@ -310,10 +330,12 @@ async def test_send_file_writes_gated_readback_undo(tmp_path: Path) -> None:
         # read-back verified + undo restores previous record
         mem.sent.clear()
         assert session.undo() is not None
+        assert session.log.last is None
         # nothing sent on a locked gate
         app.gate.disarm()  # type: ignore[union-attr]
         mem.sent.clear()
-        assert session.undo() if len(session.log) else True
+        assert session.undo() is None
+        assert mem.sent == []
 
 
 @pytest.mark.asyncio
@@ -335,6 +357,99 @@ async def test_send_file_rejects_unknown_rom_absent_targets(tmp_path: Path) -> N
         # not a file
         assert app._do_send_file(str(tmp_path / "nope.syx")) is False
         assert _writes(mem) == []
+
+
+def _varlen(value: int) -> bytes:
+    out = bytearray([value & 0x7F])
+    value >>= 7
+    while value:
+        out.insert(0, 0x80 | (value & 0x7F))
+        value >>= 7
+    return bytes(out)
+
+
+def _smf_with_frame(frame: bytes) -> bytes:
+    body = frame[1:]
+    track = b"\x00\xf0" + _varlen(len(body)) + body + b"\x00\xff\x2f\x00"
+    header = (
+        b"MThd"
+        + (6).to_bytes(4, "big")
+        + (1).to_bytes(2, "big")
+        + (1).to_bytes(2, "big")
+        + (96).to_bytes(2, "big")
+    )
+    return header + b"MTrk" + len(track).to_bytes(4, "big") + track
+
+
+@pytest.mark.asyncio
+async def test_send_accepts_smf_and_refuses_raw_without_target(
+    tmp_path: Path,
+) -> None:
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _arm_gate(app, tmp_path)
+        # A bare record has no mt/mn, so send must refuse it.
+        raw = tmp_path / "bare.bin"
+        raw.write_bytes(bytes(206))
+        mem.sent.clear()
+        assert app._do_send_file(str(raw)) is False
+        assert _writes(mem) == []
+        # The same record wrapped in an SMF carries its address and sends.
+        frame = messages.bulk_dump(15, dumps.FMT_VOICE, 0, 6, bytes(206))
+        mid = tmp_path / "song.mid"
+        mid.write_bytes(_smf_with_frame(frame))
+        assert app._do_send_file(str(mid)) is True
+        assert any(
+            record.fmt == dumps.FMT_VOICE and record.mn == 6 for record in _writes(mem)
+        )
+
+
+@pytest.mark.asyncio
+async def test_send_refuses_absent_and_non_writable_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    src = _make_source_syx(tmp_path / "src.syx", mt=0, mn=0)
+    base = banks.bank(banks.TG500, "int1-voices")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _arm_gate(app, tmp_path)
+        for bad in (
+            replace(base, present=False),
+            replace(base, writable=False),
+        ):
+            monkeypatch.setattr(
+                app_module,
+                "_target_bank_for_record",
+                lambda *_args, _bad=bad, **_kwargs: _bad,
+            )
+            mem.sent.clear()
+            assert app._do_send_file(str(src)) is False
+            assert _writes(mem) == []
+            assert "nothing sent" in _status(app)
+
+
+@pytest.mark.asyncio
+async def test_send_chosen_path_is_confirmed_before_writing(tmp_path: Path) -> None:
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    src = _make_source_syx(tmp_path / "src.syx", mt=0, mn=5, name="confirm")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _arm_gate(app, tmp_path)
+        mem.sent.clear()
+        app._send_chosen(str(src))
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmScreen)
+        assert _writes(mem) == []  # nothing until confirmed
+        await pilot.press("y")
+        await pilot.pause()
+        assert any(
+            record.fmt == dumps.FMT_VOICE and record.mn == 5 for record in _writes(mem)
+        )
 
 
 @pytest.mark.asyncio
@@ -408,6 +523,25 @@ async def test_store_edit_buffer_retargeted_gated_readback_undo(tmp_path: Path) 
         assert len(stored) == 1
         assert stored[0].mt == 0
         assert stored[0].name == "editbuf"
+        edit_buffer = dumps.parse_dump(mem.records[(dumps.FMT_VOICE, 127, 0)])
+        assert stored[0].data == edit_buffer.data
+        # the stored slot holds the exact re-targeted payload
+        assert dumps.parse_dump(mem.records[(dumps.FMT_VOICE, 0, 7)]).data == (
+            edit_buffer.data
+        )
+        # a read-back request follows the stored write
+        write_index = next(
+            i
+            for i, frame in enumerate(mem.sent)
+            if messages.parse(frame).kind == messages.KIND_BULK_DUMP
+            and dumps.parse_dump(frame).mn == 7
+        )
+        assert any(
+            messages.parse(frame).kind == messages.KIND_BULK_REQUEST
+            and messages.parse(frame).mt == 0
+            and messages.parse(frame).mn == 7
+            for frame in mem.sent[write_index + 1 :]
+        )
         # source edit buffer untouched (read-only read from mt 127)
         assert mem.records[(dumps.FMT_VOICE, 127, 0)] is not None
         session = app.session
@@ -435,6 +569,53 @@ async def test_store_refuses_rom_absent_and_out_of_range(tmp_path: Path) -> None
         # read-only ROM bank
         assert app._do_store(bank_key="pre1-voices", slot=0) is False
         assert _writes(mem) == []
+
+
+@pytest.mark.asyncio
+async def test_store_refuses_absent_and_non_writable_banks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    _seed_edit_buffer(mem, dumps.FMT_VOICE)
+    base = banks.bank(banks.TG500, "int1-voices")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _arm_gate(app, tmp_path)
+        for bad in (
+            replace(base, present=False),
+            replace(base, writable=False),
+        ):
+            monkeypatch.setattr(
+                app_module,
+                "_profile_bank_for",
+                lambda *_args, _bad=bad, **_kwargs: _bad,
+            )
+            mem.sent.clear()
+            assert app._do_store(bank=bad, slot=0) is False
+            assert _writes(mem) == []
+            assert "nothing sent" in _status(app)
+
+
+@pytest.mark.asyncio
+async def test_store_key_is_confirmed_before_writing(tmp_path: Path) -> None:
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    _seed_edit_buffer(mem, dumps.FMT_VOICE, name="confirm")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _focus_first_slot(app)
+        _arm_gate(app, tmp_path)
+        mem.sent.clear()
+        await pilot.press("o")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmScreen)
+        assert _writes(mem) == []
+        await pilot.press("y")
+        await pilot.pause()
+        assert any(
+            record.fmt == dumps.FMT_VOICE and record.mn == 0 for record in _writes(mem)
+        )
 
 
 @pytest.mark.asyncio

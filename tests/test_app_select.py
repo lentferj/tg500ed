@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from textual.widgets import DataTable, Static
 
 from tg500ed.app import Tg500edApp
-from tg500ed.demo import DemoDevice
 
 
 class FakeDevice:
@@ -19,8 +20,14 @@ class FakeDevice:
 
 
 @pytest.mark.asyncio
-async def test_select_demo_refuses_and_sends_nothing() -> None:
-    app = Tg500edApp(device=DemoDevice(), demo=True)
+async def test_select_demo_refuses_and_sends_nothing(tmp_path: Path) -> None:
+    device = FakeDevice()
+    app = Tg500edApp(
+        device=device,  # type: ignore[arg-type]
+        demo=True,
+        port="",
+        config_path=str(tmp_path / "config.toml"),
+    )
     async with app.run_test() as pilot:
         await pilot.pause()
         slots = app.query_one("#slot-table", DataTable)
@@ -29,15 +36,17 @@ async def test_select_demo_refuses_and_sends_nothing() -> None:
         await pilot.press("enter")
         await pilot.pause()
         assert "demo mode" in str(app.query_one("#status", Static).content).lower()
+        assert device.sent == []
 
 
 @pytest.mark.asyncio
-async def test_select_sends_exact_bytes() -> None:
+async def test_select_sends_exact_bytes(tmp_path: Path) -> None:
     device = FakeDevice()
     app = Tg500edApp(
         device=device,  # type: ignore[arg-type]
         demo=False,
         port="fakeport",
+        config_path=str(tmp_path / "config.toml"),
         favorites_path=":memory:",
     )
     async with app.run_test() as pilot:
@@ -72,12 +81,13 @@ async def test_select_sends_exact_bytes() -> None:
 
 
 @pytest.mark.asyncio
-async def test_select_drum_maps_to_voice_bank() -> None:
+async def test_select_drum_maps_to_voice_bank(tmp_path: Path) -> None:
     device = FakeDevice()
     app = Tg500edApp(
         device=device,  # type: ignore[arg-type]
         demo=False,
         port="fakeport",
+        config_path=str(tmp_path / "config.toml"),
         favorites_path=":memory:",
     )
     async with app.run_test() as pilot:
@@ -104,12 +114,13 @@ async def test_select_drum_maps_to_voice_bank() -> None:
 
 
 @pytest.mark.asyncio
-async def test_select_channel_change_updates_bytes() -> None:
+async def test_select_channel_change_updates_bytes(tmp_path: Path) -> None:
     device = FakeDevice()
     app = Tg500edApp(
         device=device,  # type: ignore[arg-type]
         demo=False,
         port="fakeport",
+        config_path=str(tmp_path / "config.toml"),
         favorites_path=":memory:",
     )
     async with app.run_test() as pilot:

@@ -122,6 +122,7 @@ def _make_app(device: Any, tmp_path: Path) -> Tg500edApp:
         port="fake",
         config_path=str(tmp_path / "config.toml"),
         favorites_path=":memory:",
+        library_path=str(tmp_path / "library.db"),
     )
 
 
@@ -328,6 +329,35 @@ def test_audition_sends_notes_and_all_off() -> None:
     assert any(f[0] == 0x90 for f in mem.sent)
     assert any(f[0] == 0x80 for f in mem.sent)
     assert bytes((0xB0, 123, 0)) in mem.sent
+
+
+@pytest.mark.asyncio
+async def test_library_send_reuses_the_shared_session(tmp_path: Path) -> None:
+    bridge, _mem = _memory_bridge()
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        before = app.session
+        assert before is not None
+        Tg500LibrarySender(app).send(_bank(_voice_row("Shared", slot=5)))
+        assert app.session is before
+
+
+@pytest.mark.asyncio
+async def test_library_send_refuses_an_overrun_before_any_write(
+    tmp_path: Path,
+) -> None:
+    bridge, mem = _memory_bridge()
+    app = _make_app(bridge, tmp_path)
+    rows = [_voice_row(f"Row{i:03d}") for i in range(64)]
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        mem.sent.clear()
+        with pytest.raises(ValueError):
+            Tg500LibrarySender(app).send(_bank(*rows))
+        assert _writes(mem) == []
 
 
 # --- write-gate shim + screen wiring ----------------------------------------

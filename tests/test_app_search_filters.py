@@ -173,6 +173,7 @@ async def test_category_filter_restricts_kind_and_banks(tmp_path: Path) -> None:
         # visible bank instead of leaving the slot pane blank.
         app.category_filter = {"setup"}
         app.current_bank_index = 0  # a voice bank, now hidden
+        await pilot.pause()  # let any pending events process
         slots = app._filtered_slots()
         assert app.banks[app.current_bank_index].kind == "setup"
         assert slots == app.banks[app.current_bank_index].slots
@@ -192,8 +193,10 @@ async def test_C_opens_category_screen_and_applies(tmp_path: Path) -> None:
         app.screen.action_toggle_item()  # toggle first listed kind on
         await pilot.press("enter")
         await pilot.pause()
+        await pilot.pause()  # extra pause for screen transition
         assert app.category_filter  # non-empty after applying
         app.category_filter = None
+        await pilot.pause()  # let screen transition complete
         app._populate_banks()
         app._populate_slots()
 

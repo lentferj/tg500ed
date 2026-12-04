@@ -17,10 +17,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from textual.binding import Binding
 
 from tg500.terms import TERMS, TERMS_DICT
 from tg500ed.app import KEY_HINTS, Tg500edApp
+from tg500ed.screens.help import HELP_TEXT
 from tg500ed.ui.legend import Legend
 
 
@@ -35,6 +38,30 @@ def test_every_binding_has_help() -> None:
             else None
         )
         assert desc, f"binding {binding!r} has no help string"
+
+
+def test_key_map_lists_every_binding_action() -> None:
+    text = (Path(__file__).parents[1] / "docs" / "KEY-MAP.md").read_text(
+        encoding="utf-8"
+    )
+    for binding in Tg500edApp.BINDINGS:
+        action = binding.action if isinstance(binding, Binding) else binding[1]
+        assert f"| {action} |" in text, f"{action} is missing from KEY-MAP.md"
+
+
+def test_help_names_the_new_entry_points() -> None:
+    for token in (
+        "MIDI channel",
+        "import a file",
+        "sysex library browser",
+        "dedupe",
+        "effects editor",
+        "export focused slot",
+        "send a file",
+        "store edit buffer",
+        "remote panel",
+    ):
+        assert token in HELP_TEXT
 
 
 def test_legend_within_cap() -> None:
