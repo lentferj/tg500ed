@@ -6,9 +6,13 @@ Update after every atomic task.
 ## Current position
 
 - Phase: D — safety and persistence (complete); A26 review split (part 1 done)
-- Next task: **A26b — Review follow-ups (test-drive rewrites, residual minors)**
+- Next task: **A26b1 — Key-driven keymap regression tests (A17–A25 keys)**
 - Last completed: A26a
 - Gate: last `make check` green at 1424 collected, 12 review tests (this run)
+
+Note: A26b was too broad for one 15-minute session; it is split into A26b1
+(keymap regression tests) and A26b2 (cheap UX minors + deferred list), then
+A26c closes the run with the full gate and review ledger.
 
 ## Tasks
 
@@ -40,7 +44,9 @@ Update after every atomic task.
 | A24 Remote panel | done | opencode-go/deepseek-v4.1-flash | 6266564 | `ctrl+o` `RemoteScreen`; shared `tg500.messages` table/frames; press+release+EXIT/cancel; armed gate required; demo/no-port/locked no-op; 18 tests |
 | A25 Export/send/store UI | done | not-disclosed | 8c9d996 | `e` export slot / `E` export bank (read-only re-emit via `messages.bulk_dump`, no overwrite, nothing written to unit); `s` send file (.syx/.mid/raw) via `importer.read_import`, targets validated known/present/writable/non-ROM; `o` store edit buffer (mt 127) to focused slot, re-targeted; export requires real port + armed `SessionGate`; send/store gated + writes-allowed profile + fresh full `pre-send-`/`pre-store-` `backup_all` + shared `WriteSession` read-back + undo inverse; locked/demo/no-port/ROM/absent/unknown sends nothing; `ExportScreen` + shared legend, no native `Footer`; help updated; 17 tests |
 | A26a Review fixes part 1 (safety + UX blockers) | done | not-disclosed | 7b76cc3 | 3 safety majors + modal/select/help/detail fixes; 12 focused tests; `make check` green; hardware offline (ports listed, no ESI/TG500) |
-| A26b Review follow-ups (key-driven test rewrites, residual minors) | todo | — | — | Tests-review key-drive rewrites across ~22 files; UX minors 4-14; split per no-step-limit-heroics |
+| A26b1 Keymap regression tests | todo | — | — | New `tests/test_app_keymap.py`: one key-driven `pilot.press` test per A17–A25 binding (`L`, `I`, `b`, `R`, `w`, `u`/`U`, `ctrl+o`, `e`/`E`/`s`/`o`, `f`/`*`/`t`/`n`, `v`/`V`, `g`) asserting the key reaches the intended handler with fake devices; no rewrites of existing test files |
+| A26b2 UX minors pass | todo | — | — | Fix only cheap residual minors from the A26 UX review (help/legend wording, status text, detail fields); record anything deferred in the review ledger; focused tests |
+| A26c Final gate and close-out | todo | — | — | Full `make check`, review ledger clean, `RUN COMPLETE` in state, create `/tmp/opencode/tui-parity-all-done` |
 
 ## Model ledger
 
@@ -84,5 +90,12 @@ Update after every atomic task.
 
 | Finding | Severity | Status | Fix commit |
 |---|---|---|---|
-| A1 | opencode-go/beam-contributor | done | — |
-| A2 | opencode-go/beam-contributor | done | 7742a61 |
+| Import write could run against a stale/unarmed gate | high | fixed | 7b76cc3 |
+| Out-of-range import slot was clamped, not refused | high | fixed | 7b76cc3 |
+| Modal keys leaked to browser pane, cursor and undo | medium | fixed | 7b76cc3 |
+| Enter selected in detail but did not send PC or push editor | medium | fixed | 7b76cc3 |
+| Help screens could stack | low | fixed | 7b76cc3 |
+| Detail pane showed the wrong stored slot | low | fixed | 7b76cc3 |
+| Help/KEY-MAP wording mismatches | low | fixed | 7b76cc3 |
+| Residual UX minors 4–14 from the A26 UX review | low | deferred | A26b2 |
+| Existing app tests call action methods directly instead of keys | low | deferred | A26b1 |
