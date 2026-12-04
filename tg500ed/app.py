@@ -30,7 +30,7 @@ from textual.containers import Horizontal
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Header, Input, Static
 
-from tg500 import banks, config
+from tg500 import banks, config, livenames
 from tg500.bridge import Bridge, RtMidiTransport
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.backup import BackupScreen
@@ -88,6 +88,7 @@ class _Slot:
 class _Bank:
     name: str
     kind: str
+    key: str = ""
     slots: list[_Slot] = field(default_factory=list)
 
 
@@ -129,8 +130,41 @@ def load_banks(profile: banks.Profile, device: object) -> list[_Bank]:
                     bank.format, bank.memory_type, bank.first + index
                 )
                 slots.append(_Slot(name=record.name))
-        loaded.append(_Bank(name=bank.label, kind=bank.kind, slots=slots))
+        loaded.append(_Bank(name=bank.label, kind=bank.kind, key=bank.key, slots=slots))
     return loaded
+
+
+def cached_banks(profile: banks.Profile) -> list[_Bank]:
+    """The browser structure with the last read names, before the unit answers.
+
+    A restart should not show invented demo programs while the real bank is
+    being read; the live-name sidecar is exactly the cache for that gap.
+    """
+    names = livenames.load()
+    loaded: list[_Bank] = []
+    for bank in profile.banks:
+        if not bank.present:
+            continue
+        slots: list[_Slot] = []
+        if bank.direct_read and not bank.rom and bank.memory_type is not None:
+            for index in range(bank.count):
+                name = names.get(livenames.key(bank.key, index), f"{index:03d}")
+                slots.append(_Slot(name=name))
+        loaded.append(_Bank(name=bank.label, kind=bank.kind, key=bank.key, slots=slots))
+    return loaded
+
+
+def cache_bank_names(loaded: list[_Bank]) -> None:
+    """Remember the names just read, so the next launch starts from them."""
+    names: dict[str, str] = {}
+    for bank in loaded:
+        if not bank.key:
+            continue
+        for index, slot in enumerate(bank.slots):
+            if slot.name:
+                names[livenames.key(bank.key, index)] = slot.name
+    if names:
+        livenames.save(names)
 
 
 class Tg500edApp(App):
@@ -184,7 +218,9 @@ class Tg500edApp(App):
             self.device = device
         else:
             self.device = DemoDevice() if self.demo else None
-        self.banks: list[_Bank] = _demo_banks()
+        self.banks: list[_Bank] = (
+            _demo_banks() if self.demo or not port else cached_banks(self.profile_obj)
+        )
         self.current_bank_index = 0
         self.search_query = ""
         self.gate = None
@@ -241,6 +277,7 @@ class Tg500edApp(App):
                 bridge.transport.close()
 
     def _show_loaded_banks(self, loaded: list[_Bank], status: str) -> None:
+        cache_bank_names(loaded)
         self.banks = loaded
         self.current_bank_index = min(self.current_bank_index, len(loaded) - 1)
         self._populate_banks()

@@ -26,6 +26,8 @@ from tg500ed.app import (
     HelpModal,
     Tg500edApp,
     _stable_port_name,
+    cache_bank_names,
+    cached_banks,
     load_banks,
     scan_for_tg500,
 )
@@ -52,6 +54,44 @@ def test_load_banks_reads_the_direct_banks() -> None:
     int1 = next(bank for bank in loaded if bank.name == "Int1 voices")
     assert len(int1.slots) == 63
     assert int1.slots[0].name == "Slot000"
+
+
+def test_cached_banks_use_the_last_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        app_module.livenames,
+        "load",
+        lambda: {app_module.livenames.key("int1-voices", 0): "Cached Voice"},
+    )
+
+    loaded = cached_banks(banks.TG500)
+    int1 = next(bank for bank in loaded if bank.key == "int1-voices")
+
+    assert int1.slots[0].name == "Cached Voice"
+    assert int1.slots[1].name == "001"
+
+
+def test_cache_bank_names_writes_the_sidecar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        app_module.livenames, "save", lambda names: saved.append(dict(names))
+    )
+    bank = app_module._Bank(
+        name="Int1 voices",
+        kind="voice",
+        key="int1-voices",
+        slots=[app_module._Slot(name="Alpha"), app_module._Slot(name="Beta")],
+    )
+
+    cache_bank_names([bank])
+
+    assert saved == [
+        {
+            app_module.livenames.key("int1-voices", 0): "Alpha",
+            app_module.livenames.key("int1-voices", 1): "Beta",
+        }
+    ]
 
 
 def test_stable_port_name_drops_the_alsa_number() -> None:
