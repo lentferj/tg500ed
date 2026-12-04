@@ -1163,3 +1163,8 @@ use the ladder, fix the test, or record the gap.
   on a slot to the matching kind (voice/performance/multi/drum/setup). 2
   focused tests; `make check` green (1262 passed, 1 skipped). Commit `4d91146`.
   Status: done.
+- 2026-12-04 — A4: Voice common/osc pages. Wired `voice_common` and
+  `voice_osc` into the editor stack; `_editor_screen_for` now instantiates the
+  matching screen with device data, bank/slot context, and a gate; added
+  `gate`/`armed` support to `EditorScreen`. 4 focused tests; `make check`
+  green. Commit `be5285f`. Status: done.
