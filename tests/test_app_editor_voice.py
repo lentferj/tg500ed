@@ -129,3 +129,35 @@ async def test_voice_editor_filter_page() -> None:
         assert len(sd.rows()) == len(sd.values())
         assert len(sd.rows()) == 129
         assert screen.armed is False
+
+
+@pytest.mark.asyncio
+async def test_voice_editor_feg_page() -> None:
+    from tg500ed.screens.voice_feg import VoiceFegScreen
+
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = app._editor_screen_for(app.banks[0], 0, page="feg")
+        assert isinstance(screen, EditorScreen)
+        assert isinstance(screen.screen_data, VoiceFegScreen)
+        sd = screen.screen_data
+        assert len(sd.rows()) == len(sd.values())
+        assert len(sd.rows()) == 129
+        assert screen.armed is False
+
+
+@pytest.mark.asyncio
+async def test_voice_editor_ctrl_page() -> None:
+    from tg500ed.screens.voice_ctrl import VoiceCtrlScreen
+
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = app._editor_screen_for(app.banks[0], 0, page="ctrl")
+        assert isinstance(screen, EditorScreen)
+        assert isinstance(screen.screen_data, VoiceCtrlScreen)
+        sd = screen.screen_data
+        assert len(sd.rows()) == len(sd.values())
+        assert len(sd.rows()) == 129
+        assert screen.armed is False

@@ -432,6 +432,8 @@ class Tg500edApp(App):
         from tg500ed.screens.voice_amp import VoiceAmpScreen
         from tg500ed.screens.voice_amp_filter import VoiceAmpFilterScreen
         from tg500ed.screens.voice_common import VoiceCommonScreen
+        from tg500ed.screens.voice_ctrl import VoiceCtrlScreen
+        from tg500ed.screens.voice_feg import VoiceFegScreen
         from tg500ed.screens.voice_filter import VoiceFilterScreen
         from tg500ed.screens.voice_lfo import VoiceLfoScreen
         from tg500ed.screens.voice_osc import VoiceOscScreen
@@ -452,6 +454,16 @@ class Tg500edApp(App):
             cls = VoiceAmpFilterScreen
         elif "amp" in norm:
             cls = VoiceAmpScreen
+        elif (
+            "feg" in norm
+            or "filter eg" in norm
+            or "filter envelope" in norm
+            or " eg" in norm
+            or norm in ("4", "fe")
+        ):
+            cls = VoiceFegScreen
+        elif "ctrl" in norm or "controller" in norm or norm in ("5",):
+            cls = VoiceCtrlScreen
         elif "filter" in norm:
             cls = VoiceFilterScreen
         return cls(data=data, bank=bank, slot=index)

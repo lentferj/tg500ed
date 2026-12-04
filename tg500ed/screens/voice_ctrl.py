@@ -98,3 +98,6 @@ VoiceControllers = VoiceCtrlScreen
 VoiceControllersPage = VoiceCtrlScreen
 VoiceControllersScreen = VoiceCtrlScreen
 VoiceControllersView = VoiceCtrlScreen
+
+VoiceAmpScreen = VoiceCtrlScreen
+VoiceAmp = VoiceCtrlScreen

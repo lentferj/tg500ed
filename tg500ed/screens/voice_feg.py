@@ -98,3 +98,6 @@ VoiceFilterEg = VoiceFegScreen
 VoiceFilterEgPage = VoiceFegScreen
 VoiceFilterEgScreen = VoiceFegScreen
 VoiceFilterEgView = VoiceFegScreen
+
+VoiceAmpScreen = VoiceFegScreen
+VoiceAmp = VoiceFegScreen
