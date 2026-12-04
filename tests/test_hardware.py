@@ -27,7 +27,6 @@ a port.  Override the port or the reference backup with ``TG500ED_PORT`` and
 from __future__ import annotations
 
 import os
-import time
 from pathlib import Path
 
 import pytest
@@ -69,6 +68,26 @@ def _manifest() -> backup.Manifest:
     if not (BACKUP_DIR / "manifest.json").is_file():
         pytest.skip(f"no reference backup at {BACKUP_DIR}")
     return backup.read_manifest(BACKUP_DIR)
+
+
+def _read_record_or_none(device: Bridge, fmt: str, mt: int, mn: int) -> bytes | None:
+    """Read one record's data, reopening a dropped port; ``None`` on no reply.
+
+    A dropped reply can leave the bridge's stream out of phase, so each
+    retry goes through a fresh port.  A port that will not reopen ends the
+    record's retries as an ordinary failure instead of an error, so one
+    record is reported rather than the whole run aborting.
+    """
+    for attempt in range(4):
+        try:
+            return device.read_record(fmt, mt, mn).data
+        except Exception:
+            if attempt + 1 < 4:
+                try:
+                    device.transport.reopen(settle=0.2)
+                except Exception:
+                    return None
+    return None
 
 
 def test_detect_identifies_the_tg500() -> None:
@@ -132,20 +151,10 @@ def test_all_stored_records_match_the_reference_backup() -> None:
                 # Edit buffers are volatile and are not part of the stored state.
                 continue
             original = backup._load_record(BACKUP_DIR, entry)
-            current = None
-            for _attempt in range(4):
-                try:
-                    current = device.read_record(entry.fmt, entry.mt, entry.mn)
-                    break
-                except Exception:
-                    # A dropped reply can leave this bridge's stream out of phase;
-                    # reopen a fresh one before retrying the same record.
-                    device.transport.close()
-                    time.sleep(0.2)
-                    device = _bridge()
+            current = _read_record_or_none(device, entry.fmt, entry.mt, entry.mn)
             if current is None:
                 failures.append(f"{entry.kind} mt={entry.mt} mn={entry.mn}: no reply")
-            elif current.data != original.data:
+            elif current != original.data:
                 failures.append(f"{entry.kind} mt={entry.mt} mn={entry.mn}: drift")
     finally:
         device.transport.close()
