@@ -1177,3 +1177,8 @@ use the ladder, fix the test, or record the gap.
   selection (aliases for amp/filter and combined amp+filter). All show
   rows/values; read-only unless gate armed. 3 focused tests; `make check` green.
   Commit `5a7b459`. Status: done.
+- 2026-12-04 — A7: Voice FEG/controllers pages. Wired `voice_feg` and
+  `voice_ctrl` into the editor stack via `_voice_screen_data` page selection
+  (aliases for feg/ctrl and numeric shortcuts); both show rows/values;
+  read-only unless gate armed. 2 focused tests; `make check` green (1271
+  passed, 1 skipped). Commit `2b4d64f`. Status: done.
