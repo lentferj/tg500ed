@@ -1556,8 +1556,12 @@ def _cmd_protect(device: Bridge, args: argparse.Namespace) -> None:
         value = _SETUP_BINDINGS.get(record.data, "bulk_protect_switch")
         print(f"bulk protect {'on' if value else 'off'}")
         return
+    binding = _binding(_SETUP_BINDINGS, "bulk_protect_switch")
+    number = binding.param.param
+    if number is None:  # pragma: no cover - the switch row is not reserved
+        raise CliError("bulk protect has no parameter number", code=2)
     value = 0 if args.protect_command == "off" else 1
-    device.send(messages.parameter_change(device.device_number, 4, 0, 6, value))
+    device.send_param(binding.param.group, binding.param.subgroup, number, value)
     print(f"bulk protect {'off' if value == 0 else 'on'}")
 
 
@@ -2143,18 +2147,16 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
         if _is_offline(args):
             handler(None, args)
             return 0
-        if args.command in _WRITE_COMMANDS:
+        # Bulk protect guards every bulk-dump write, so off/on is a write.
+        writes = args.command in _WRITE_COMMANDS or (
+            args.command == "protect" and args.protect_command in ("off", "on")
+        )
+        if writes:
             _require_write(args, args.command)
         if args.command in _CONFIRM_COMMANDS and not args.yes:
             raise CliError(
                 f"{args.command} changes the unit; pass --yes to confirm", code=2
             )
-        if (
-            args.command == "protect"
-            and args.protect_command in ("off", "on")
-            and not args.yes
-        ):
-            raise CliError("protect changes the unit; pass --yes to confirm", code=2)
         device = _connect(args)
         try:
             handler(device, args)

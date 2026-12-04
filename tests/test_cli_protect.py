@@ -50,8 +50,10 @@ class FakeDevice:
     def closed(self) -> bool:
         return self.transport.closed
 
-    def send(self, frame: bytes) -> None:
-        self.sent.append(frame)
+    def send_param(self, group: int, subgroup: int, param: int, value: int) -> None:
+        self.sent.append(
+            messages.parameter_change(self.device_number, group, subgroup, param, value)
+        )
 
     def read_record(self, fmt: str, mt: int, mn: int) -> dumps.Record:
         assert (fmt, mt, mn) == (dumps.FMT_SETUP, 0, 0)
@@ -83,11 +85,11 @@ def test_protect_off_and_on_send_the_setup_parameter(
     device = FakeDevice(protect=1)
     fake_connect(monkeypatch, device)
 
-    assert cli.main(["--port", "Fake", "--yes", "protect", "off"]) == 0
+    assert cli.main(["--port", "Fake", "--allow-write", "--yes", "protect", "off"]) == 0
     assert device.sent[-1] == messages.parameter_change(9, 4, 0, 6, 0)
     assert "bulk protect off" in capsys.readouterr().out
 
-    assert cli.main(["--port", "Fake", "--yes", "protect", "on"]) == 0
+    assert cli.main(["--port", "Fake", "--allow-write", "--yes", "protect", "on"]) == 0
     assert device.sent[-1] == messages.parameter_change(9, 4, 0, 6, 1)
     assert "bulk protect on" in capsys.readouterr().out
 
@@ -101,6 +103,20 @@ def test_protect_off_needs_yes_before_connecting(
 
     monkeypatch.setattr(cli, "_connect", must_not_connect)
 
-    assert cli.main(["--port", "Fake", "protect", "off"]) == 2
+    assert cli.main(["--port", "Fake", "--allow-write", "protect", "off"]) == 2
 
     assert "pass --yes" in capsys.readouterr().err
+
+
+def test_protect_off_needs_allow_write_before_connecting(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def must_not_connect(args: object) -> None:
+        raise AssertionError("protect off opened a port")
+
+    monkeypatch.setattr(cli, "_connect", must_not_connect)
+
+    assert cli.main(["--port", "Fake", "--yes", "protect", "off"]) == 2
+
+    assert "pass --allow-write" in capsys.readouterr().err

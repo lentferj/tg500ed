@@ -54,6 +54,8 @@ for resumption.
 - The committed map is one unit's measurement, not a universal claim; the
   provenance note says so.
 - Setup/init/restore writes require bulk protect to be off. The new
-  `protect status|off|on` command can read/toggle it; restore it after the write
-  window. The hardware tools already do this in a `finally`.
+  `protect status|off|on` command can read/toggle it; `off` and `on` take the
+  write tier (`--allow-write --yes`) because the bit lives in the stored setup
+  record and gates every bulk dump. Restore it after the write window. The
+  hardware tools already do this in a `finally`.
 - SY85 writes stay disabled until a real SY85 is on the bench.
