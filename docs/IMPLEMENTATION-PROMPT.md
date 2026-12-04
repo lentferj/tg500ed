@@ -1220,3 +1220,19 @@ use the ladder, fix the test, or record the gap.
   (`tests/test_app_search_filters.py`; `run_test()`, `DemoDevice`, invented
   names, no hardware writes); `make check` green (1351 passed, 1 skipped).
   Commit `cf45264`. Status: done.
+- 2026-12-04 — A23: Init UI. Added `N` (`action_init`, aliases
+  `action_init_record`/`action_initialize`) to initialise the focused
+  voice/drum/performance/multi record with the documented
+  `tg500.initial.initial_record` (setup has no initial record and is refused).
+  `_do_init` refuses demo/no-port and disarmed-gate sessions before any read;
+  on a real writable unit it takes a fresh full `backup.backup_all`
+  (`pre-init-*`), arms the shared `SessionGate`, writes through the shared
+  `WriteSession` (read-back verified) and keeps the previous record as a `u`/`U`
+  undo inverse. Drum init accepts the documented kit key and MIDI key; the
+  resolved profile bank must match the requested kind, be present, writable,
+  non-ROM, directly readable and have a memory type. The browser cache is
+  updated from the verified name. Help text lists `N`; no native `Footer`.
+  8 focused tests (`tests/test_app_init.py`; `run_test()`,
+  `MemoryDevice`/`FakeTransport`, invented names, no MIDI port opened, no
+  hardware writes); `make check` green (1359 passed, 1 skipped).
+  Commit `9de283d`. Status: done.

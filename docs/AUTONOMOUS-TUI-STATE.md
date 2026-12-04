@@ -6,9 +6,9 @@ Update after every atomic task.
 ## Current position
 
 - Phase: D — safety and persistence
-- Next task: **A23 — Init UI**
-- Last completed: A22
-- Gate: last `make check` green at 1351 tests (this run)
+- Next task: **A24 — Remote panel**
+- Last completed: A23
+- Gate: last `make check` green at 1359 tests (this run)
 
 ## Tasks
 
@@ -36,7 +36,7 @@ Update after every atomic task.
 | A20 Undo and write gate | done | opencode-go/deepseek-v4.1-flash | 5ff73b1 | shared `SessionGate`+`WriteSession`; `u`/`U` via `undo`/`undo_all`; locked/demo no-op; editors/import/restore share gate; 13 tests |
 | A21 Favourites DB | done | opencode-go/deepseek-v4.1-flash | 9537f90 | `vinsynlib.favorites` keyed bank+index; `f`, `*`, `t`, `n`; `v`/`F` view cycle; `V` rating filter; demo `:memory:`; `--favorites`; 7 tests |
 | A22 Search fields/filters | done | opencode-go/deepseek-v4.1-flash | cf45264 | printed/live name, tags, notes substring; `S` shared `SearchScreen` field toggles; `C` shared `CategoryScreen`; rating/view/category/search combine; hidden bank auto-selects visible; detail shows category/search; 10 tests |
-| A23 Init UI | todo | — | — | |
+| A23 Init UI | done | opencode-go/deepseek-v4.1-flash | 9de283d | `N` init voice/drum/performance/multi via `tg500.initial`; armed gate + full `pre-init-*` backup + `WriteSession` read-back + undo inverse; setup/ROM/demo refused; 8 tests |
 | A24 Remote panel | todo | — | — | |
 | A25 Export/send/store UI | todo | — | — | |
 | A26 Review and fixes | todo | — | — | |
@@ -67,6 +67,7 @@ Update after every atomic task.
 | A20 | opencode-go/deepseek-v4.1-flash | done |
 | A21 | opencode-go/deepseek-v4.1-flash | done |
 | A22 | opencode-go/deepseek-v4.1-flash | done |
+| A23 | opencode-go/deepseek-v4.1-flash | done |
 
 ## Known constraints
 
