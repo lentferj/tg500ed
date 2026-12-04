@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 
 from textual import work
+from textual.actions import SkipAction
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
@@ -74,6 +75,7 @@ class HelpModal(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         yield Static(HELP_TEXT, id="help")
+        yield Legend(KEY_HINTS, cap=_LEGEND_CAP)
 
     def action_close(self) -> None:
         self.dismiss()
@@ -124,7 +126,7 @@ VIEW_LABELS: dict[str, str] = {
 }
 
 
-@dataclass
+@dataclass(eq=False)
 class _Slot:
     name: str
     marker: str = ""
@@ -718,19 +720,20 @@ class Tg500edApp(App):
             return
         slots = self._filtered_slots()
         bank = self.banks[self.current_bank_index]
+        # Render the slot under the cursor, not always the first row.
         index = 0
-        if slots:
-            # best effort: keep first selected
-            index = 0
-        name = slots[index].name if slots else ""
         try:
-            number = bank.slots.index(slots[index]) if slots else 0
-        except ValueError:
-            number = index
+            cursor_row = self.query_one("#slot-table", DataTable).cursor_row
+        except Exception:
+            cursor_row = 0
+        if slots and isinstance(cursor_row, int) and 0 <= cursor_row < len(slots):
+            index = cursor_row
+        name = slots[index].name if slots else ""
+        number = self._slot_number(bank, slots[index]) if slots else 0
         detail = (
             f"Bank: {_literal(bank.name)}  Kind: {_literal(bank.kind)}  "
             f"Index: {number}  Name: {_literal(name)}  "
-            f"Channel: {self.channel + 1}"
+            f"Channel: {self.channel + 1}  Gate: {self._gate_label()}"
         )
         detail += self._favourites_detail(bank, slots[index] if slots else None)
         self.query_one("#detail", Static).update(detail)
@@ -761,14 +764,11 @@ class Tg500edApp(App):
         slots = self._filtered_slots()
         if 0 <= row < len(slots):
             slot = slots[row]
-            try:
-                number = bank.slots.index(slot)
-            except ValueError:
-                number = row
+            number = self._slot_number(bank, slot)
             detail = (
                 f"Bank: {_literal(bank.name)}  Kind: {_literal(bank.kind)}  "
                 f"Index: {number}  Name: {_literal(slot.name)}  "
-                f"Channel: {self.channel + 1}"
+                f"Channel: {self.channel + 1}  Gate: {self._gate_label()}"
             )
             detail += self._favourites_detail(bank, slot)
             try:
@@ -794,7 +794,7 @@ class Tg500edApp(App):
 
     def action_next_pane(self) -> None:
         if self.screen is not self.screen_stack[0]:
-            return
+            raise SkipAction
         bank = self.query_one("#bank-table", DataTable)
         slot = self.query_one("#slot-table", DataTable)
         if self.focused is bank:
@@ -804,7 +804,7 @@ class Tg500edApp(App):
 
     def action_prev_pane(self) -> None:
         if self.screen is not self.screen_stack[0]:
-            return
+            raise SkipAction
         bank = self.query_one("#bank-table", DataTable)
         slot = self.query_one("#slot-table", DataTable)
         if self.focused is bank:
@@ -814,7 +814,7 @@ class Tg500edApp(App):
 
     def action_cursor_down(self) -> None:
         if self.screen is not self.screen_stack[0]:
-            return
+            raise SkipAction
         table = self._focused_table()
         table.action_cursor_down()
         if table.id == "slot-table":
@@ -822,15 +822,8 @@ class Tg500edApp(App):
 
     def action_cursor_up(self) -> None:
         screen = self.screen
-        # In the dedupe modal, `k` keeps the group's best rather than moving
-        # the cursor; the app's priority `k` would otherwise shadow the modal.
-        if screen.__class__.__name__ == "DedupeModal" and hasattr(
-            screen, "action_keep_best"
-        ):
-            screen.action_keep_best()  # type: ignore[attr-defined]
-            return
         if screen is not self.screen_stack[0]:
-            return
+            raise SkipAction
         table = self._focused_table()
         table.action_cursor_up()
         if table.id == "slot-table":
@@ -1108,11 +1101,13 @@ class Tg500edApp(App):
                     await result
             return
         focused = getattr(screen, "focused", None)
-        submit = getattr(focused, "action_submit", None)
-        if callable(submit):
-            result = submit()
-            if inspect.isawaitable(result):
-                await result
+        for action_name in ("action_submit", "action_press"):
+            callback = getattr(focused, action_name, None)
+            if callable(callback):
+                result = callback()
+                if inspect.isawaitable(result):
+                    await result
+                return
 
     async def action_select(self) -> None:  # noqa: C901, PLR0911
         # In the dedupe modal, `enter` keeps the group's best rather than
@@ -1145,10 +1140,7 @@ class Tg500edApp(App):
             return
         bank = self.banks[self.current_bank_index]
         slot = filtered[row]
-        try:
-            index = bank.slots.index(slot)
-        except ValueError:
-            index = row
+        index = self._slot_number(bank, slot)
         self._update_detail_for_cursor(row)
         # Select on the unit first so the channel/CC/program result exists
         # before the editor covers the status line; the same message is
@@ -1231,6 +1223,14 @@ class Tg500edApp(App):
     def _slot_rating(self, bank_id: str, number: int) -> int:
         fav = self.favourites.get(bank_id, number)
         return int(getattr(fav, "rating", 0) or 0) if fav is not None else 0
+
+    def _gate_label(self) -> str:
+        """Persistent write-gate state for the detail line."""
+        gate = getattr(self, "gate", None)
+        try:
+            return "armed" if gate is not None and gate.armed else "locked"
+        except Exception:
+            return "locked"
 
     def _apply_favourites(self) -> None:
         """Sync every slot's in-memory flag with the favourites database."""
@@ -1492,16 +1492,22 @@ class Tg500edApp(App):
 
     def _set_channel(self, channel: int) -> None:
         channel = max(0, min(15, channel))
+        self.channel = channel
+        self._remember_channel(channel)
+        device_error = ""
         try:
             if self.device is not None:
                 self.device.channel = channel
         except Exception:
-            self._set_status("this device has no settable channel")
-            return
-        self.channel = channel
-        self._remember_channel(channel)
+            device_error = " (device has no settable channel)"
         self._update_detail()
-        self._set_status(f"sending on MIDI channel {channel + 1}")
+        try:
+            cursor_row = self.query_one("#slot-table", DataTable).cursor_row
+        except Exception:
+            cursor_row = 0
+        if isinstance(cursor_row, int):
+            self._update_detail_for_cursor(cursor_row)
+        self._set_status(f"sending on MIDI channel {channel + 1}{device_error}")
 
     def _remember_channel(self, channel: int) -> None:
         try:

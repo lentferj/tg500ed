@@ -44,7 +44,6 @@ __all__ = ["EXPORT_HINTS", "ExportRequest", "ExportScreen"]
 EXPORT_HINTS: tuple[str, ...] = (
     "⏎ export",
     "esc cancel",
-    "q cancel",
 )
 
 #: Cancel note shown when nothing was written.

@@ -50,7 +50,7 @@ class EditorScreen(ModalScreen[None]):
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         Binding("escape", "close", "Close", show=True),
         Binding("q", "close", "Close", show=True),
-        Binding("backspace", "close", "Back", show=True),
+        Binding("backspace", "close", "Back (close)", show=True),
         Binding("right_square_bracket", "next_page", "Next page", show=True),
         Binding("left_square_bracket", "prev_page", "Previous page", show=True),
     ]
@@ -118,6 +118,16 @@ class EditorScreen(ModalScreen[None]):
         return "Editor"
 
     @property
+    def title(self) -> str:
+        """Alias matching the ``title`` property on every screen dataclass."""
+        return self.title_text
+
+    @title.setter
+    def title(self, value: str | None) -> None:
+        # Textual's Screen.__init__ assigns ``self.title = self.TITLE``.
+        self._title_override = None if value is None else str(value)
+
+    @property
     def pages(self) -> tuple[Any, ...]:
         """The editor's page list (empty when navigation is not supplied)."""
         return self._pages
@@ -143,7 +153,7 @@ class EditorScreen(ModalScreen[None]):
         yield Static(self.title_text, id="editor-title")
         yield DataTable(id="editor-table", cursor_type="row")
         yield Static("", id="editor-status")
-        hints = ("esc close", "q close", "] page", "[ page")
+        hints = ("esc close", "q close", "⌫ close", "] page", "[ page")
         yield Legend(hints, cap=10)
 
     def on_mount(self) -> None:
@@ -236,6 +246,7 @@ class ImportPreviewScreen(EditorScreen):
 
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         *EditorScreen.BINDINGS,
+        Binding("w", "arm_write", "Arm write", show=True),
         Binding("i", "write_import", "Write import", show=True),
     ]
 
@@ -248,6 +259,12 @@ class ImportPreviewScreen(EditorScreen):
     ) -> None:
         super().__init__(screen, **kwargs)
         self._on_write = on_write
+
+    def action_arm_write(self) -> None:
+        """``w``: arm the app's shared gate without leaving the preview."""
+        action = getattr(self.app, "action_arm_write", None)
+        if callable(action):
+            action()
 
     def action_write_import(self) -> None:
         if self._on_write is None:

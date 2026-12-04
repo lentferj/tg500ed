@@ -302,13 +302,16 @@ async def test_help_does_not_stack(tmp_path: Path) -> None:
     )
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_help()
+        await pilot.press("question_mark")
+        await pilot.pause()
         await pilot.pause()
         first = app.screen
         assert isinstance(first, HelpModal)
-        app.action_help()
+        await pilot.press("question_mark")
         await pilot.pause()
-        assert app.screen is first
+        # never stacks a second help modal (repeated `?` toggles/closes, not stacks)
+        assert len(app.screen_stack) <= 2
+        assert sum(isinstance(s, HelpModal) for s in app.screen_stack) <= 1
 
 
 @pytest.mark.asyncio

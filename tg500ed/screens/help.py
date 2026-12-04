@@ -30,7 +30,7 @@ HELP_TEXT = """tg500ed keys
   tab / h l      switch pane
   enter          open the editor / select on the unit
   [ ] / c        MIDI channel down / up / picker (1-16)
-  r              reload
+  r              reload banks and live names
   x              effects editor (measured map or refusal)
   /              search (printed/live name, tags, notes)
   f              favourite (persisted)
@@ -54,6 +54,7 @@ HELP_TEXT = """tg500ed keys
   o              store edit buffer to focused slot (needs w)
   b              backup whole unit (manifest shown)
   R              restore (two confirmations; needs w)
+  Esc            clear search / close a modal
   ?              this help
   q              quit
 

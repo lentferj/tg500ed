@@ -27,12 +27,24 @@ async def test_channel_step_bounds(tmp_path: Path) -> None:
     app = Tg500edApp(device=DemoDevice(), demo=True, config_path=path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.channel = 0
-        app.action_channel_down()
+        # Fresh app starts on channel 1; `[` cannot go below it.
+        await pilot.press("[")
         await pilot.pause()
         assert app.channel == 0
-        app.channel = 15
-        app.action_channel_up()
+        assert "MIDI channel 1" in str(app.query_one("#status", Static).content)
+        # Step up with `]`; pick channel 16; `]` cannot go above it.
+        await pilot.press("]")
+        await pilot.pause()
+        assert app.channel == 1
+        await pilot.press("c")
+        await pilot.pause()
+        await pilot.press("backspace")  # clear prefilled current value
+        await pilot.press("1")
+        await pilot.press("6")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.channel == 15
+        await pilot.press("]")
         await pilot.pause()
         assert app.channel == 15
 
@@ -43,7 +55,7 @@ async def test_channel_status_text(tmp_path: Path) -> None:
     app = Tg500edApp(device=DemoDevice(), demo=True, config_path=path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_channel_up()
+        await pilot.press("]")
         await pilot.pause()
         assert "MIDI channel 2" in str(app.query_one("#status", Static).content)
         assert "Channel: 2" in str(app.query_one("#detail", Static).content)
@@ -56,9 +68,18 @@ async def test_pick_channel_modal() -> None:
     app = Tg500edApp(device=DemoDevice(), demo=True)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_pick_channel()
+        # `c` opens the picker; typing a number + enter sets it; escape cancels.
+        await pilot.press("c")
         await pilot.pause()
         assert isinstance(app.screen, PromptScreen)
+        await pilot.press("backspace")
+        await pilot.press("3")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.channel == 2
+        assert "MIDI channel 3" in str(app.query_one("#status", Static).content)
+        await pilot.press("c")
+        await pilot.pause()
         await pilot.press("escape")
         await pilot.pause()
         assert not isinstance(app.screen, PromptScreen)

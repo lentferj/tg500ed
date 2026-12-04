@@ -147,7 +147,8 @@ async def test_init_refuses_setup_rom_and_invalid_drum_kit(tmp_path: Path) -> No
     app = _make_app(bridge, tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_arm_write()
+        await pilot.press("w")  # `w`
+        await pilot.pause()
         assert isinstance(app.gate, SessionGate) and app.gate.armed
         mem.sent.clear()
 
@@ -187,7 +188,8 @@ async def test_init_writes_documented_record_readback_and_undo(  # noqa: PLR0913
     app = _make_app(bridge, tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_arm_write()  # `w`: full backup + armed shared SessionGate
+        await pilot.press("w")  # `w`
+        await pilot.pause()  # `w`: full backup + armed shared SessionGate
         assert isinstance(app.gate, SessionGate) and app.gate.armed
         mem.sent.clear()
 
@@ -241,7 +243,8 @@ async def test_init_writes_documented_record_readback_and_undo(  # noqa: PLR0913
 
         # `u`: undo is itself a gated read-back write restoring the old record
         mem.sent.clear()
-        app.action_undo()
+        await pilot.press("u")
+        await pilot.pause()
         undo_writes = _writes(mem)
         assert len(undo_writes) == 1
         assert undo_writes[0].data == before
@@ -256,7 +259,8 @@ async def test_N_key_initialises_focused_slot(tmp_path: Path) -> None:
     app = _make_app(bridge, tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_arm_write()
+        await pilot.press("w")  # `w`
+        await pilot.pause()
         mem.sent.clear()
         # focus the first voice slot on the first bank
         app.current_bank_index = 0

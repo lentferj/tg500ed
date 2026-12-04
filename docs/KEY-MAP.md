@@ -38,7 +38,7 @@ this file mirrors the application shell, not every modal.
 | Ctrl+O | remote | Remote panel |
 | b | backup | Backup |
 | R | restore | Restore |
-| r | reload | Reload |
+| r | reload | Reload banks / live names |
 | / | focus_search | Search |
 | I | import | Import |
 | L | library | Library |

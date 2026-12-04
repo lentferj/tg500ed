@@ -136,7 +136,8 @@ async def test_action_backup_opens_picker(tmp_path: Path) -> None:
     app = _make_app(bridge, tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_backup()
+        await pilot.press("b")
+        await pilot.pause()
         await pilot.pause()
         assert isinstance(app.screen, PromptScreen)
 
@@ -237,7 +238,8 @@ async def test_failed_restore_still_keeps_the_undo_inverse(
     backup.backup_all(bridge, src)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_arm_write()
+        await pilot.press("w")  # `w`
+        await pilot.pause()
         mem.sent.clear()
 
         def boom(*_args: object, **_kwargs: object) -> object:
@@ -275,7 +277,8 @@ async def test_armed_restore_takes_safety_reads_back_keeps_undo(
     backup.backup_all(bridge, src)  # source backup from the fake unit
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_arm_write()  # `w`: arm SessionGate with a full backup
+        await pilot.press("w")  # `w`
+        await pilot.pause()  # `w`: arm SessionGate with a full backup
         assert isinstance(app.gate, SessionGate)
         assert app.gate.armed
         # Change every stored record first, so the restore has real work to

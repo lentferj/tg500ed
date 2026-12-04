@@ -93,7 +93,8 @@ async def test_rating_outside_zero_to_five_is_rejected(tmp_path: Path) -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         _focus_slots(app)
-        app.action_edit_rating()
+        await pilot.press("asterisk")
+        await pilot.pause()
         await pilot.pause()
         app.screen.query_one(Input).value = "9"
         await pilot.press("enter")
@@ -140,22 +141,26 @@ async def test_view_cycle_and_rating_filter(tmp_path: Path) -> None:
         app.favourites.set_rating(bank_id, 1, 2)
         table = app.query_one("#slot-table", DataTable)
 
-        app.action_cycle_favourites()
+        await pilot.press("v")
+        await pilot.pause()
         await pilot.pause()
         assert app.view_mode == "favs"
         assert table.row_count == 2
 
-        app.action_cycle_favourites()
+        await pilot.press("v")
+        await pilot.pause()
         await pilot.pause()
         assert app.view_mode == "non-favs"
         assert table.row_count == 2
 
-        app.action_cycle_favourites()
+        await pilot.press("v")
+        await pilot.pause()
         await pilot.pause()
         assert app.view_mode == "all"
         assert table.row_count == 4
 
-        app.action_rating_filter()
+        await pilot.press("V")
+        await pilot.pause()
         await pilot.pause()
         assert isinstance(app.screen, RatingFilterScreen)
         app.screen.query_one("#rating-stars", Input).value = "4"

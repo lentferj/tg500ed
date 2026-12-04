@@ -161,8 +161,10 @@ async def test_locked_gate_sends_nothing(tmp_path: Path) -> None:
         await pilot.pause()
         mem.sent.clear()
         # no `w`: gate locked -> u sends nothing, u/U are safe no-ops
-        app.action_undo()
-        app.action_undo_all()
+        await pilot.press("u")
+        await pilot.pause()
+        await pilot.press("U")
+        await pilot.pause()
         await pilot.pause()
         assert _writes(mem) == []
         assert app.session is None
@@ -188,7 +190,8 @@ async def test_u_undoes_last_write_with_readback(tmp_path: Path) -> None:
         assert len(session.log) == 1
 
         mem.sent.clear()
-        app.action_undo()
+        await pilot.press("u")
+        await pilot.pause()
         await pilot.pause()
         writes = _writes(mem)
         # the inverse (previous record) was re-sent and read back
@@ -210,7 +213,8 @@ async def test_u_nothing_to_undo_is_safe(tmp_path: Path) -> None:
         await pilot.pause()
         assert app._arm_write_gate() is True
         mem.sent.clear()
-        app.action_undo()
+        await pilot.press("u")
+        await pilot.pause()
         await pilot.pause()
         assert _writes(mem) == []
         assert "nothing to undo" in _status(app).lower()
@@ -230,7 +234,8 @@ async def test_u_locked_gate_after_arm_sends_nothing(tmp_path: Path) -> None:
 
         app.gate.disarm()  # lock the gate
         mem.sent.clear()
-        app.action_undo()
+        await pilot.press("u")
+        await pilot.pause()
         await pilot.pause()
         assert _writes(mem) == []  # nothing sent
         assert len(session.log) == 1  # inverse kept
@@ -275,7 +280,8 @@ async def test_U_undoes_all_writes_newest_first(tmp_path: Path) -> None:
         assert len(session.log) == 2
 
         mem.sent.clear()
-        app.action_undo_all()
+        await pilot.press("U")
+        await pilot.pause()
         await pilot.pause()
         assert len(session.log) == 0
         restored0 = dumps.parse_dump(mem.records[(VOICE_FMT, VOICE_MT, 0)])
@@ -293,7 +299,8 @@ async def test_U_nothing_to_undo_is_safe(tmp_path: Path) -> None:
         await pilot.pause()
         assert app._arm_write_gate() is True
         mem.sent.clear()
-        app.action_undo_all()
+        await pilot.press("U")
+        await pilot.pause()
         await pilot.pause()
         assert _writes(mem) == []
         assert "nothing to undo" in _status(app).lower()

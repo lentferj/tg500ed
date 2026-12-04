@@ -172,7 +172,8 @@ async def test_armed_gate_sends_stored_slot_with_backup_and_undo(
     app = _make_app(bridge, tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_arm_write()
+        await pilot.press("w")  # `w`
+        await pilot.pause()
         assert isinstance(app.gate, SessionGate)
         assert app.gate.armed
         mem.sent.clear()
@@ -221,7 +222,8 @@ async def test_preview_loads_edit_buffer_and_verifies(tmp_path: Path) -> None:
     app = _make_app(bridge, tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_arm_write()
+        await pilot.press("w")  # `w`
+        await pilot.pause()
         assert app.gate.armed
         mem.sent.clear()
 
@@ -292,7 +294,8 @@ async def test_preview_mismatch_reported(tmp_path: Path) -> None:
     app = _make_app(bridge2, tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_arm_write()
+        await pilot.press("w")  # `w`
+        await pilot.pause()
         result = Tg500LibraryPreviewer(app).preview(_voice_bytes("Gamma"), dumps.VOICE)
         assert result.outcome == PREVIEW_MISMATCH
 
@@ -306,7 +309,8 @@ async def test_preview_autoplay_auditions_short_phrase(tmp_path: Path) -> None:
     app = _make_app(bridge, tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_arm_write()
+        await pilot.press("w")  # `w`
+        await pilot.pause()
         app.channel = 2
         mem.sent.clear()
 
@@ -337,7 +341,8 @@ async def test_library_send_reuses_the_shared_session(tmp_path: Path) -> None:
     app = _make_app(bridge, tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_arm_write()
+        await pilot.press("w")  # `w`
+        await pilot.pause()
         before = app.session
         assert before is not None
         Tg500LibrarySender(app).send(_bank(_voice_row("Shared", slot=5)))
@@ -353,7 +358,8 @@ async def test_library_send_refuses_an_overrun_before_any_write(
     rows = [_voice_row(f"Row{i:03d}") for i in range(64)]
     async with app.run_test() as pilot:
         await pilot.pause()
-        app.action_arm_write()
+        await pilot.press("w")  # `w`
+        await pilot.pause()
         mem.sent.clear()
         with pytest.raises(ValueError):
             Tg500LibrarySender(app).send(_bank(*rows))
@@ -373,7 +379,8 @@ async def test_write_gate_shim_protocol(tmp_path: Path) -> None:
         assert shim.armed is False
         assert shim.check() is not None  # locked -> refusal
         assert "locked" in shim.describe().lower()
-        app.action_arm_write()
+        await pilot.press("w")  # `w`
+        await pilot.pause()
         assert shim.armed is True
         assert shim.check() is None
         assert "armed" in shim.describe().lower()
