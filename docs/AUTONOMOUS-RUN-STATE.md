@@ -7,7 +7,7 @@ Update after every atomic task.
 
 - Phase: RUN COMPLETE. All software cards, D01-D03 and the branch review are done.
   H04 and H07 remain blocked for supervised bench work; H01/H02/H03/H05/H06/H08/H09 are
-  done. The final gate is green with 1218 tests and 84% overall coverage.
+  done. The final gate is green with 1218 tests and 86% overall coverage.
 - Next action: none; supervised H04/H07 bench work remains.
 - Last completed card: branch review (fix commits `2986c08`, `de4af13`, `5640dd8`,
   `8d048d8`)

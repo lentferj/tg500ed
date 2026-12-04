@@ -1058,6 +1058,6 @@ use the ladder, fix the test, or record the gap.
   decoding; missing db-record errors; CLI export/send/store/db-* tests (26); zero-coverage
   TUI screens (16) and backup/undo/library flows (27); init kit/key/refusal and regression
   tests; strengthened TUI tests and app navigation. Remaining low findings are defensive
-  UI branches, accepted with no known defect. Final gate: **1218 tests**, 84% overall,
+  UI branches, accepted with no known defect. Final gate: **1218 tests**, 86% overall,
   `cli.py` 93%, `app.py` 72%; ruff/format/mypy/vulture/deptry/pip-audit/detect-secrets
   clean. Fix commits `2986c08`, `de4af13`, `5640dd8`, `8d048d8`. Status: done.

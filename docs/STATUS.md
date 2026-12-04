@@ -10,7 +10,7 @@ effort, read-only and unverified.
 ## Where the project stands
 
 - Software cards T26b through T44 are complete and gated (`make check`
-  green, 1218 tests; 84% overall coverage).
+  green, 1218 tests; 86% overall coverage).
 - Hardware cards H01, H02, H03, H05, H06 and H08 completed on the bench.
   H04 (effect sweep) is blocked with an empty effect map. H07 (PC table,
   switches, init) is blocked (partial) after a transient misaligned read;
@@ -21,7 +21,7 @@ effort, read-only and unverified.
   backup skipped-record manifest, the bridge real-time-byte frame split,
   voice-screen value decoding, missing db-record errors and broad CLI/TUI
   test coverage.
-- Final coverage: `tg500ed/cli.py` 93%, `tg500ed/app.py` 72%, overall 84%.
+- Final coverage: `tg500ed/cli.py` 93%, `tg500ed/app.py` 72%, overall 86%.
   Remaining uncovered lines are defensive/UI branches, not known defects.
 ## Confirmed vs inferred vs unknown
 
