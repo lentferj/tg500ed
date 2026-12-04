@@ -1288,7 +1288,11 @@ def _effect_rows(
         if only is not None and parameter.logical != only:
             continue
         base = _FX_BASE[effect]
-        raw = str(_effect_raw(data, base, parameter.slots))
+        raw = (
+            "-"
+            if not parameter.slots
+            else str(_effect_raw(data, base, parameter.slots))
+        )
         raw_range = (
             "-"
             if parameter.raw_min is None or parameter.raw_max is None

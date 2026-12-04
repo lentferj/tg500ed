@@ -337,6 +337,40 @@ def test_fx_refuses_a_bank_without_an_effect_block(
     assert device.reads == []
 
 
+def test_fx_shows_a_parameter_with_no_measured_slot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An unmeasured row is displayed, not refused: only writes refuse."""
+    device = FakeDevice()
+    fake_connect(monkeypatch, device)
+    path = tmp_path / "effects.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "slots_per_effect": 12,
+                "types": {
+                    "1": {
+                        "name": "Rev. Hall1",
+                        "parameters": {"1": {"name": "Rev.Time [s]", "slots": []}},
+                    }
+                },
+            }
+        )
+    )
+
+    code = cli.main(
+        ["--port", "Fake", "fx", "stored", "int1-voices", "0", "--map", str(path)]
+    )
+
+    assert code == 0
+    captured = capsys.readouterr()
+    assert "Rev.Time [s]" in captured.out
+    assert "cannot decode" not in captured.err
+
+
 def test_fx_shows_the_voice_edit_buffer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
