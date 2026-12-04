@@ -196,3 +196,140 @@ display value outside the documented range.
   by SHA-256. The only difference is the volatile multi edit buffer; it is not
   stored memory.
 - Bulk protect is 1. The unit is restored to the H02 stored state.
+
+## H09 — SY85 profile, 2026-12-04 — offline, unverified
+
+### Method
+
+Read the SY85 manuals offline (`docs/reference/sy85e1.txt`, `sy85e2.txt`,
+`sy85e3.txt`, `sy85e4.txt`; PDFs in `/home/lentferj/Dokumente/SYNTHS/Yamaha
+TG500/`). No SY85 hardware was connected and no SY85 record was read or written.
+The profile is kept as shipped: `verified=False`, `writes_allowed=False`.
+
+### Differences from the TG500 (documented, not measured)
+
+- **Model ID:** both share `0x29` (E3, MIDI implementation chart).
+- **Setup bulk format:** SY85 `0065SY` vs TG500 `0066SY` (E3, bulk dump table).
+  `detect_profile` selects on this byte; the SY85 setup record is decoded with
+  the unverified `FMT_SY85_SETUP` width.
+- **Internal voices:** SY85 has four internal voice banks of 64 voices each
+  (E3 bank-select table: Int1..Int4 Voice `00,00/03/06/09`); the TG500 has
+  two internal voice banks of 63 voices + 1 drum voice. SY85 memory types
+  0/3/6/9.
+- **Internal performances:** SY85 has two internal performance banks of 64
+  (E3: Int1/Int2 Performance `00,64/67`); the TG500 has one internal
+  performance bank of 64.
+- **Multi/song:** the SY85 stores one multi per song and documents 10 songs
+  (E1/E3); the TG500 has a single multi bank of 16 slots.
+- **Bulk set:** the SY85 bulk set additionally includes synth setup (`0065SS`),
+  rhythm (`0065RY`), all-seq/play data (`0065SQ`, `NSEQ`), and sample bulk
+  (`0040SA`) plus sample-dump-standard transfers (E3). These are **not driven**
+  by this tool; only voice, performance, multi, drum and synth-setup bulk are
+  modelled, and only for reading.
+- **Card banks:** SY85 documents card voice/performance banks (E3 bank-select
+  table). They are not probed.
+- **Sequencer/rhythm/sample:** the SY85 has a sequencer, rhythm patterns and
+  wave RAM; the TG500 does not. Neither sequencer editing nor sample dump is
+  implemented in v1 (see `TODO.md`).
+
+### Status
+
+- Profile `sy85`: `verified=False`, `writes_allowed=False`. Every bank is
+  `writable=False`; `backup`/`WriteSession`/`init` refuse SY85 banks and the
+  SY85 profile. No write path exists for the SY85.
+- Confirmed: bank-select values, counts, memory types, setup format string, and
+  bulk-format labels transcribed from E3.
+- Inferred: that the voice/performance/multi/drum bulk layouts match the TG500
+  layouts (same model ID, same format codes `0065VC/PF/MU/DR`). **Not
+  verified**; the SY85 setup bulk differs and its sequencer/rhythm/sample
+  bulk is undriven.
+- Unknown: all SY85 parameter values, effect tables, and decoded record
+  contents — no SY85 hardware has been read.
+- No SY85 hardware was used in this run; H01–H08 touched only the TG500.
+
+### Sources
+
+- `docs/reference/sy85e1.txt`, `sy85e2.txt`, `sy85e3.txt`, `sy85e4.txt`
+  (extracted from `SY85E1.PDF` … `SY85E4.pdf`). No SY85 hardware was used.
+
+### Profile verified offline
+
+- Model ID is `0x29`, shared with the TG500; `banks.detect_profile`
+  distinguishes the two by the setup format (`0066SY` vs `0065SY`).
+- Banks and memory types match E3's program-bank-change table:
+  four internal voice banks (`int1..4-voices`, 64 voices, mt 0/3/6/9),
+  four card voice banks (mt 1/4/7/10), two internal performance banks
+  (mt 0/3) and two card performance banks (mt 1/4), 10 songs/multis
+  (mt 0) and one setup record.
+- Bulk formats recognised from E3: `0065VC`, `0065DR`, `0065PF`,
+  `0065MU`, `0065SY`; the sequencer, rhythm and sample bulks are named
+  but not driven by this tool.
+- The profile is marked `verified=False` and `writes_allowed=False`; every
+  bank is `writable=False`. `_editable_bank` and `backup.restore_all`
+  refuse SY85 writes, and `setup`/PC-table commands refuse the profile.
+
+### Confirmed vs inferred vs unknown
+
+- Confirmed offline: model ID, setup format name, bank counts and memory
+  types, bank-select values, read-only flags, format detection.
+- Inferred: card-bank presence mirrors the TG500's documented card banks;
+  multi-mode bank select is mode-dependent and is not implemented as a
+  single bank (hence `selection(SY85, "multi", …)` is refused).
+- Unknown: setup record width/parameter table (no SY85 setup is decoded),
+  drum voice layout beyond E3's bulk name, effect slot map (TG500-only),
+  and any behaviour on real hardware. The profile remains unverified until
+  a real SY85 is on the bench.
+
+## H03 — read/decode verification, 2026-12-04
+
+### Records read through the app
+
+All internal banks were read with `tg500cli read` into `/tmp/opencode/h03/`:
+
+- `int1-voices`: 63 voice records
+- `int2-voices`: 63 voice records
+- `int1-drum`: 1 drum record (`DR Revrs`)
+- `int2-drum`: 1 drum record (`DR Voice`)
+- `int1-performances`: 64 performance records
+- `multi`: 16 multi records (all named `InitMlt`)
+- `setup`: 1 setup record (name `?`)
+
+The edit-buffer drum record (`0065DR`, mt=127, mn=0) again did not answer and is
+absent, as documented in H01/H02. No preset, ROM or card bank was read.
+
+### Backup comparison
+
+The freshly read frames are the same record set as H02's app backup: 212
+checksum-valid records plus the documented no-reply drum edit buffer. Record
+names match the H01 inventory and the H02 manifest.
+
+### Representative parameters decoded
+
+- Setup: decoded all 21 documented fields; bulk protect remains on (byte 6 = 1),
+  device number reports 15, program-change switch is table mode (2).
+- Performances: common effect block decodes (effect types 67/57 for performance 000).
+- Multis: common effect block decodes (effect types 6/57 for multi 000).
+- Drum: common effect block and drum voice fields decode (total level 127).
+- PC table: 128 entries, all pointing at bank 0/program n (identity map).
+- Switch list: 12 switches SW1..SW12, labels as printed by the app.
+- Effect types: 91 types (0..90) from the printed table.
+
+### Decode limitations observed
+
+- `params` aborts on a few voice fields whose wire value is 0 for offset64 /
+  offset128 schemes (`mc1_cutoff_range`, `mc1_egbias_range`,
+  `mc2_cutoff_range`, `mc2_egbias_range`, `after_touch_cutoff_range`,
+  `after_touch_egbias_range`, `attack_rate_velocity_sensitivity`). These wire
+  values map to the documented reserved sentinels (-64 / -128) and are outside
+  the manual's usable ranges, so they are treated as reserved/uninitialised
+  rather than as decode errors in the model. No write or data change was made.
+- Voice names and all non-reserved fields decode normally.
+
+### Confirmed vs inferred vs unknown
+
+- Confirmed: record counts, names, frame lengths, checksums, setup byte 6,
+  device number, PC-table identity map, switch labels, effect-type count.
+- Inferred: none new in H03.
+- Unknown: whether the reserved sentinel fields above are intentionally unused
+  on this unit; whether ROM/card banks contain additional records (bank select
+  still required).

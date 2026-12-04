@@ -5,13 +5,10 @@ Update after every atomic task.
 
 ## Current position
 
-- Phase: H07 blocked (partial), H08 done. H07's init-write attempt produced a transient
-  misaligned read and a corrupted voice 000; the unit was restored from H02 (voice 000,
-  multi 003, both edit buffers) and verified. H07's full init/12-switch exercise is not
-  safe unattended without bench supervision. H08's final backup (`backups/
+- Phase: H09 done. H07 remains blocked (partial). H08 final backup (`backups/
   2026-12-04-autonomous-final5/`, 212 records) matches every stored H02 record; only the
   volatile multi edit buffer differs. Bulk protect is 1.
-- Next action: H09 (SY85 offline notes), then D01-D03 and the branch review.
+- Next action: D01 documentation.
 - Last completed card: H08 (final regression, recorded below)
 - **T26b is DONE. Do not redo it, do not edit `tg500/initial.py` or
   `tests/test_initial.py` again unless a review finding explicitly requires it.**
@@ -47,7 +44,7 @@ Update after every atomic task.
 | H06 bulk protect round-trip | done | 3e3b61c | voice 000 restored; protect 1 |
 | H07 PC table/switches/init | blocked (partial) | — | PC table read verified; SW1 remote sent; init write caused transient corruption, restored from H02 |
 | H08 final regression | done | — | final5: 212 records, stored records match H02; multi edit buffer drift only |
-| H09 SY85 | todo | — | offline |
+| H09 SY85 | done | — | offline; differences documented in RESOLUTION_NOTES.md H09; profile stays read-only/unverified |
 | D01 documentation | todo | — | |
 | D02 full QA | todo | — | |
 | D03 final run log | todo | — | |
