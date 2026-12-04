@@ -516,6 +516,18 @@ class Tg500edApp(App):
                 break
         return DrumScreen(data=data, bank=bank, slot=index, page=page)
 
+    def _setup_screen_data(self, bank: Any, index: int, page: Any = None) -> Any:
+        from tg500ed.screens.setup import SetupScreen
+
+        device = getattr(self, "device", None)
+        data = None
+        for attr in ("setup",):
+            value = getattr(device, attr, None)
+            if value is not None:
+                data = value
+                break
+        return SetupScreen(data=data, bank=bank, slot=index)
+
     def _screen_data_for_kind(
         self, kind: str, bank: Any, index: int, page: Any = None
     ) -> Any:
@@ -531,9 +543,7 @@ class Tg500edApp(App):
         elif "drum" in kind:
             result = self._drum_screen_data(bank, index, page)
         elif "setup" in kind:
-            from tg500ed.screens.setup import SetupScreen
-
-            result = SetupScreen()
+            result = self._setup_screen_data(bank, index, page)
         return result
 
     def _editor_screen_for(
