@@ -1339,3 +1339,16 @@ use the ladder, fix the test, or record the gap.
   `tg500cli --port "ESI M4U XT MIDI 4" status` check earlier (model 0x29,
   writes allowed, nothing sent). Review ledger records all A26 findings as
   fixed; deferred items none. Status: done.
+- 2026-12-05 — hardware write validation (real TG500, post-run). Full backup
+  (212 records) to `tg500ed-backups/2026-12-05-write-smoke`; slot `int1-voices
+  000` captured as `AP Brite` (sha256 `da0b4043…`). First `store` failed at
+  read-back: the unit's **bulk protect was on**, so it silently ignored the
+  dump — a safe failure, nothing changed. Bulk protect was turned off (gated),
+  the same store then verified read-back and slot 000 became `BA Syn 4`; the
+  original record was sent back and read back byte-identical to the capture,
+  then bulk protect was turned on again. No residue: slot 000 is `AP Brite`,
+  protect `on`. This exposed a real UX gap: the only symptom was "read-back
+  data differs". Fixed in `9ce59a1` — app and CLI now read the setup record
+  and name bulk protect with the command that turns it off; 6 focused tests;
+  `make check` green (1462 passed, 1 skipped). Hardware: ESI M4U XT MIDI 4,
+  model 0x29, device 15.
