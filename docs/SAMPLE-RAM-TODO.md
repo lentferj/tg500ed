@@ -59,7 +59,12 @@ Supplied archives (filenames; kept outside this repository):
 - `tg500cli g01-info FILE [--json]` reads the container and lists the bank
   names; `tg500/g01.py` is the reader. Performance records are 168 bytes;
   **voice records are 162 bytes** (the converter copies 162 bytes from either).
-  Conversion of a record to a TG500 bulk payload is not implemented yet.
+- **Voice conversion is implemented**: `tg500cli g01-convert FILE --out DIR`
+  writes `VCE1..4.syx` (records 0–62; 63 is the drum kit). The mapping was
+  taken from SYTG’s IL, then verified **byte-for-byte** against SYTG’s own
+  conversion for all four Factory banks, and one converted voice was written to
+  the TG500, read back identically, and the slot restored.
+- Performance conversion and `SY85WVAL` decoding remain.
 - Corpus check on `SY85_Sound_Disks.zip` (84 containers): 74 `SY85ALL`,
   3 `SY85SYNALL` (same offsets, 64 KB), 3 `SY85SEQ` (songs, out of scope),
   4 `SY85WVALL` (waves). Zero parse errors; full banks decode 64/64 names.
@@ -122,11 +127,12 @@ banks.
 ## Planned phases
 
 0. **SY85 `.G01` reader**
-   - done: `SY85ALL` bank offsets, 64 × 168-byte records, names, `SY85WVAL`
+   - done: `SY85ALL` bank offsets, per-bank record strides, names, `SY85WVAL`
      recognition, CLI inspector and tests.
-   - next: turn a record into the TG500 bulk voice/performance payloads using
-     SYTG’s byte map (`ProcessDiskImageVoices`/`Performances` and the
-     `voiceBytes_Header*` templates), then verify against a SYTG conversion.
+   - done: voice record → TG500 bulk payload mapping, verified against SYTG
+     and on hardware; `g01-convert` writes loadable voice banks.
+   - next: performance record → TG500 performance payloads (same approach,
+     SYTG’s `ProcessDiskImagePerformances` is the reference).
    - `SY85WVAL` decoding remains for sets that only ship the disk image (the
      Ambient/Techno sets also provide the same samples as SDS).
 1. **SDS core** (`tg500/sds.py`)

@@ -44,12 +44,15 @@ __all__ = [
     "DATA_SIZE",
     "NAME_OFFSET",
     "RECORD_SIZE",
+    "VOICE_DATA_SIZE",
+    "VOICE_MAP",
     "G01Error",
     "G01Image",
     "G01Record",
     "read",
     "record_size",
     "signature",
+    "voice_payload",
 ]
 
 #: ASCII signatures of the voices/performances containers.
@@ -95,6 +98,102 @@ BANK_KINDS: dict[str, str] = {
 
 class G01Error(ValueError):
     """The file is not a readable .G01 image."""
+
+
+#: Source byte -> destination byte (frame offsets) -> length, from SYTG's
+#: ``ProcessDiskImageVoices`` common mapping plus its non-ROM110 tail. The
+#: destination frame offsets are converted to payload offsets by subtracting
+#: 32 (the bulk-dump data start).
+VOICE_MAP: tuple[tuple[int, int, int], ...] = (
+    (1, 33, 9),
+    (10, 43, 1),
+    (11, 45, 1),
+    (12, 47, 1),
+    (13, 49, 1),
+    (14, 51, 1),
+    (15, 53, 1),
+    (16, 55, 1),
+    (17, 57, 1),
+    (18, 59, 1),
+    (19, 61, 1),
+    (20, 63, 1),
+    (21, 65, 3),
+    (24, 69, 1),
+    (25, 71, 1),
+    (26, 73, 1),
+    (27, 75, 1),
+    (28, 77, 1),
+    (29, 79, 1),
+    (30, 81, 1),
+    (31, 83, 1),
+    (32, 85, 1),
+    (33, 87, 1),
+    (34, 89, 1),
+    (35, 91, 23),
+    (59, 115, 1),
+    (60, 116, 1),
+    (61, 117, 1),
+    (62, 118, 1),
+    (63, 120, 1),
+    (64, 122, 1),
+    (65, 123, 1),
+    (66, 124, 1),
+    (68, 127, 1),
+    (70, 130, 3),
+    (73, 134, 1),
+    (74, 136, 1),
+    (75, 138, 1),
+    (77, 141, 9),
+    (86, 150, 1),
+    (87, 151, 1),
+    (88, 153, 1),
+    (89, 155, 13),
+    (102, 169, 1),
+    (104, 171, 22),
+    (126, 194, 1),
+    (127, 196, 1),
+    (128, 198, 1),
+    (129, 200, 1),
+    (130, 202, 28),
+    (158, 231, 1),
+    (159, 233, 1),
+    (160, 235, 1),
+    (161, 237, 1),
+)
+
+#: The TG500/SY85 voice payload size.
+VOICE_DATA_SIZE = 206
+
+#: Frame offset where the payload starts in a 240-byte bulk dump.
+_FRAME_DATA_START = 32
+
+
+def voice_payload(record: G01Record | bytes) -> bytes:
+    """Convert one 162-byte disk voice record to a 206-byte bulk payload.
+
+    This is SYTG's mapping (verified byte-for-byte against its output for
+    records 0-62 of the Factory set). Record 63 is the drum kit, which uses a
+    different mapping and is not converted here.
+
+    Bytes above 0x7F are folded into 7-bit data the way SYTG does: the byte
+    loses its high bit and the preceding byte is set to 1.
+    """
+    raw = record.raw if isinstance(record, G01Record) else bytes(record)
+    if len(raw) < DATA_SIZE:
+        raise G01Error(f"voice record is {len(raw)} bytes, need {DATA_SIZE}")
+    frame = bytearray(240)
+    for source, destination, length in VOICE_MAP:
+        start = destination - _FRAME_DATA_START
+        for offset in range(length):
+            index = start + offset
+            if 0 <= index < VOICE_DATA_SIZE:
+                frame[_FRAME_DATA_START + index] = raw[source + offset]
+    # SYTG folds every non-7-bit byte and flags it in the preceding byte.
+    for index in range(20, 239):
+        if frame[index] > 0x7F:
+            frame[index - 1] = 1
+            frame[index] = (frame[index] - 0x80) & 0x7F
+    return bytes(frame[_FRAME_DATA_START : _FRAME_DATA_START + VOICE_DATA_SIZE])
 
 
 def record_size(bank: str) -> int:

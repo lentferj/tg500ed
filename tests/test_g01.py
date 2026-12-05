@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tg500 import g01
+from tg500 import dumps, g01
 from tg500ed import cli
 
 
@@ -121,3 +121,47 @@ def test_cli_reports_named_counts(
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["banks"]["voice1"]["named"] == 64
+
+
+def test_voice_payload_mapping_and_high_bit_fold() -> None:
+    raw = bytearray(0xA2)
+    for index in range(1, 10):
+        raw[index] = index
+    raw[10] = 0x21
+    raw[11] = 0xE0  # high bit: payload should become 0x60 and flag the prev byte
+    payload = g01.voice_payload(bytes(raw))
+    assert len(payload) == g01.VOICE_DATA_SIZE
+    assert payload[1:10] == bytes(range(1, 10))
+    assert payload[11] == 0x21
+    assert payload[13] == 0x60
+    assert payload[12] == 1
+
+
+def test_voice_payload_keeps_the_name() -> None:
+    raw = bytearray(0xA2)
+    raw[g01.NAME_OFFSET : g01.NAME_OFFSET + 8] = b"TestName"
+    payload = g01.voice_payload(bytes(raw))
+    assert payload[dumps.NAME_SLICE] == b"TestName"
+
+
+def test_cli_g01_convert_writes_voice_frames(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = _image(tmp_path / "set.G01")
+    out = tmp_path / "out"
+    code = cli.main(["g01-convert", str(source), "--out", str(out)])
+    assert code == 0
+    written = sorted(out.glob("set_VCE*.syx"))
+    assert [path.name for path in written] == [
+        "set_VCE1.syx",
+        "set_VCE2.syx",
+        "set_VCE3.syx",
+        "set_VCE4.syx",
+    ]
+    frames = written[0].read_bytes()
+    first = dumps.parse_dump(frames[:240])
+    assert first.fmt == dumps.FMT_VOICE
+    assert first.mt == 0
+    assert first.mn == 0
+    assert first.name == "VO00Test"
+    assert len(first.data) == g01.VOICE_DATA_SIZE

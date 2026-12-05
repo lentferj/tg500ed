@@ -1530,3 +1530,12 @@ use the ladder, fix the test, or record the gap.
   `g01-info` recognises SYNALL/WVALL/SEQ and reports named counts. Wine attempt
   for a SYTG reference conversion: SYTG crashes in Krypton on
   SystemFonts.MenuFont before opening; native .NET 4.8 download too slow.
+- 2026-12-05 — native G01 voice conversion. Extracted SYTG's byte map from the
+  IL (common + non-ROM110 branches), implemented `g01.voice_payload`, and
+  `tg500cli g01-convert FILE --out DIR` (VCE1..4, records 0–62; 63 is the drum
+  kit). Verified **byte-for-byte** against SYTG's own conversion for all four
+  Factory banks (all produced via reflection under Mono, no GUI), then wrote
+  one converted voice to the TG500: read-back was identical to the payload,
+  name `SP Makro`, and the slot was restored byte-identically; protect on.
+  Performance conversion and SY85WVAL remain. Tests cover mapping/high-bit
+  fold, name preservation, container signatures and CLI output.

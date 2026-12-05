@@ -1589,6 +1589,43 @@ def _cmd_g01_info(_device: Bridge | None, args: argparse.Namespace) -> None:
         )
 
 
+def _cmd_g01_convert(_device: Bridge | None, args: argparse.Namespace) -> None:
+    image = g01.read(args.file)
+    if image.is_wave_container:
+        raise CliError("wave/sample .G01 containers are not converted yet", code=2)
+    if image.is_sequence_container:
+        raise CliError("song/sequence .G01 containers are out of scope", code=2)
+    if not image.banks:
+        raise CliError("no voice banks found in the .G01", code=2)
+    destination = Path(args.out)
+    destination.mkdir(parents=True, exist_ok=True)
+    stem = Path(args.file).stem
+    written = 0
+    for key in ("voice1", "voice2", "voice3", "voice4"):
+        records = image.banks.get(key)
+        if not records:
+            continue
+        number = int(key[-1])
+        mt = 0 if number % 2 == 1 else 3
+        frames = [
+            messages.bulk_dump(
+                0,
+                dumps.FMT_VOICE,
+                mt,
+                record.index,
+                g01.voice_payload(record),
+            )
+            for record in records[:63]
+        ]
+        output = destination / f"{stem}_VCE{number}.syx"
+        output.write_bytes(b"".join(frames))
+        written += 1
+        print(f"wrote {len(frames)} voice(s) to {output} (mt={mt})")
+    if not written:
+        raise CliError("no convertible voice banks found", code=2)
+    print("note: VCE3/VCE4 target Int1/Int2 too; load one pair at a time")
+
+
 def _cmd_switch(device: Bridge | None, args: argparse.Namespace) -> None:
     if args.list:
         rows = [
@@ -1664,6 +1701,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "db-list": _cmd_db_list,
     "db-fav": _cmd_db_fav,
     "g01-info": _cmd_g01_info,
+    "g01-convert": _cmd_g01_convert,
     "db-rate": _cmd_db_rate,
     "db-tag": _cmd_db_tag,
     "db-note": _cmd_db_note,
@@ -1716,6 +1754,7 @@ def _is_offline(args: argparse.Namespace) -> bool:
         "db-list",
         "db-fav",
         "g01-info",
+        "g01-convert",
         "db-rate",
         "db-tag",
         "db-note",
@@ -2128,6 +2167,18 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     sp.add_argument("file", help="path to the .G01 file")
     sp.add_argument("--json", action="store_true", help="machine-readable output")
+
+    sp = sub.add_parser(
+        "g01-convert",
+        help="convert an SY85 .G01 voice banks to TG500/SY85 voice SysEx",
+    )
+    sp.add_argument("file", help="path to the .G01 file")
+    sp.add_argument(
+        "--out",
+        default=".",
+        metavar="DIR",
+        help="output directory (default: current directory)",
+    )
 
     sp = sub.add_parser("db-dedupe", help="deduplicate library records")
     sp.add_argument("--db", default=None, metavar="PATH", help="library path")
