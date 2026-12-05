@@ -1560,6 +1560,7 @@ def _cmd_g01_info(_device: Bridge | None, args: argparse.Namespace) -> None:
             key: {
                 "kind": g01.BANK_KINDS.get(key, ""),
                 "count": len(records),
+                "named": sum(1 for record in records if record.name),
                 "names": [record.name for record in records],
             }
             for key, records in image.banks.items()
@@ -1574,11 +1575,18 @@ def _cmd_g01_info(_device: Bridge | None, args: argparse.Namespace) -> None:
     if image.is_wave_container:
         print("wave/sample container; decoding is not implemented yet")
         return
+    if image.is_sequence_container:
+        print("song/sequence container; out of scope")
+        return
     for key, records in image.banks.items():
-        names = ", ".join(record.name for record in records[:6])
-        more = " ..." if len(records) > 6 else ""
+        named = [record.name for record in records if record.name]
+        names = ", ".join(named[:6])
+        more = " ..." if len(named) > 6 else ""
         kind = g01.BANK_KINDS.get(key, "")
-        print(f"{key:7s} {kind:12s} {len(records):3d}  {names}{more}")
+        print(
+            f"{key:7s} {kind:12s} {len(records):3d} rec "
+            f"{len(named):3d} named  {names}{more}"
+        )
 
 
 def _cmd_switch(device: Bridge | None, args: argparse.Namespace) -> None:

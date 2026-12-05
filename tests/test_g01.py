@@ -16,7 +16,7 @@ def _image(path: Path, signature: bytes = g01.ALL_SIGNATURE) -> Path:
     data[: len(signature)] = signature
     for key, start in g01.BANK_STARTS.items():
         for index in range(g01.COUNT):
-            base = start + index * g01.RECORD_SIZE
+            base = start + index * g01.record_size(key)
             name = f"{key[:2].upper()}{index:02d}Test".encode()[:8]
             data[base + g01.NAME_OFFSET : base + g01.NAME_OFFSET + 8] = name.ljust(8)
     path.write_bytes(bytes(data))
@@ -73,3 +73,51 @@ def test_cli_g01_info_table(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
     out = capsys.readouterr().out
     assert "SY85ALL" in out
     assert "voice1" in out and "64" in out
+
+
+def test_synth_all_uses_the_same_bank_offsets(tmp_path: Path) -> None:
+    image = g01.read(_image(tmp_path / "syn.G02", b"SY85SYNALL"))
+    assert image.signature == "SY85SYNALL"
+    assert image.banks["voice1"][0].name == "VO00Test"
+    assert len(image.banks["perf2"]) == 64
+
+
+def test_wave_all_is_recognised(tmp_path: Path) -> None:
+    image = g01.read(_image(tmp_path / "wave.G01", b"SY85WVALL"))
+    assert image.signature == "SY85WVALL"
+    assert image.is_wave_container
+    assert image.banks == {}
+
+
+def test_sequence_container_is_recognised_and_out_of_scope(tmp_path: Path) -> None:
+    image = g01.read(_image(tmp_path / "song.G02", b"SY85SEQ"))
+    assert image.signature == "SY85SEQ"
+    assert image.is_sequence_container
+    assert image.banks == {}
+
+
+def test_unused_records_have_no_garbage_name(tmp_path: Path) -> None:
+    path = tmp_path / "blank.G01"
+    data = bytearray(0x11000)
+    data[:7] = b"SY85ALL"
+    for key, start in g01.BANK_STARTS.items():
+        base = start
+        data[base + g01.NAME_OFFSET : base + g01.NAME_OFFSET + 8] = b"Used    "
+        stride = g01.record_size(key)
+        data[base + stride + g01.NAME_OFFSET : base + stride + g01.NAME_OFFSET + 8] = (
+            b"\x00\x01\x02\x03\x04\x05\x06\x07"
+        )
+    path.write_bytes(bytes(data))
+    image = g01.read(path)
+    assert image.banks["voice1"][0].name == "Used"
+    assert image.banks["voice1"][1].name == ""
+
+
+def test_cli_reports_named_counts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _image(tmp_path / "set.G01")
+    code = cli.main(["g01-info", str(path), "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["banks"]["voice1"]["named"] == 64

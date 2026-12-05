@@ -57,8 +57,19 @@ Supplied archives (filenames; kept outside this repository):
 - A `.G01` can also be `SY85WVAL` (e.g. disk 2 of the ProPiano set): a
   wave/sample container, not decoded yet.
 - `tg500cli g01-info FILE [--json]` reads the container and lists the bank
-  names; `tg500/g01.py` is the reader. Conversion of a 168-byte record to a
-  TG500 bulk payload is not implemented yet.
+  names; `tg500/g01.py` is the reader. Performance records are 168 bytes;
+  **voice records are 162 bytes** (the converter copies 162 bytes from either).
+  Conversion of a record to a TG500 bulk payload is not implemented yet.
+- Corpus check on `SY85_Sound_Disks.zip` (84 containers): 74 `SY85ALL`,
+  3 `SY85SYNALL` (same offsets, 64 KB), 3 `SY85SEQ` (songs, out of scope),
+  4 `SY85WVALL` (waves). Zero parse errors; full banks decode 64/64 names.
+- Wine route for a SYTG reference conversion was tried: SYTG starts under
+  Wine Mono but crashes in Krypton Toolkit on
+  `System.Drawing.SystemFonts.MenuFont` ("Style Regular isn't supported by
+  font Microsoft Sans Serif") before any window appears. Installing native
+  .NET Framework 4.8 via winetricks was attempted but its download was too
+  slow to finish. A reference conversion from a Windows machine remains the
+  easiest oracle.
 
 ### Tooling found
 

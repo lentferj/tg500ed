@@ -1521,3 +1521,12 @@ use the ladder, fix the test, or record the gap.
   AMBTECH.G01 and both PIANO_NV disks); wave-container decoding and record →
   TG500 bulk-payload conversion remain. Tests cover both signatures, truncated
   files and the CLI output.
+- 2026-12-05 — G01 corpus validation. The SY85_Sound_Disks corpus (84
+  containers) showed four signatures: SY85ALL (74), SY85SYNALL (3, same
+  offsets in 64 KB), SY85SEQ (3, songs), SY85WVALL (4, waves). Voice records
+  are 162 bytes while performance records are 168 — the reader now uses
+  per-bank strides, so full banks decode 64/64 names (earlier 3–5 were a
+  stride bug). Names outside 0x20..0x7F mean an unused slot, not garbage.
+  `g01-info` recognises SYNALL/WVALL/SEQ and reports named counts. Wine attempt
+  for a SYTG reference conversion: SYTG crashes in Krypton on
+  SystemFonts.MenuFont before opening; native .NET 4.8 download too slow.
