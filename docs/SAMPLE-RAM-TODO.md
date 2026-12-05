@@ -36,11 +36,10 @@ sample path is not worth implementing beyond protocol scaffolding.
 
 ### The user’s sample sets
 
-Location:
-`/home/lentferj/Dokumente/SYNTHS/Yamaha TG500/Patches/`
+Supplied archives (filenames; kept outside this repository):
 
-- SY85 disks are `.G01` files: ~720 KB floppy-disk images (SY85 disk format),
-  not directly loadable by the TG500.
+- SY85 disks are `.G01` files: ~600–730 KB `SY85ALL` containers, not floppy
+  filesystem images and not directly loadable by the TG500.
 - The “Ambient + Techno” archives also carry `Samples/sample00.syx …
   sample47.syx`: standard SDS, 16-bit, 22.05 kHz and 44.1 kHz, sample numbers
   0–47, ~499 KB total, plus a keymap/allocation chart.
@@ -50,14 +49,36 @@ Location:
 - The `.G01` images are what need decoding to understand what a sound set
   actually contains (voices + waves + sample allocation) and whether any of it
   is TG500-compatible.
+- A first look inside `AMBTECH.G01` found the ASCII signature `SY85ALL`, then
+  fixed-size records: 64 voice records of **168 bytes** each (the 8-character
+  name comes first), starting at offset 379. Performance/setup records and any
+  wave payloads follow. This is a custom archive, not FAT/floppy.
+
+### Tooling found
+
+- **SYTG** (`Sy85G0X_To_SysEx.exe`, freeware by “SoundWerx”, from the
+  YamahaMusicians SY85 forum) converts `.G01` files to SysEx for the SY85 and
+  TG500, including batch conversion and a playback/browser UI. Its author
+  states explicitly that **sample data inside the `.G01` is not part of the
+  conversion**; sets that depend on their samples need the separate SDS files.
+  SYTG is therefore:
+  - useful today for converting a `.G01`'s voices/performances to SysEx that
+    `tg500cli send` can already load (under Windows, or Wine if it runs);
+  - a useful **oracle** when implementing a native G01 reader: its output can
+    be compared against a decoder byte-for-byte.
+- **HxCFloppyEmulator**: checked the source; it has no SY85/Yamaha loader and
+  the `.G01` is not a floppy filesystem image (`SY85ALL` archive), so it does
+  not solve this. It would only help if a genuine floppy image were involved.
 
 ## Planned phases
 
-0. **SY85 `.G01` disk-image reader** (the blocker)
-   - Identify the container/format, list its records, extract voice banks and
-     wave/sample payloads, and document what is inside.
-   - Decide whether the TG500 can accept the wave payloads as-is, via SDS, or
-     not at all.
+0. **SY85 `.G01` (`SY85ALL`) reader** (the blocker)
+   - Map the container: header, 64 × 168-byte voice records, performance/
+     setup records, wave/sample payloads (if present).
+   - Compare a decoded voice record with SYTG output and with the TG500 bulk
+     voice payload to decide whether native conversion is tractable.
+   - Use the SDS `Samples/` folder as the authoritative sample source; the
+     G01 does not need to supply sample data.
 1. **SDS core** (`tg500/sds.py`)
    - Frame codec: dump request, header, data packets, ACK/NAK/WAIT/CANCEL,
      XOR checksum, 7-bit packing.
@@ -96,8 +117,10 @@ Location:
 
 - Does TG500 clamp SDS sample numbers ≥ 32 to 31, or accept 0–47/0–63?
 - Which sample rates/bit depths does it accept and how does it resample?
-- What exactly is in a `.G01` image (voice banks, wave data, both)? Is the wave
-  encoding SY85-specific or shared with TG500 AWM?
+- What exactly is in a `.G01` beyond the 64 voice records, and does the wave
+  payload (if any) use the SY85 disk encoding or the shared AWM bulk encoding?
+- How closely does a 168-byte disk voice record map to the 206-byte TG500
+  bulk voice payload (SYTG's converter is the reference)?
 - How do waveform names/assignments relate to sample numbers on the unit, and
   can they be read by any undocumented message?
 - Memory accounting: 1 MB / 64 samples – how much does a `sampleNN.syx`
