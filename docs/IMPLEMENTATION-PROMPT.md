@@ -1352,3 +1352,12 @@ use the ladder, fix the test, or record the gap.
   and name bulk protect with the command that turns it off; 6 focused tests;
   `make check` green (1462 passed, 1 skipped). Hardware: ESI M4U XT MIDI 4,
   model 0x29, device 15.
+- 2026-12-05 — TUI write path on real hardware (headless `run_test()` with the
+  real `Bridge`, no fake): `_arm_write_gate()` took a full backup and armed
+  `SessionGate`; `_do_store(bank_key="int1-voices", slot=0)` reported "stored
+  edit buffer … read-back verified"; `u` (`action_undo`) wrote the inverse and
+  reported "undid store … restored previous record", leaving the undo log
+  empty. Slot 000 read back byte-identical to the pre-test capture
+  (`da0b4043…`, `AP Brite`); bulk protect restored to `on`. The real bridge
+  was retained from the startup name read, so the write used the same port
+  the browser shows.
