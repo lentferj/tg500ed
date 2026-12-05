@@ -40,6 +40,7 @@ this file mirrors the application shell, not every modal.
 | b | backup | Backup |
 | R | restore | Restore |
 | r | reload | Reload banks / live names |
+| Ctrl+S | scan | Scan MIDI ports and reconnect |
 | / | focus_search | Search |
 | I | import | Import |
 | L | library | Library |
@@ -59,7 +60,9 @@ from the live name read from the unit.
 Inside the editor / import preview, `[` and `]` step editor pages (voice osc/pitch/LFO/…,
 performance layer, multi part, drum key) and `Esc`/`q` close. Other pushed
 screens use their own bindings (`RemoteScreen`, `DedupeModal`, `BackupModal`,
-library). The import preview adds `i` to map and write the parsed records.
+library). The import preview adds `i` to map and write the parsed records; a running
+import reports `n/m` progress and `Esc` stops it between records (writes
+already sent stay undoable).
 
 Stored-record editors (voice, performance, multi, drum, setup) are editable
 when the slot is a writable internal record: `+`/`-` change the focused

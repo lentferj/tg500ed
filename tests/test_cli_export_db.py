@@ -536,3 +536,39 @@ def test_send_gate_message_check(
     assert code == 2
     err = capsys.readouterr().err
     assert "pass --allow-write" in err or "pass --yes" in err
+
+
+def test_db_fav_toggles_the_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "lib.db"
+    src = make_syx(tmp_path / "in.syx")
+    cli.main(["db-import", str(src), "--db", str(db)])
+    capsys.readouterr()
+
+    code = cli.main(["db-fav", "1", "--db", str(db)])
+    assert code == 0
+    assert "is a favourite" in capsys.readouterr().out
+    with syxdb.SyxLibrary(str(db)) as lib:
+        record = lib.get(1)
+        assert record is not None
+        assert record.favourite is True
+
+    code = cli.main(["db-fav", "1", "--db", str(db)])
+    assert code == 0
+    assert "not a favourite" in capsys.readouterr().out
+    with syxdb.SyxLibrary(str(db)) as lib:
+        record = lib.get(1)
+        assert record is not None
+        assert record.favourite is False
+
+
+def test_db_fav_bad_id_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "lib.db"
+    with syxdb.SyxLibrary(str(db)):
+        pass
+    code = cli.main(["db-fav", "999", "--db", str(db)])
+    assert code == 2
+    assert capsys.readouterr().err != ""

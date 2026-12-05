@@ -22,6 +22,7 @@ import inspect
 import re
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -396,6 +397,7 @@ class Tg500edApp(App):
         Binding("b", "backup", "Backup"),
         Binding("R", "restore", "Restore"),
         Binding("r", "reload", "Reload"),
+        Binding("ctrl+s", "scan", "Scan ports"),
         Binding("slash", "focus_search", "Search"),
         Binding("I", "import", "Import"),
         Binding("L", "library", "Library"),
@@ -480,6 +482,11 @@ class Tg500edApp(App):
         #: True while startup restores saved state, so moving the cursor does
         #: not immediately write the same state back.
         self._restoring_ui: bool = False
+        #: Id of the Textual UI thread, so workers can post status safely.
+        self._ui_thread: int | None = None
+        #: Background import state (progress line and Esc-cancel).
+        self._import_running: bool = False
+        self._import_cancelled: bool = False
         if favorites is not None:
             self.favourites = favorites
         elif favorites_path is not None:
@@ -519,6 +526,7 @@ class Tg500edApp(App):
         yield Legend(KEY_HINTS, cap=_LEGEND_CAP)
 
     def on_mount(self) -> None:
+        self._ui_thread = threading.get_ident()
         bank_table = self.query_one("#bank-table", DataTable)
         bank_table.add_column("Bank")
         slot_table = self.query_one("#slot-table", DataTable)
@@ -574,6 +582,17 @@ class Tg500edApp(App):
         self._set_status(status)
 
     def _set_status(self, text: str) -> None:
+        ui_thread = getattr(self, "_ui_thread", None)
+        if ui_thread is not None and threading.get_ident() != ui_thread:
+            # A worker (import) must never touch widgets; post to the UI loop.
+            try:
+                self.call_from_thread(self._set_status_direct, text)
+            except Exception:
+                pass
+            return
+        self._set_status_direct(text)
+
+    def _set_status_direct(self, text: str) -> None:
         self.query_one("#status", Static).update(_literal(text))
 
     def _populate_banks(self) -> None:
@@ -966,6 +985,63 @@ class Tg500edApp(App):
         if isinstance(focused, DataTable):
             return focused
         return self.query_one("#slot-table", DataTable)
+
+    def action_scan(self) -> None:
+        """``ctrl+s``: probe every bidirectional port and reconnect to the unit."""
+        if self.screen is not self.screen_stack[0]:
+            raise SkipAction
+        if self.demo:
+            self._set_status("demo mode: no ports to scan")
+            return
+        self._set_status("scanning MIDI ports ...")
+        self._scan_worker()
+
+    @work(thread=True)
+    def _scan_worker(self) -> None:
+        """Probe ports off the UI thread; reconnect when one answers."""
+        try:
+            ports = bidirectional_ports()
+        except Exception as exc:
+            self.call_from_thread(self._set_status, f"cannot list ports: {exc}")
+            return
+        for name in ports:
+            transport = None
+            try:
+                transport = RtMidiTransport(name)
+                bridge = Bridge(
+                    self.profile_obj,
+                    transport,
+                    device_number=config.device_number(self._config_path),
+                )
+                found = bridge.detect()
+                if found is not None:
+                    stable = _stable_port_name(name)
+                    try:
+                        config.settings().update(self._config_path, port=stable)
+                    except Exception:
+                        pass
+                    self.call_from_thread(self._scan_found, stable, found.name)
+                    return
+            except Exception:
+                continue
+            finally:
+                if transport is not None:
+                    try:
+                        transport.close()
+                    except Exception:
+                        pass
+        self.call_from_thread(
+            self._set_status,
+            "no TG500 answered; check the power, the MIDI cables and the port name",
+        )
+
+    def _scan_found(self, port: str, unit_name: str) -> None:
+        self.port = port
+        self._set_status(f"found {unit_name} on {port}; reloading banks ...")
+        try:
+            self._load_device()
+        except Exception as exc:  # pragma: no cover - worker failure
+            self._set_status(f"reconnect failed: {exc}")
 
     def action_reload(self) -> None:
         if self.demo or not self.port:
@@ -2975,6 +3051,10 @@ class Tg500edApp(App):
         self.query_one("#search", Input).focus()
 
     def action_clear_search(self) -> None:
+        if self._import_running and not self._import_cancelled:
+            self._import_cancelled = True
+            self._set_status("import: stopping after the current record ...")
+            return
         inp = self.query_one("#search", Input)
         inp.value = ""
 
@@ -3289,7 +3369,7 @@ class Tg500edApp(App):
         if not answer:
             self._set_status("import cancelled")
             return
-        self._import_write(bank=bank_key, slot=slot)
+        self._start_import(bank=bank_key, slot=slot)
 
     def _import_target_for(self, source_record: Any, bank: Any = None) -> Any:
         mt = getattr(source_record, "mt", None)
@@ -3301,6 +3381,23 @@ class Tg500edApp(App):
             # mislabelled record into another kind's memory.
             return _target_bank_for_record(self.profile_obj, mt, mn, fmt)
         return bank
+
+    def _start_import(self, **kwargs: Any) -> None:
+        """Run the validated import in a worker so Esc can cancel between rows."""
+        if self._import_running:
+            self._set_status("import already running; press Esc to stop it")
+            return
+        self._import_cancelled = False
+        self._import_running = True
+        self._import_worker(**kwargs)
+
+    @work(thread=True)
+    def _import_worker(self, **kwargs: Any) -> None:
+        try:
+            self._import_write(**kwargs)
+        finally:
+            self._import_running = False
+            self._import_cancelled = False
 
     def _import_write(  # noqa: PLR0915, PLR0912, PLR0911, C901, PLR0913, PLR0917
         self,
@@ -3433,7 +3530,18 @@ class Tg500edApp(App):
 
         mapping: list[str] = []
         wrote = 0
-        for target, new_slot, record, old_name, source_name in planned:
+        total = len(planned)
+        for position, (target, new_slot, record, old_name, source_name) in enumerate(
+            planned, start=1
+        ):
+            if self._import_cancelled:
+                self._set_status(
+                    f"import cancelled after {wrote} of {total} record(s); "
+                    "undo available for the writes already sent"
+                )
+                return False
+            if total > 1:
+                self._set_status(f"importing {position}/{total}: {source_name}")
             try:
                 session.write(record, action=f"import {target.label} {new_slot:03d}")
             except Exception as exc:

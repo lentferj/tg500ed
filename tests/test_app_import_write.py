@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import time
 from pathlib import Path
 from typing import Any
 
@@ -262,3 +264,47 @@ async def test_import_preview_has_a_write_key(tmp_path: Path) -> None:
         stored = [w for w in _writes(mem) if w.fmt == dumps.FMT_VOICE and w.mn == 5]
         assert len(stored) == 1
         assert stored[0].name == "Gamma"
+
+
+class SlowMemoryDevice(MemoryDevice):
+    """MemoryDevice that spends time on each bulk dump, so a cancel can win."""
+
+    delay = 0.15
+
+    def send(self, frame: bytes) -> None:
+        try:
+            slow = messages.is_sysex(frame) and (
+                messages.parse(frame).kind == messages.KIND_BULK_DUMP
+            )
+        except Exception:
+            slow = False
+        if slow:
+            time.sleep(self.delay)
+        super().send(frame)
+
+
+@pytest.mark.asyncio
+async def test_import_can_be_cancelled_between_records(tmp_path: Path) -> None:
+    mem = SlowMemoryDevice(_all_records("Orig"))
+    bridge = Bridge(banks.TG500, mem, device_number=15)
+    app = _make_app(bridge, tmp_path)
+    path = _raw_file(tmp_path / "many.bin", ("A", "B", "C", "D"))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_source = importer.read_import(str(path))
+        app.action_arm_write()
+        before = len(_writes(mem))
+        app._start_import(bank="int1-voices", slot=0)
+        for _ in range(80):
+            if len(_writes(mem)) - before >= 1:
+                break
+            await asyncio.sleep(0.05)
+        await pilot.press("escape")
+        for _ in range(60):
+            if not app._import_running:
+                break
+            await asyncio.sleep(0.1)
+        assert not app._import_running
+        writes = len(_writes(mem)) - before
+        assert 0 < writes < 4
+        assert "cancelled after" in str(app.query_one("#status").render())

@@ -31,6 +31,7 @@ HELP_TEXT = """tg500ed keys
   enter          open the editor / select on the unit
   [ ] / c        MIDI channel down / up / picker (1-16)
   r              reload banks and live names
+  ctrl+s         scan MIDI ports and reconnect to the unit
   x              effects editor (measured map or refusal)
   /              search (printed/live name, tags, notes)
   f              favourite (persisted)
@@ -45,7 +46,8 @@ HELP_TEXT = """tg500ed keys
   u              undo last write
   U              undo all writes
   w              arm write gate
-  I              import a file (preview, then i to map/write)
+  I              import a file (preview, then i to map/write; Esc stops
+                 a running import between records)
   L              sysex library browser
   D              sysex library dedupe
   N              init voice/drum/performance/multi (needs w)

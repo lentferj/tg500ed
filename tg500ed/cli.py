@@ -724,6 +724,16 @@ def _cmd_db_note(_device: Bridge | None, args: argparse.Namespace) -> None:
     print(f"noted {args.id}")
 
 
+def _cmd_db_fav(_device: Bridge | None, args: argparse.Namespace) -> None:
+    path = _db_path(args)
+    with syxdb.SyxLibrary(path) as lib:
+        if lib.get(args.id) is None:
+            raise CliError(f"library has no record {args.id}", code=2)
+        favourite = lib.toggle_favourite(args.id)
+    state = "a favourite" if favourite else "not a favourite"
+    print(f"row {args.id} is {state}")
+
+
 def _cmd_db_dedupe(_device: Bridge | None, args: argparse.Namespace) -> None:
     path = _db_path(args)
     with syxdb.SyxLibrary(path) as lib:
@@ -1613,6 +1623,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "store": _cmd_store,
     "db-import": _cmd_db_import,
     "db-list": _cmd_db_list,
+    "db-fav": _cmd_db_fav,
     "db-rate": _cmd_db_rate,
     "db-tag": _cmd_db_tag,
     "db-note": _cmd_db_note,
@@ -1663,6 +1674,7 @@ def _is_offline(args: argparse.Namespace) -> bool:
     elif args.command in {
         "db-import",
         "db-list",
+        "db-fav",
         "db-rate",
         "db-tag",
         "db-note",
@@ -2049,6 +2061,10 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp.add_argument("--rating-at-least", type=int, default=None, help="minimum rating")
     sp.add_argument("--order", default="id", help="sort order")
     sp.add_argument("--inactive", action="store_true", help="include inactive")
+
+    sp = sub.add_parser("db-fav", help="toggle a library record's favourite flag")
+    sp.add_argument("id", type=int)
+    sp.add_argument("--db", default=None, metavar="PATH", help="library path")
 
     sp = sub.add_parser("db-rate", help="rate a library record")
     sp.add_argument("id", type=int)
