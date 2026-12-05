@@ -396,7 +396,8 @@ class Tg500edApp(App):
         Binding("j", "cursor_down", "Move down", priority=True),
         Binding("k", "cursor_up", "Move up", priority=True),
         Binding("enter", "select", "Select", priority=True),
-        Binding("p", "open_editor", "Editor"),
+        Binding("p", "open_editor", "Editor", show=False),
+        Binding("e", "open_editor", "Editor"),
         Binding("left_square_bracket", "channel_down", "Channel -"),
         Binding("right_square_bracket", "channel_up", "Channel +"),
         Binding("c", "pick_channel", "Set channel"),
@@ -408,23 +409,29 @@ class Tg500edApp(App):
         Binding("F", "cycle_favourites", "View"),
         Binding("V", "rating_filter", "Rating filter"),
         Binding("C", "pick_categories", "Categories"),
-        Binding("S", "search_fields", "Search fields"),
+        Binding("ctrl+f", "search_fields", "Search fields"),
         Binding("a", "toggle_auto_load", "Auto-load"),
-        Binding("u", "undo", "Undo"),
-        Binding("U", "undo_all", "Undo all"),
+        Binding("S", "scan", "Scan ports"),
+        Binding("z", "undo", "Undo"),
+        Binding("u", "undo", "Undo", show=False),
+        Binding("Z", "undo_all", "Undo all"),
+        Binding("U", "undo_all", "Undo all", show=False),
         Binding("w", "arm_write", "Arm write"),
         Binding("N", "init", "Init record"),
         Binding("ctrl+o", "remote", "Remote panel"),
         Binding("b", "backup", "Backup"),
+        Binding("B", "backup", "Backup", show=False),
         Binding("R", "restore", "Restore"),
         Binding("r", "reload", "Reload"),
-        Binding("ctrl+s", "scan", "Scan ports"),
+        Binding("ctrl+s", "scan", "Scan ports", show=False),
         Binding("slash", "focus_search", "Search"),
         Binding("I", "import", "Import"),
         Binding("L", "library", "Library"),
         Binding("D", "dedupe", "Dedupe"),
         Binding("x", "effects", "Effects editor"),
-        Binding("e", "export", "Export slot"),
+        Binding("g", "open_global", "Global"),
+        Binding("i", "device_info", "Device"),
+        Binding("ctrl+e", "export", "Export slot"),
         Binding("E", "export_bank", "Export bank"),
         Binding("s", "send", "Send file"),
         Binding("o", "store", "Store edit buffer"),
@@ -1516,6 +1523,34 @@ class Tg500edApp(App):
         bank = self.banks[self.current_bank_index]
         index = self._slot_number(bank, filtered[row])
         self.push_screen(self._editor_screen_for(bank, index))
+
+    def action_device_info(self) -> None:
+        """``i``: show the connection, channel, gate and bank count."""
+        if self.screen is not self.screen_stack[0]:
+            raise SkipAction
+        gate = (
+            "armed"
+            if self.gate is not None and getattr(self.gate, "armed", False)
+            else "locked"
+        )
+        port = self.port or "no port (demo)"
+        device = config.device_number(self._config_path)
+        self._set_status(
+            f"{self.profile_obj.name} · {port} · channel {self.channel + 1} "
+            f"· device {device} · gate {gate} · {len(self.banks)} bank(s)"
+        )
+
+    def action_open_global(self) -> None:
+        """``g``: open the setup (global) record, matching the siblings."""
+        if self.screen is not self.screen_stack[0]:
+            raise SkipAction
+        for bank in self.banks:
+            if _normalised_init_kind(str(getattr(bank, "kind", ""))) == (
+                banks.Kind.SETUP
+            ):
+                self.push_screen(self._editor_screen_for(bank, 0))
+                return
+        self._set_status("global: no setup bank loaded")
 
     def action_effects(self) -> None:
         """``x``: open the effects editor for the focused slot.

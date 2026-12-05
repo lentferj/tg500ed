@@ -45,7 +45,7 @@ was restored byte-identically.
 
 | Feature | ensqsqed | nanosyned | tg500ed | tg500ed gap |
 |---|---|---|---|---|
-| Port sweep | TUI `S` | TUI `S`, first-run offer | `ctrl+s` off-thread; startup offer; `r` reload | none |
+| Port sweep | TUI `S` | TUI `S`, first-run offer | `S` off-thread (`ctrl+s` alias); startup offer; `r` reload | none |
 | Remembered port | yes | yes | yes (`config.toml`, local) | none |
 | MIDI channel selection | `[`/`]`/`c` | `[`/`]`/`c` | `[`/`]`/`c`, persisted | none |
 | Device number / ID | CLI | CLI, `i` info | CLI `--device-number`, config | none |
@@ -147,7 +147,7 @@ dumps are protected by a setup switch.
 | Search | `/` fields | `/` fields | `/` live filter, `S` fields |
 | Favourites | `f`, `v`, `*`, `t`, `n` | `f`, `F`, `*`, `t`, `n` | `f`, `v`/`F`, `*`, `t`, `n` |
 | Filters | rating, category | rating | `V` rating, `C` category |
-| Editors | `m`, `x` (editable) | `e`, `x`, `g`, `p` (editable) | enter/`x`, six families, **gated edit** (`+`/`-`, enter save, u) |
+| Editors | `m`, `x` (editable) | `e`, `x`, `g`, `p` (editable) | `e`/`p`, `x`, `g`; six families, **gated edit** (`+`/`-`, enter save) |
 | Import | `I` bank/single/restore | `I` whole/append/single | `I` mapped write |
 | Library | `L` full | `L` full | `L` full |
 | Backup/restore | `b`, CLI | `B`, `R` | `b`, `R` |
@@ -155,7 +155,7 @@ dumps are protected by a setup switch.
 | Gate | `w` | `w` | `w` |
 | Init | none | `N` bank | `N` record |
 | Remote | `ctrl+o` | none | `ctrl+o` |
-| Export | none (backup) | `E` favourites | `e`/`E` |
+| Export | none (backup) | `E` favourites | `ctrl+e` slot / `E` bank |
 
 ### 3.3 Module/function coverage in tg500ed
 

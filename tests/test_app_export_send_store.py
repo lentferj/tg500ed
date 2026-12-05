@@ -237,7 +237,7 @@ async def test_export_key_opens_export_screen(tmp_path: Path) -> None:
         await pilot.pause()
         _arm_gate(app, tmp_path)
         _focus_first_slot(app)
-        await pilot.press("e")
+        await pilot.press("ctrl+e")
         await pilot.pause()
         assert isinstance(app.screen, ExportScreen)
         assert not any(isinstance(w, Footer) for w in app.screen.query(Footer))

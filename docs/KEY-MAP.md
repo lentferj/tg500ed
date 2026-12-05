@@ -20,6 +20,9 @@ this file mirrors the application shell, not every modal.
 | k | cursor_up | Move up |
 | Enter | select | Select on the unit (Bank Select + PC) |
 | p | open_editor | Open the focused slot's editor |
+| e | open_editor | Open the focused slot's editor (family key) |
+| g | open_global | Open the setup/global record |
+| i | device_info | Device info (port, channel, gate) |
 | [ | channel_down | Channel - |
 | ] | channel_up | Channel + |
 | c | pick_channel | Set channel |
@@ -31,14 +34,15 @@ this file mirrors the application shell, not every modal.
 | F | cycle_favourites | View |
 | V | rating_filter | Rating filter |
 | C | pick_categories | Categories |
-| S | search_fields | Search fields |
+| Ctrl+F | search_fields | Search fields |
+| S | scan | Scan ports and reconnect |
 | a | toggle_auto_load | Auto-load (select on cursor; persisted) |
-| u | undo | Undo |
-| U | undo_all | Undo all |
+| z | undo | Undo (family key; `u` also works) |
+| Z | undo_all | Undo all (family key; `U` also works) |
 | w | arm_write | Arm write |
 | N | init | Init record |
 | Ctrl+O | remote | Remote panel |
-| b | backup | Backup |
+| b | backup | Backup (`B` also works) |
 | R | restore | Restore |
 | r | reload | Reload banks / live names |
 | Ctrl+S | scan | Scan MIDI ports and reconnect |
@@ -47,7 +51,7 @@ this file mirrors the application shell, not every modal.
 | L | library | Library |
 | D | dedupe | Dedupe |
 | x | effects | Effects editor |
-| e | export | Export slot |
+| Ctrl+E | export | Export slot |
 | E | export_bank | Export bank |
 | s | send | Send file |
 | o | store | Store edit buffer |

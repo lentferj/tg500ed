@@ -119,11 +119,13 @@ async def test_simple_substring_is_the_fallback(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_S_opens_shared_search_screen_and_applies_fields(tmp_path: Path) -> None:
+async def test_ctrl_f_opens_search_screen_and_applies_fields(
+    tmp_path: Path,
+) -> None:
     app = _make_app(tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        await pilot.press("S")
+        await pilot.press("ctrl+f")
         await pilot.pause()
         assert isinstance(app.screen, SearchScreen)
         app.screen.query_one("#search-needle", Input).value = "Demo"

@@ -1446,3 +1446,12 @@ use the ladder, fix the test, or record the gap.
   max-height 85%) and scrolls inside a focused `VerticalScroll`; long
   section titles no longer widen the key column. Tests: small (46x18) and
   large (120x40) layouts, scrollability, hanging-indent text, table columns.
+- 2026-12-05 — family keymap alignment. Compared the runtime BINDINGS of
+  ensqsqed, nanosyned and tg500ed and recorded the result in
+  `docs/FAMILY-KEYMAP.md`. tg500ed now uses the family keys it was missing:
+  `z`/`Z` undo/undo-all (`u`/`U` kept as aliases), `S` port scan (`ctrl+s`
+  alias), `B` backup alias, `e` opens the editor (`p` alias), `g` opens the
+  setup/global record and `i` shows device info. Search fields moved to
+  `ctrl+f` so `S` is scan; export slot moved to `ctrl+e` so `e` is the editor
+  and `E` stays bank export. Help/KEY-MAP and the parity matrix updated; tests
+  pin primary and alias keys.

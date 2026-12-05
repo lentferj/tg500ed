@@ -314,10 +314,22 @@ async def test_key_ctrl_o_reaches_remote(
 
 
 @pytest.mark.asyncio
-async def test_key_e_reaches_export(
+async def test_key_ctrl_e_reaches_export(
     live_app: Tg500edApp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = _spy(monkeypatch, live_app, "action_export")
+    async with live_app.run_test() as pilot:
+        await _ready(live_app, pilot)
+        await pilot.press("ctrl+e")
+        await pilot.pause()
+        assert calls
+
+
+@pytest.mark.asyncio
+async def test_key_e_reaches_the_editor(
+    live_app: Tg500edApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _spy(monkeypatch, live_app, "action_open_editor")
     async with live_app.run_test() as pilot:
         await _ready(live_app, pilot)
         await pilot.press("e")
