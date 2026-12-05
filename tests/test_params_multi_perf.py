@@ -478,24 +478,32 @@ PERF_CASES: list[PerfCase] = [
     ),
 ]
 
-MULTI_PAIRS = {(92, 93), (94, 95), (96, 97)}
+MULTI_PAIRS = {(92, 93)} | {
+    (bulk + 10 * (subgroup - 1), bulk_hi + 10 * (subgroup - 1))
+    for subgroup in range(1, 17)
+    for bulk, bulk_hi in ((94, 95), (96, 97))
+}
 PERF_PAIRS = {
-    (84, 85),
-    (86, 87),
-    (94, 95),
-    (100, 101),
-    (102, 103),
-    (104, 105),
-    (106, 107),
-    (108, 109),
-    (110, 111),
-    (112, 113),
-    (114, 115),
-    (116, 117),
-    (118, 119),
-    (120, 121),
-    (122, 123),
-    (124, 125),
+    (bulk + 43 * (subgroup - 1), bulk_hi + 43 * (subgroup - 1))
+    for subgroup in range(1, 5)
+    for bulk, bulk_hi in (
+        (84, 85),
+        (86, 87),
+        (94, 95),
+        (100, 101),
+        (102, 103),
+        (104, 105),
+        (106, 107),
+        (108, 109),
+        (110, 111),
+        (112, 113),
+        (114, 115),
+        (116, 117),
+        (118, 119),
+        (120, 121),
+        (122, 123),
+        (124, 125),
+    )
 }
 UNKNOWN_PARAMS = set(range(10, 18)) | set(range(20, 28))
 UNKNOWN_BULK = {10: 10, 17: 33, 20: 36, 27: 59}
@@ -583,35 +591,27 @@ def test_perf_rows_match_e2(case: PerfCase) -> None:
 
 
 def test_multi_row_counts_and_subgroup_span() -> None:
-    assert len(MULTI) == 2701
+    # 61 common rows plus 16 instruments of 15 rows each. The instrument
+    # rows carry their own bulk block, so no placeholder spans are needed.
+    assert len(MULTI) == 61 + 16 * 15
     assert sum(1 for row in MULTI if row.subgroup == 0) == 61
     assert {row.subgroup for row in MULTI} == set(range(17))
     for subgroup in range(1, 17):
-        assert sum(1 for row in MULTI if row.subgroup == subgroup) == 165
+        assert sum(1 for row in MULTI if row.subgroup == subgroup) == 15
     assert all(row.group == params.G_MULTI for row in MULTI)
 
 
 def test_perf_row_counts_and_subgroup_span() -> None:
-    assert len(PERF) == 732
+    # 52 common rows plus 4 layers of 41 rows each.
+    assert len(PERF) == 52 + 4 * 41
     assert sum(1 for row in PERF if row.subgroup == 0) == 52
     assert {row.subgroup for row in PERF} == set(range(5))
     for subgroup in range(1, 5):
-        assert sum(1 for row in PERF if row.subgroup == subgroup) == 170
+        assert sum(1 for row in PERF if row.subgroup == subgroup) == 41
     assert all(row.group == params.G_PERF for row in PERF)
 
 
-@pytest.mark.parametrize(
-    ("table", "subgroup", "low", "high"),
-    [
-        (MULTI, 0, 0, 94),
-        (MULTI, 1, 94, 254),
-        (PERF, 0, 0, 84),
-        (PERF, 1, 84, 256),
-    ],
-)
-def test_bulk_slots_cover_the_record(
-    table: ParamTable, subgroup: int, low: int, high: int
-) -> None:
+def _covered(table: ParamTable, subgroup: int) -> set[int]:
     covered: set[int] = set()
     for row in table:
         if row.subgroup != subgroup:
@@ -620,6 +620,19 @@ def test_bulk_slots_cover_the_record(
             covered.add(row.bulk)
         if row.bulk_hi is not None:
             covered.add(row.bulk_hi)
+    return covered
+
+
+@pytest.mark.parametrize(
+    ("table", "subgroup", "low", "high"),
+    [
+        (MULTI, 0, 0, 94),
+        (PERF, 0, 0, 84),
+    ],
+)
+def test_bulk_slots_cover_the_common_block(
+    table: ParamTable, subgroup: int, low: int, high: int
+) -> None:
     expected = set(range(low, high))
     if table is MULTI and subgroup == 0:
         # The effect parameter slots the manual prints as "|" have no bulk
@@ -627,7 +640,16 @@ def test_bulk_slots_cover_the_record(
         expected -= set(range(11, 33)) | set(range(37, 59))
     if table is PERF and subgroup == 0:
         expected -= set(range(11, 33)) | set(range(37, 59))
-    assert covered == expected
+    assert _covered(table, subgroup) == expected
+
+
+def test_bulk_slots_cover_every_sub_block() -> None:
+    for subgroup in range(1, 17):
+        start = 94 + 10 * (subgroup - 1)
+        assert _covered(MULTI, subgroup) == set(range(start, start + 10))
+    for subgroup in range(1, 5):
+        start = 84 + 43 * (subgroup - 1)
+        assert _covered(PERF, subgroup) == set(range(start, start + 43))
 
 
 def test_effect_parameter_rows_are_explicitly_unknown() -> None:
@@ -702,7 +724,7 @@ def test_at_bulk_returns_the_packed_rows_in_shift_order() -> None:
     sends = MULTI.at_bulk(0, 1, 102)
     assert [row.shift for row in sends] == [0, 4, 6]
 
-    perf_bank = PERF.at_bulk(1, 4, 84)
+    perf_bank = PERF.at_bulk(1, 1, 84)
     assert [row.name for row in perf_bank] == [
         "layer memory bank",
         "reserved",
@@ -710,6 +732,21 @@ def test_at_bulk_returns_the_packed_rows_in_shift_order() -> None:
         "reserved",
     ]
     assert [row.shift for row in perf_bank] == [0, 2, 3, 4]
+    layer4 = PERF.at_bulk(1, 4, 213)
+    assert [row.name for row in layer4] == [
+        "layer memory bank",
+        "reserved",
+        "layer memory",
+        "reserved",
+    ]
+    assert all(row.bulk == 213 and row.bulk_hi == 214 for row in layer4)
+    inst2 = MULTI.at_bulk(0, 2, 104)
+    assert [row.name for row in inst2][:3] == [
+        "inst memory bank",
+        "inst memory",
+        "inst off/on for ind1..4",
+    ]
+    assert all(row.bulk == 104 and row.bulk_hi == 105 for row in inst2)
     assert MULTI.at_bulk(0, 1, 95) == ()
     assert MULTI.at_bulk(0, 1, 999) == ()
 
@@ -718,9 +755,9 @@ def test_reserved_rows_are_marked_explicitly() -> None:
     common = [row for row in MULTI if row.subgroup == 0 and row.reserved]
     assert {row.bulk for row in common} == {0} | set(range(81, 93))
     assert any(row.bulk == 92 and row.bulk_hi == 93 for row in common)
-    inst = [row for row in MULTI if row.subgroup == 1 and row.reserved]
-    assert {row.bulk for row in inst} == set(range(104, 254))
-    for row in (*common, *inst):
+    inst = [row for row in MULTI if row.subgroup >= 1 and row.reserved]
+    assert inst == []
+    for row in common:
         assert row.group == params.G_MULTI
         assert row.param is None
         assert row.encoding is Encoding.RESERVED
@@ -730,9 +767,15 @@ def test_reserved_rows_are_marked_explicitly() -> None:
 
     perf_common = [row for row in PERF if row.subgroup == 0 and row.reserved]
     assert {row.bulk for row in perf_common} == {0, 81, 82}
-    layer = [row for row in PERF if row.subgroup == 1 and row.reserved]
-    assert {row.bulk for row in layer} >= {84, 120, 122, 126}
-    assert {row.bulk for row in layer} == ({84, 120, 122, 126} | set(range(127, 256)))
+    for subgroup in range(1, 5):
+        offset = 43 * (subgroup - 1)
+        layer = [row for row in PERF if row.subgroup == subgroup and row.reserved]
+        assert {row.bulk for row in layer} == {
+            84 + offset,
+            120 + offset,
+            122 + offset,
+            126 + offset,
+        }
 
 
 def test_validate_rejects_a_single_byte_field_wider_than_seven_bits() -> None:

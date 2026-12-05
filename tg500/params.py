@@ -1474,7 +1474,6 @@ def _multi_inst_rows() -> tuple[Param, ...]:
             display_max=127,
             encoding=RAW,
         ),
-        *_reserved_span(G_MULTI, 1, 104, 254),
     )
 
 
@@ -2195,27 +2194,42 @@ def _perf_layer_rows() -> tuple[Param, ...]:
             encoding=RAW,
         ),
         _reserved_row(G_PERF, 1, 126),
-        *_reserved_span(G_PERF, 1, 127, 256),
     )
 
 
-def _spread(rows: tuple[Param, ...], low: int, high: int) -> tuple[Param, ...]:
-    """Repeat one sub-group's rows over ``low..high``."""
-    return tuple(
-        replace(row, subgroup=subgroup)
-        for subgroup in range(low, high + 1)
-        for row in rows
-    )
+def _spread(
+    rows: tuple[Param, ...], low: int, high: int, stride: int
+) -> tuple[Param, ...]:
+    """Repeat one sub-group's rows over ``low..high``, moving their bulk slots.
+
+    A multi instrument occupies ten bulk bytes and a performance layer 43, so
+    repeating only the sub-group number would make instruments 2..16 and
+    layers 2..4 all read the first block.  ``stride`` advances both ends of a
+    two-byte row; a row without a bulk number stays unaddressed.
+    """
+    spread: list[Param] = []
+    for subgroup in range(low, high + 1):
+        offset = (subgroup - low) * stride
+        for row in rows:
+            spread.append(
+                replace(
+                    row,
+                    subgroup=subgroup,
+                    bulk=None if row.bulk is None else row.bulk + offset,
+                    bulk_hi=None if row.bulk_hi is None else row.bulk_hi + offset,
+                )
+            )
+    return tuple(spread)
 
 
 MULTI = ParamTable(
     name="multi",
-    rows=_multi_common_rows() + _spread(_multi_inst_rows(), 1, 16),
+    rows=_multi_common_rows() + _spread(_multi_inst_rows(), 1, 16, 10),
 )
 
 PERF = ParamTable(
     name="performance",
-    rows=_perf_common_rows() + _spread(_perf_layer_rows(), 1, 4),
+    rows=_perf_common_rows() + _spread(_perf_layer_rows(), 1, 4, 43),
 )
 
 # --- §(3) Normal Voice -------------------------------------------------------
