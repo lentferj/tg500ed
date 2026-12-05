@@ -1374,3 +1374,22 @@ use the ladder, fix the test, or record the gap.
   hardware). Residual headline: editor pages are viewers; no parameter editing
   or save path yet (plus UI-state restore, catalog/live marker, `db-fav`,
   auto-load, TUI scan, import cancel). No code changed.
+- 2026-12-05 — gated editing wave. `EditorScreen` now edits any stored-record
+  page it is given a `(fmt, mt, mn)` target for: `+`/`-` step the focused
+  parameter inside its encoded range, `Enter` saves the whole record through
+  the shared `WriteSession` (armed gate, fresh full backup, byte-exact
+  read-back, undo inverse), `r` reverts, `u` undoes, `w` arms. The app only
+  passes a target for writable, non-ROM internal banks whose page carries
+  binding rows, so import previews stay viewers. Voice pages say they list all
+  parameters. The effects page now reads the focused slot's stored record and
+  exposes both effect blocks' measured parameters (`MeasuredField`, physical
+  slots and raw range from `tg500/data/effects.json`); unmeasured types still
+  list the map or refuse. Tests: 13 in `tests/test_app_editor_edit.py`
+  (voice/perf/multi/drum/setup targets, commit/read-back, refusal without a
+  gate, undo, revert, effects measured edit, effects fallback). Commits
+  `b86f0a3`, `42d341b`, `6fa1bc5`; `make check` green (1475 passed, 1 skipped).
+- 2026-12-05 — editing on real hardware. Voice page: effect mode 1→2 saved
+  ("read-back verified"), `u` restored 1; effects page: FX1 Low Freq 15→16
+  saved, `u` restored 15. Slot `int1-voices 000` read back byte-identical to
+  the pre-test capture (`da0b4043…`) after each run; bulk protect turned off
+  for the writes and back on afterwards.

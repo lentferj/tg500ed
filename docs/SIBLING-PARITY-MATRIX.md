@@ -1,7 +1,7 @@
 # Sibling parity matrix: ensqsqed, nanosyned, tg500ed
 
-Status: **2026-12-05 refresh**, after the tg500ed TUI parity run (A1–A26c) and
-the first real-hardware write validation. Supersedes the 2026-12-04 version
+Status: **2026-12-05 refresh**, after the tg500ed TUI parity run (A1–A26c),
+the first real-hardware write validation, and the gated-editing wave. Supersedes the 2026-12-04 version
 (kept in git history); several of its sibling claims were too generous.
 
 Method: fresh read-only surveys of all three repositories — app `BINDINGS`,
@@ -22,18 +22,19 @@ Import, restore and init are batch-undoable. That is **stronger than
 ensqsqed**, whose imports explicitly cannot be undone and which takes no
 automatic pre-import backup.
 
-The one substantial functional difference left is **editing**. The tg500ed
-editor pages cover more record families than either sibling (voice pages,
-performance, multi, drum, setup, effects) but they are **viewers**: no
-parameter can be changed or stored from the TUI yet. ensqsqed edits Multi and
-FX; nanosyned edits mix, effects, global and a live parameter table (plus a
-name-only program editor). Effects in tg500ed also shows the measured type
-map without values.
+`tg500ed` also **edits** now. Every stored-record page (voice, performance,
+multi, drum, setup) steps a parameter with `+`/`-` and saves the whole record
+with `Enter` through the same armed gate, fresh backup, read-back and undo
+path; `r` reverts, `u` undoes. The effects page edits the measured parameters
+of the slot's current effect types. That covers more record families than
+either sibling: ensqsqed edits Multi and FX; nanosyned edits mix, effects,
+global and a live parameter table (plus a name-only program editor).
 
 Smaller differences: no auto-load-on-cursor toggle (`a` in nanosyned;
 deliberate so far), no catalog-vs-live disagreement marker, UI state
 (bank/slot/view/filters) is not restored across runs (only the channel is),
-no `db-fav` CLI, and no TUI port-scan key/offer.
+no `db-fav` CLI, no TUI port-scan key/offer, and the voice editor pages all
+list the full parameter table (page names are shortcuts, not filters).
 
 Real hardware is no longer theoretical: gate arming, store and undo were
 driven through the TUI's own handlers against the unit and the touched slot
@@ -74,12 +75,12 @@ was restored byte-identically.
 
 | Feature | ensqsqed | nanosyned | tg500ed | tg500ed gap |
 |---|---|---|---|---|
-| Voice/program parameters | Multi editor only | name-only editor; live parameter edits (not stored) | all voice pages, **view** | **no editing/save path** |
-| Effects | `x`, editable | `x`, editable | `x`, **view** of measured types | **no editing; no values** |
-| Multi / mix | `m` (8 tracks) | `e` mix (16 parts) | page, **view** | **no editing** |
-| Performance | via multi | n/a | page, **view** | **no editing** |
-| Drum | none | none | page, **view** | **no editing** |
-| Setup / global | none | `g`, editable | page, **view** | **no editing** |
+| Voice/program parameters | Multi editor only | name-only editor; live parameter edits (not stored) | all voice pages, **gated edit** | none (pages share the full table) |
+| Effects | `x`, editable | `x`, editable | `x`, **gated edit** of measured params | none; unmeasured types list/refuse |
+| Multi / mix | `m` (8 tracks) | `e` mix (16 parts) | page, **gated edit** | none |
+| Performance | via multi | n/a | page, **gated edit** | none |
+| Drum | none | none | page, **gated edit** | none |
+| Setup / global | none | `g`, editable | page, **gated edit** | none |
 | Verified parameter table | via editors | `p`, live with read-back, no store | CLI `params`/`set` | TUI table editor missing |
 | Init record / bank | none | `N` init bank | `N` init record (voice/drum/perf/multi) | none |
 | Write gate | `w` | `w` | `w` | none |
@@ -147,7 +148,7 @@ dumps are protected by a setup switch.
 | Search | `/` fields | `/` fields | `/` live filter, `S` fields |
 | Favourites | `f`, `v`, `*`, `t`, `n` | `f`, `F`, `*`, `t`, `n` | `f`, `v`/`F`, `*`, `t`, `n` |
 | Filters | rating, category | rating | `V` rating, `C` category |
-| Editors | `m`, `x` (editable) | `e`, `x`, `g`, `p` (editable) | enter/`x`, six families, **view only** |
+| Editors | `m`, `x` (editable) | `e`, `x`, `g`, `p` (editable) | enter/`x`, six families, **gated edit** (`+`/`-`, enter save, u) |
 | Import | `I` bank/single/restore | `I` whole/append/single | `I` mapped write |
 | Library | `L` full | `L` full | `L` full |
 | Backup/restore | `b`, CLI | `B`, `R` | `b`, `R` |
@@ -162,7 +163,7 @@ dumps are protected by a setup switch.
 | Sibling area | Sibling modules | tg500ed equivalent | Status |
 |---|---|---|---|
 | Browser | `app.py` | `tg500ed/app.py` | real |
-| Editors | `multi.py`, `fx.py`, `editor.py`, `screens.py`, `paramsui.py` | `screens/voice_*.py`, `effects.py`, `performance.py`, `multi.py`, `drum.py`, `setup.py` + `EditorScreen` | reachable, **view-only** |
+| Editors | `multi.py`, `fx.py`, `editor.py`, `screens.py`, `paramsui.py` | `screens/voice_*.py`, `effects.py`, `performance.py`, `multi.py`, `drum.py`, `setup.py` + `EditorScreen` | reachable, **gated editing** |
 | Import | `import_bank/single/flow/plan.py` | `importer` + `ImportPreviewScreen` + `_import_write` | real, gated, undoable |
 | Library | `syxdbui/syxdblib/syxdb.py` | `vinsynlib.ui.library` + `tg500.syxdb` | real |
 | Backup/restore | `preset_backup.py`, `backup.py`, `restorebank.py` | `tg500/backup.py` + backup modal + `_do_restore` | real |
@@ -175,16 +176,9 @@ dumps are protected by a setup switch.
 
 ### Functional
 
-1. **Gated parameter editing in the editor pages.** The single meaningful
-   parity gap. All six record families already load, render and pass a
-   gate/session to `EditorScreen`; the missing piece is a cursor, value
-   step, and a commit through `WriteSession` (read-back + undo). The CLI
-   already writes every one of these records, so the encoding is proven.
-   Suggested split: voice pages first, then effects (measured map), then
-   performance/multi/drum/setup.
-2. **Session UI state.** Restore bank index, slot cursor, view, rating and
+1. **Session UI state.** Restore bank index, slot cursor, view, rating and
    category filters like both siblings (channel is already persisted).
-3. **Catalog-vs-live marker.** nanosyned marks a slot whose live name differs
+2. **Catalog-vs-live marker.** nanosyned marks a slot whose live name differs
    from the printed catalog name; tg500ed keeps both names (search uses them)
    but draws no marker.
 
@@ -205,11 +199,11 @@ dumps are protected by a setup switch.
 
 ### Docs and polish
 
-9. Editor page rows are not page-scoped in the voice family: cycling pages
-   changes the title but every page lists the full 129-row table. Fix while
-   doing (1), or filter by page.
-10. Effects page has no values column (`values()` returns `[]`); it shows the
-    measured effect-type map only. Part of (1).
+9. Voice page rows are not page-scoped: cycling pages changes the title but
+   every page lists the full 129-row table (the title now says so). Filtering
+   needs a manual-derived page map; cosmetic.
+10. Effects falls back to the measured-type list when the current type is not
+    measured (or the map is absent), which is deliberate: no guessing slots.
 
 ## 5. Where tg500ed now leads
 
@@ -217,8 +211,9 @@ dumps are protected by a setup switch.
   `SessionGate`, per-record read-back, undo inverse; batch undo for import,
   restore and init. ensqsqed's imports are explicitly not undoable and take no
   automatic backup.
-- **Breadth:** six editor families, import mapping, library capture/dedupe,
-  remote panel, init, export/send/store — all reachable from the browser.
+- **Breadth:** six editable editor families (voice, effects, performance,
+  multi, drum, setup), import mapping, library capture/dedupe, remote panel,
+  init, export/send/store — all reachable from the browser.
 - **Bulk protect:** only project that detects a protect-on read-back failure,
   names the cause and ships a `protect off/on` control.
 - **CLI depth:** stored-record editing for every family plus `--render`/`--spec`.
@@ -228,8 +223,7 @@ dumps are protected by a setup switch.
 ## 6. Bottom line
 
 `tg500ed` is no longer "TUI-early". For the TG500's use cases it is at parity
-on browsing, selection, the library, import/export/send/store and safety, and
-ahead on verified, undoable writes. The honest remaining headline is that its
-editors **display** parameters but cannot change them; both siblings can edit
-at least some families. Closing that (plus UI-state restore and the
-catalog/live marker) is the next wave, not a rewrite.
+on browsing, selection, the library, import/export/send/store, safety and
+editing, and ahead on verified, undoable writes and the breadth of editable
+record families. What remains is convenience polish: session UI state, the
+catalog/live marker, auto-load, `db-fav`, a TUI scan key and import cancel.
