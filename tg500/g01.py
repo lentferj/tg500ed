@@ -28,9 +28,10 @@ performance banks at ``0x014a`` and ``0x814a``; voice banks at ``0x2bea``,
 the name is eight bytes at record offset 49 and the converter copies the
 first 162 bytes as the record payload.
 
-This module only *reads* the container: it does not convert a record to a
-TG500 bulk payload yet. Conversion needs the byte map in SYTG's voice and
-performance routines (and a reference dump to verify it).
+The module also converts voice and performance records to the TG500 bulk
+payloads using the byte maps from SYTG's ``ProcessDiskImageVoices`` and
+``ProcessDiskImagePerformances``. Both maps were verified byte-for-byte
+against SYTG's own output for the Factory set.
 """
 
 from __future__ import annotations
@@ -43,12 +44,15 @@ __all__ = [
     "COUNT",
     "DATA_SIZE",
     "NAME_OFFSET",
+    "PERF_DATA_SIZE",
+    "PERF_MAP",
     "RECORD_SIZE",
     "VOICE_DATA_SIZE",
     "VOICE_MAP",
     "G01Error",
     "G01Image",
     "G01Record",
+    "performance_payload",
     "read",
     "record_size",
     "signature",
@@ -161,11 +165,131 @@ VOICE_MAP: tuple[tuple[int, int, int], ...] = (
     (161, 237, 1),
 )
 
+#: Source byte -> destination byte (frame offsets) -> length, from SYTG's
+#: ``ProcessDiskImagePerformances``. Destination frame offsets are converted
+#: to payload offsets by subtracting 32.
+PERF_MAP: tuple[tuple[int, int, int], ...] = (
+    (1, 33, 9),
+    (10, 43, 1),
+    (11, 45, 1),
+    (12, 47, 1),
+    (13, 49, 1),
+    (14, 51, 1),
+    (15, 53, 1),
+    (16, 55, 1),
+    (17, 57, 1),
+    (18, 59, 1),
+    (19, 61, 1),
+    (20, 63, 1),
+    (21, 65, 3),
+    (24, 69, 1),
+    (25, 71, 1),
+    (26, 73, 1),
+    (27, 75, 1),
+    (28, 77, 1),
+    (29, 79, 1),
+    (30, 81, 1),
+    (31, 83, 1),
+    (32, 85, 1),
+    (33, 87, 1),
+    (34, 89, 1),
+    (35, 91, 23),
+    (59, 115, 1),
+    (60, 117, 1),
+    (61, 119, 1),
+    (62, 120, 1),
+    (63, 121, 1),
+    (64, 122, 1),
+    (65, 123, 1),
+    (66, 124, 1),
+    (67, 125, 1),
+    (68, 127, 1),
+    (69, 128, 1),
+    (70, 129, 1),
+    (71, 130, 1),
+    (72, 131, 1),
+    (73, 133, 1),
+    (74, 135, 1),
+    (75, 137, 1),
+    (76, 139, 1),
+    (77, 141, 1),
+    (78, 143, 1),
+    (79, 145, 1),
+    (80, 147, 1),
+    (81, 149, 1),
+    (82, 151, 1),
+    (83, 153, 1),
+    (84, 155, 1),
+    (85, 157, 1),
+    (87, 160, 1),
+    (88, 162, 7),
+    (95, 170, 1),
+    (96, 171, 1),
+    (97, 172, 3),
+    (100, 176, 1),
+    (101, 178, 1),
+    (102, 180, 1),
+    (103, 182, 1),
+    (104, 184, 1),
+    (105, 186, 1),
+    (106, 188, 1),
+    (107, 190, 1),
+    (108, 192, 1),
+    (109, 194, 1),
+    (110, 196, 1),
+    (111, 198, 1),
+    (112, 200, 1),
+    (114, 203, 1),
+    (115, 205, 1),
+    (116, 206, 6),
+    (122, 213, 1),
+    (123, 214, 1),
+    (124, 215, 3),
+    (127, 219, 1),
+    (128, 221, 1),
+    (129, 223, 1),
+    (130, 225, 1),
+    (131, 227, 1),
+    (132, 229, 1),
+    (133, 231, 1),
+    (134, 233, 1),
+    (135, 235, 1),
+    (136, 237, 1),
+    (137, 239, 1),
+    (138, 241, 1),
+    (139, 243, 1),
+    (141, 246, 1),
+    (142, 248, 1),
+    (143, 249, 1),
+    (144, 250, 1),
+    (145, 251, 4),
+    (149, 256, 1),
+    (150, 257, 4),
+    (154, 262, 1),
+    (155, 264, 1),
+    (156, 266, 1),
+    (157, 268, 1),
+    (158, 270, 1),
+    (159, 272, 1),
+    (160, 274, 1),
+    (161, 276, 1),
+    (162, 278, 1),
+    (163, 280, 1),
+    (164, 282, 1),
+    (165, 284, 1),
+    (166, 286, 1),
+)
+
 #: The TG500/SY85 voice payload size.
 VOICE_DATA_SIZE = 206
+#: The TG500/SY85 performance payload size.
+PERF_DATA_SIZE = 256
 
-#: Frame offset where the payload starts in a 240-byte bulk dump.
+#: Frame offset where the payload starts in a bulk dump (after ``mn``).
 _FRAME_DATA_START = 32
+#: Bytes to scan for non-7-bit values: everything from ``0x14`` to the byte
+#: before the frame's ``F7``.
+_FOLD_START = 0x14
 
 
 def voice_payload(record: G01Record | bytes) -> bytes:
@@ -194,6 +318,33 @@ def voice_payload(record: G01Record | bytes) -> bytes:
             frame[index - 1] = 1
             frame[index] = (frame[index] - 0x80) & 0x7F
     return bytes(frame[_FRAME_DATA_START : _FRAME_DATA_START + VOICE_DATA_SIZE])
+
+
+def performance_payload(record: G01Record | bytes) -> bytes:
+    """Convert one 168-byte disk performance record to a 256-byte payload.
+
+    This is SYTG's ``ProcessDiskImagePerformances`` mapping, verified
+    byte-for-byte against its output for all 64 records of both Factory
+    performance banks. The source record is 168 bytes but only 166 are used.
+    Non-7-bit bytes are folded exactly as in :func:`voice_payload`.
+    """
+    raw = record.raw if isinstance(record, G01Record) else bytes(record)
+    if len(raw) < PERF_RECORD_SIZE:
+        raise G01Error(
+            f"performance record is {len(raw)} bytes, need {PERF_RECORD_SIZE}"
+        )
+    frame = bytearray(_FRAME_DATA_START + PERF_DATA_SIZE + 2)
+    for source, destination, length in PERF_MAP:
+        start = destination - _FRAME_DATA_START
+        for offset in range(length):
+            index = start + offset
+            if 0 <= index < PERF_DATA_SIZE:
+                frame[_FRAME_DATA_START + index] = raw[source + offset]
+    for index in range(_FOLD_START, len(frame) - 1):
+        if frame[index] > 0x7F:
+            frame[index - 1] = 1
+            frame[index] = (frame[index] - 0x80) & 0x7F
+    return bytes(frame[_FRAME_DATA_START : _FRAME_DATA_START + PERF_DATA_SIZE])
 
 
 def record_size(bank: str) -> int:

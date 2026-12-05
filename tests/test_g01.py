@@ -165,3 +165,38 @@ def test_cli_g01_convert_writes_voice_frames(
     assert first.mn == 0
     assert first.name == "VO00Test"
     assert len(first.data) == g01.VOICE_DATA_SIZE
+
+
+def test_performance_payload_mapping_and_fold() -> None:
+    raw = bytearray(0xA8)
+    for index in range(1, 10):
+        raw[index] = index
+    raw[49:57] = b"PerfName"
+    raw[10] = 0x21
+    raw[11] = 0xE0  # high bit: payload should become 0x60 and flag the prev byte
+    payload = g01.performance_payload(bytes(raw))
+    assert len(payload) == g01.PERF_DATA_SIZE
+    assert payload[1:10] == bytes(range(1, 10))
+    assert payload[dumps.NAME_SLICE] == b"PerfName"
+    assert payload[11] == 0x21
+    assert payload[13] == 0x60
+    assert payload[12] == 1
+
+
+def test_cli_g01_convert_writes_performance_frames(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = _image(tmp_path / "set.G01")
+    out = tmp_path / "out"
+    code = cli.main(["g01-convert", str(source), "--out", str(out)])
+    assert code == 0
+    written = sorted(out.glob("set_PFM*.syx"))
+    assert [path.name for path in written] == ["set_PFM1.syx", "set_PFM2.syx"]
+    frames = written[0].read_bytes()
+    assert len(frames) == 64 * 290
+    last = dumps.parse_dump(frames[-290:])
+    assert last.fmt == dumps.FMT_PERF
+    assert last.mt == 0
+    assert last.mn == 63
+    assert last.name == "PE63Test"
+    assert len(last.data) == g01.PERF_DATA_SIZE

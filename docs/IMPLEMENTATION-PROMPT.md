@@ -1539,3 +1539,11 @@ use the ladder, fix the test, or record the gap.
   name `SP Makro`, and the slot was restored byte-identically; protect on.
   Performance conversion and SY85WVAL remain. Tests cover mapping/high-bit
   fold, name preservation, container signatures and CLI output.
+- 2026-12-05 — native G01 performance conversion. Extracted SYTG's
+  `ProcessDiskImagePerformances` map, implemented `g01.performance_payload`,
+  and extended `g01-convert` to write `PFM1..2.syx` (64 records each) alongside
+  `VCE1..4.syx`. Verified byte-for-byte against SYTG for both Factory banks.
+  Hardware: wrote a converted performance to Int1 000, read back 255/256 bytes
+  identical; the device clears bit 4 of `data[128]` (source byte 87) on store,
+  matching the SY85-only-flag pattern; restored the slot byte-identically,
+  protect on. `SY85WVAL` decoding remains.

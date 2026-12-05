@@ -1596,17 +1596,37 @@ def _cmd_g01_convert(_device: Bridge | None, args: argparse.Namespace) -> None:
     if image.is_sequence_container:
         raise CliError("song/sequence .G01 containers are out of scope", code=2)
     if not image.banks:
-        raise CliError("no voice banks found in the .G01", code=2)
+        raise CliError("no convertible banks found in the .G01", code=2)
     destination = Path(args.out)
     destination.mkdir(parents=True, exist_ok=True)
     stem = Path(args.file).stem
     written = 0
+    for key in ("perf1", "perf2"):
+        records = image.banks.get(key)
+        if not records:
+            continue
+        number = int(key[-1])
+        frames = [
+            messages.bulk_dump(
+                0,
+                dumps.FMT_PERF,
+                0,
+                record.index,
+                g01.performance_payload(record),
+            )
+            for record in records
+        ]
+        output = destination / f"{stem}_PFM{number}.syx"
+        output.write_bytes(b"".join(frames))
+        written += 1
+        print(f"wrote {len(frames)} performance(s) to {output}")
     for key in ("voice1", "voice2", "voice3", "voice4"):
         records = image.banks.get(key)
         if not records:
             continue
         number = int(key[-1])
         mt = 0 if number % 2 == 1 else 3
+        # Record 63 of a voice bank is the drum kit, whose mapping differs.
         frames = [
             messages.bulk_dump(
                 0,
@@ -1622,7 +1642,8 @@ def _cmd_g01_convert(_device: Bridge | None, args: argparse.Namespace) -> None:
         written += 1
         print(f"wrote {len(frames)} voice(s) to {output} (mt={mt})")
     if not written:
-        raise CliError("no convertible voice banks found", code=2)
+        raise CliError("no convertible banks found", code=2)
+    print("note: PFM2 uses program numbers 000-063 too; load it as bank 2")
     print("note: VCE3/VCE4 target Int1/Int2 too; load one pair at a time")
 
 
@@ -2170,7 +2191,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
 
     sp = sub.add_parser(
         "g01-convert",
-        help="convert an SY85 .G01 voice banks to TG500/SY85 voice SysEx",
+        help="convert SY85 .G01 voices/performances to TG500 SysEx",
     )
     sp.add_argument("file", help="path to the .G01 file")
     sp.add_argument(
