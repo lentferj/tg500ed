@@ -1361,3 +1361,16 @@ use the ladder, fix the test, or record the gap.
   (`da0b4043…`, `AP Brite`); bulk protect restored to `on`. The real bridge
   was retained from the startup name read, so the write used the same port
   the browser shows.
+- 2026-12-05 — sibling parity refresh. Re-surveyed ensqsqed, nanosyned and
+  tg500ed read-only (BINDINGS, pushed screens, import/library/safety modules,
+  CLI tables) and rewrote `docs/SIBLING-PARITY-MATRIX.md`. Corrections to the
+  2026-12-04 matrix: ensqsqed has only Multi + FX editors (no voice/drum/
+  setup), its imports are not undoable and take no automatic backup, its
+  browser search is substring not regex, its `R` rebuild key is unbound, and
+  it has no initialise; nanosyned edits mix/effects/global/parameter tables and
+  offers `a` auto-load, a `*` catalog-vs-live marker and `C` mix copy, but has
+  no remote panel. tg500ed now matches or exceeds both on browse/select,
+  library, import/export/send/store and safety (verified undoable writes on
+  hardware). Residual headline: editor pages are viewers; no parameter editing
+  or save path yet (plus UI-state restore, catalog/live marker, `db-fav`,
+  auto-load, TUI scan, import cancel). No code changed.
