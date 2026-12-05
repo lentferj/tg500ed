@@ -276,7 +276,7 @@ async def test_multi_page_commits_the_multi_record(app: app_module.Tg500edApp) -
 
 
 @pytest.mark.asyncio
-async def test_voice_page_title_admits_the_full_parameter_list(
+async def test_voice_pages_are_scoped_to_the_manual_page(
     app: app_module.Tg500edApp,
 ) -> None:
     async with app.run_test() as pilot:
@@ -284,7 +284,11 @@ async def test_voice_page_title_admits_the_full_parameter_list(
         await _wait_device(app, pilot)
         bank = banks.bank(app.profile_obj, "int1-voices")
         screen = app._editor_screen_for(bank, 0, page="osc")
-        assert "all voice parameters" in screen.title_text
+        assert "all voice parameters" not in screen.title_text
+        names = [binding.param.name for binding in screen.screen_data.bindings_list]
+        assert len(names) == 9
+        assert "wave number" in names
+        assert "cutoff frequency" not in names
 
 
 def _effects_map(tmp_path: Path) -> Path:

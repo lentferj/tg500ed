@@ -47,7 +47,7 @@ class VoiceAmpScreen:
     data: bytes | bytearray | None = None
     bank: Any = None
     slot: Any = None
-    name: str = "Voice amp/filter"
+    name: str = "Voice AEG"
     bindings_list: list[Any] = field(default_factory=list)
 
     BINDINGS: ClassVar[list[Any]] = [
@@ -61,7 +61,7 @@ class VoiceAmpScreen:
         if self.data is None and self.record is not None:
             self.data = getattr(self.record, "data", None)
         if not self.bindings_list:
-            self.bindings_list = list(model.VOICE_BINDINGS)
+            self.bindings_list = model.voice_page_bindings("aeg")
 
     @property
     def title(self) -> str:

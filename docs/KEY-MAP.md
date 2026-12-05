@@ -70,5 +70,11 @@ parameter, `Enter` saves the whole record through the armed gate (fresh
 backup, `WriteSession` read-back, undo inverse), `r` reverts unsaved changes,
 `u` undoes the last save, and `w` arms the gate. The effects page edits the
 current effect type's measured parameters when the map knows them, and lists
-the measured types (or refuses) otherwise. Voice pages all list the full
-parameter set; the page names are shortcuts, not per-page filters.
+the measured types (or refuses) otherwise.
+
+The voice editor pages follow the printed manual's Voice Edit structure
+(`[`/`]`): `common` (2-1 Level), `osc` (3-1 Oscillator), `aeg` (3-2),
+`filter` (3-3, including the FEG levels/rates), `peg` (3-4), `lfo` (3-5),
+`ctrl` (3-6 Controller) and `effect` (3-7 mode/types/levels/send). Each page
+lists only its own parameters; together they cover all 129 voice bindings,
+which a test asserts. `x` still opens the measured-parameter effects map.

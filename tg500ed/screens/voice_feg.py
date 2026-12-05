@@ -63,7 +63,7 @@ class VoiceFegScreen:
         if self.data is None and self.record is not None:
             self.data = getattr(self.record, "data", None)
         if not self.bindings_list:
-            self.bindings_list = list(model.VOICE_BINDINGS)
+            self.bindings_list = model.voice_feg_bindings()
 
     @property
     def title(self) -> str:

@@ -1094,6 +1094,7 @@ class Tg500edApp(App):
         from tg500ed.screens.voice_amp_filter import VoiceAmpFilterScreen
         from tg500ed.screens.voice_common import VoiceCommonScreen
         from tg500ed.screens.voice_ctrl import VoiceCtrlScreen
+        from tg500ed.screens.voice_effect import VoiceEffectScreen
         from tg500ed.screens.voice_feg import VoiceFegScreen
         from tg500ed.screens.voice_filter import VoiceFilterScreen
         from tg500ed.screens.voice_lfo import VoiceLfoScreen
@@ -1106,13 +1107,13 @@ class Tg500edApp(App):
         cls: Any = VoiceCommonScreen
         if "osc" in norm or norm in ("1", "true"):
             cls = VoiceOscScreen
-        elif "pitch" in norm or norm in ("2", "p"):
+        elif "pitch" in norm or "peg" in norm or norm in ("2", "p"):
             cls = VoicePitchScreen
         elif "lfo" in norm or norm in ("3", "l"):
             cls = VoiceLfoScreen
         elif "amp" in norm and "filter" in norm:
             cls = VoiceAmpFilterScreen
-        elif "amp" in norm:
+        elif "aeg" in norm or "amp" in norm or norm in ("6",):
             cls = VoiceAmpScreen
         elif (
             "feg" in norm
@@ -1124,6 +1125,8 @@ class Tg500edApp(App):
             cls = VoiceFegScreen
         elif "ctrl" in norm or "controller" in norm or norm in ("5",):
             cls = VoiceCtrlScreen
+        elif "effect" in norm or "fx" in norm:
+            cls = VoiceEffectScreen
         elif "filter" in norm:
             cls = VoiceFilterScreen
         return cls(data=data, bank=bank, slot=index)
@@ -1203,7 +1206,7 @@ class Tg500edApp(App):
         """Build the dataclass for one editor page (``fx`` is effects)."""
         kind = str(getattr(bank, "kind", "") or "").lower()
         page_name = str(page).lower().strip() if page is not None else ""
-        if "effect" in page_name or "fx" in page_name or page_name in ("x",):
+        if page_name in ("fx", "x", "effects"):
             return self._effects_screen_data(bank, index, page)
         return self._screen_data_for_kind(kind, bank, index, page)
 
@@ -1213,20 +1216,12 @@ class Tg500edApp(App):
         """The pages the open editor can cycle through for this bank kind."""
         kind = _normalised_init_kind(str(getattr(bank, "kind", "") or "").lower())
         page_name = str(page).lower().strip() if page is not None else ""
-        if "effect" in page_name or "fx" in page_name or page_name in ("x",):
+        if page_name in ("fx", "x", "effects"):
             return ("fx",)
         if kind == banks.Kind.VOICE:
-            return (
-                "common",
-                "osc",
-                "pitch",
-                "lfo",
-                "amp",
-                "amp filter",
-                "filter",
-                "feg",
-                "ctrl",
-            )
+            from tg500 import model
+
+            return model.VOICE_PAGE_ORDER
         if kind == banks.Kind.PERFORMANCE:
             from tg500 import model
 
@@ -1258,9 +1253,7 @@ class Tg500edApp(App):
         kind = str(getattr(bank, "kind", "") or "").lower()
         page_name = str(page).lower().strip() if page is not None else ""
         screen_data: Any = screen
-        if screen_data is None and (
-            "effect" in page_name or "fx" in page_name or page_name in ("x",)
-        ):
+        if screen_data is None and page_name in ("fx", "x", "effects"):
             screen_data = self._effects_screen_data(bank, index, page)
         if screen_data is None:
             screen_data = self._screen_data_for_kind(kind, bank, index, page)
@@ -1273,12 +1266,6 @@ class Tg500edApp(App):
         if title is None:
             title = str(getattr(bank, "kind", "Editor") or "Editor").title()
         pages = () if screen is not None else self._editor_pages_for(bank, page)
-        title_suffix = ""
-        is_effects = "effect" in page_name or "fx" in page_name or page_name in ("x",)
-        if pages and not is_effects and _normalised_init_kind(kind) == banks.Kind.VOICE:
-            # The voice pages share the full parameter table, so say so rather
-            # than let a page title imply a filter that does not exist.
-            title_suffix = " (all voice parameters)"
         loader = None
         if pages:
             loader = lambda requested: self._editor_data_for(  # noqa: E731
@@ -1294,7 +1281,6 @@ class Tg500edApp(App):
             page_loader=loader,
             page=page,
             target=target,
-            title_suffix=title_suffix,
         )
 
     def _editor_write_target(  # noqa: PLR0911

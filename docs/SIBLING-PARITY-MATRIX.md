@@ -30,11 +30,10 @@ of the slot's current effect types. That covers more record families than
 either sibling: ensqsqed edits Multi and FX; nanosyned edits mix, effects,
 global and a live parameter table (plus a name-only program editor).
 
-What remains is cosmetic: the voice editor pages all list the full parameter
-table (page names are shortcuts, not filters), and nanosyned's `C` mix copy
-has no TG500 equivalent yet (its layout does not carry over). Session state,
-the catalog/live marker, auto-load, `db-fav`, the port scan (including a
-first-run offer) and import cancellation are now present.
+What remains is nanosyned's `C` mix copy, which has no TG500 equivalent yet
+(its layout does not carry over). Session state, the catalog/live marker,
+auto-load, `db-fav`, the port scan (including a first-run offer), import
+cancellation and manual-scoped voice pages are now present.
 
 Real hardware is no longer theoretical: gate arming, store and undo were
 driven through the TUI's own handlers against the unit and the touched slot
@@ -75,7 +74,7 @@ was restored byte-identically.
 
 | Feature | ensqsqed | nanosyned | tg500ed | tg500ed gap |
 |---|---|---|---|---|
-| Voice/program parameters | Multi editor only | name-only editor; live parameter edits (not stored) | all voice pages, **gated edit** | none (pages share the full table) |
+| Voice/program parameters | Multi editor only | name-only editor; live parameter edits (not stored) | **gated edit**, pages scoped per manual page | none |
 | Effects | `x`, editable | `x`, editable | `x`, **gated edit** of measured params | none; unmeasured types list/refuse |
 | Multi / mix | `m` (8 tracks) | `e` mix (16 parts) | page, **gated edit** | none |
 | Performance | via multi | n/a | page, **gated edit** | none |
@@ -181,9 +180,8 @@ dumps are protected by a setup switch.
 
 ### Docs and polish
 
-9. Voice page rows are not page-scoped: cycling pages changes the title but
-   every page lists the full 129-row table (the title now says so). Filtering
-   needs a manual-derived page map; cosmetic.
+9. Voice pages are scoped by the printed manual's Voice Edit blocks and cover
+   all 129 bindings; the FEG page remains a convenience subset of `filter`.
 10. Effects falls back to the measured-type list when the current type is not
     measured (or the map is absent), which is deliberate: no guessing slots.
 

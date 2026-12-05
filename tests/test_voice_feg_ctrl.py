@@ -23,15 +23,14 @@ def test_voice_feg_literal_and_rows() -> None:
     assert _literal("abc") == "abc"
     rows = screen.rows()
     values = screen.values()
-    assert len(rows) == len(values) == 129
-    assert rows[0] == "effect mode"
-    assert values[0] == 2
+    assert len(rows) == len(values) == 13
+    assert rows[0] == "rate1"
     assert screen.title == "Voice filter EG"
 
 
 def test_voice_feg_empty_state() -> None:
     screen = VoiceFegScreen()
-    assert len(screen.rows()) == 129
+    assert len(screen.rows()) == 13
     assert screen.values() == []
 
 

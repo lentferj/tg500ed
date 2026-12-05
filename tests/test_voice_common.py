@@ -23,15 +23,14 @@ def test_voice_common_literal_and_rows() -> None:
     assert _literal("abc") == "abc"
     rows = screen.rows()
     values = screen.values()
-    assert len(rows) == len(values) == 129
-    assert rows[0] == "effect mode"
-    assert values[0] == 2
+    assert len(rows) == len(values) == 2
+    assert rows[0] == "voice total level"
     assert screen.title == "Voice common"
 
 
 def test_voice_common_empty_state() -> None:
     screen = VoiceCommonScreen()
-    assert len(screen.rows()) == 129
+    assert len(screen.rows()) == 2
     assert screen.values() == []
 
 

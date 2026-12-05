@@ -82,6 +82,9 @@ __all__ = [
     "PERF_LAYER_BINDINGS",
     "SETUP_BINDINGS",
     "VOICE_BINDINGS",
+    "VOICE_FEG_INDEXES",
+    "VOICE_PAGE_INDEXES",
+    "VOICE_PAGE_ORDER",
     "Binding",
     "BindingTable",
     "bind_groups",
@@ -95,6 +98,8 @@ __all__ = [
     "is_signed",
     "name",
     "scheme_range",
+    "voice_feg_bindings",
+    "voice_page_bindings",
 ]
 
 #: The schemes whose displayed values may be negative.
@@ -482,6 +487,70 @@ def bind_table(table: params.ParamTable) -> BindingTable:
 
 
 VOICE_BINDINGS = bind_table(params.VOICE)
+
+#: The Voice Edit pages of the printed TG500 manual, in page order, and the
+#: ``VOICE_BINDINGS`` indexes each page owns.  The grouping follows the
+#: manual's page structure (``docs/reference/tg500e1.txt``):
+#:
+#: * ``common``  — 2 Level/Name (2-1 Level): total level, volume low limit
+#: * ``osc``     — 3-1 Oscillator: wave card/ID, memory bank, wave, reverse,
+#:                 mode, note shift/fixed note, fine tune, random pitch
+#: * ``aeg``     — 3-2 AEG: level/rate, scale point/offset, sensitivity
+#: * ``filter``  — 3-3 Filter: type/cutoff/resonance/bandwidth/velocity, FEG
+#:                 level/rate, scale point/offset, sensitivity
+#: * ``peg``     — 3-4 PEG: level/rate (including loop), sensitivity
+#: * ``lfo``     — 3-5 LFO: wave/speed/delay/phase, depths, sensitivity
+#: * ``ctrl``    — 3-6 Controller: MC1-MC4, after touch, pitch bend, poly AT
+#: * ``effect``  — 3-7 Effect: mode, types, levels, mix/balance, send,
+#:                 control limits, effect LFO
+#:
+#: The indexes are the manual's physical blocks in ``params.VOICE`` order; a
+#: test asserts that the pages are disjoint and together cover every voice
+#: binding, so a table change cannot silently leave a parameter unreachable.
+VOICE_PAGE_ORDER: tuple[str, ...] = (
+    "common",
+    "osc",
+    "aeg",
+    "filter",
+    "peg",
+    "lfo",
+    "ctrl",
+    "effect",
+)
+
+#: page -> ``VOICE_BINDINGS`` indexes (manual 2-1, 3-1 … 3-7).
+VOICE_PAGE_INDEXES: dict[str, tuple[int, ...]] = {
+    "common": (47, 40),
+    "osc": (20, 21, 49, 50, 51, 52, 53, 54, 55),
+    "aeg": tuple(range(80, 99)),
+    "filter": tuple(range(99, 129)),
+    "peg": tuple(range(56, 70)),
+    "lfo": tuple(range(70, 80)),
+    "ctrl": (*range(22, 40), *range(41, 47)),
+    "effect": (*range(0, 20), 48),
+}
+
+#: The filter page's FEG levels/rates (manual 3-3-02/03), also offered as its
+#: own page for quick envelope work.
+VOICE_FEG_INDEXES: tuple[int, ...] = tuple(range(107, 120))
+
+
+def voice_page_bindings(page: str) -> list[Binding]:
+    """The bindings owned by one manual Voice Edit page.
+
+    Unknown page names return the full table so older callers keep working.
+    """
+    indexes = VOICE_PAGE_INDEXES.get(str(page or "").lower())
+    if indexes is None:
+        return list(VOICE_BINDINGS)
+    bindings = list(VOICE_BINDINGS)
+    return [bindings[index] for index in indexes]
+
+
+def voice_feg_bindings() -> list[Binding]:
+    """The filter envelope's levels and rates, for the dedicated FEG page."""
+    bindings = list(VOICE_BINDINGS)
+    return [bindings[index] for index in VOICE_FEG_INDEXES]
 
 
 def bind_groups(table: params.ParamTable) -> dict[int, BindingTable]:

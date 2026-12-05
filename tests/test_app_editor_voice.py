@@ -38,7 +38,7 @@ async def test_voice_editor_common_page() -> None:
         assert isinstance(app.screen.screen_data, VoiceCommonScreen)
         sd = app.screen.screen_data
         assert len(sd.rows()) == len(sd.values())
-        assert len(sd.rows()) == 129
+        assert len(sd.rows()) == 2
         await pilot.press("escape")
         await pilot.pause()
 
@@ -51,7 +51,7 @@ async def test_voice_editor_osc_page_no_port() -> None:
         screen = app._editor_screen_for(app.banks[0], 0, page="osc")
         assert isinstance(screen, EditorScreen)
         assert isinstance(screen.screen_data, VoiceOscScreen)
-        assert len(screen.screen_data.rows()) == 129
+        assert len(screen.screen_data.rows()) == 9
         assert screen.armed is False
 
 
@@ -65,7 +65,7 @@ async def test_voice_editor_pitch_page() -> None:
         assert isinstance(screen.screen_data, VoicePitchScreen)
         sd = screen.screen_data
         assert len(sd.rows()) == len(sd.values())
-        assert len(sd.rows()) == 129
+        assert len(sd.rows()) == 14
         assert screen.armed is False
 
 
@@ -79,7 +79,7 @@ async def test_voice_editor_lfo_page() -> None:
         assert isinstance(screen.screen_data, VoiceLfoScreen)
         sd = screen.screen_data
         assert len(sd.rows()) == len(sd.values())
-        assert len(sd.rows()) == 129
+        assert len(sd.rows()) == 10
         assert screen.armed is False
 
 
@@ -95,7 +95,7 @@ async def test_voice_editor_amp_page() -> None:
         assert isinstance(screen.screen_data, VoiceAmpScreen)
         sd = screen.screen_data
         assert len(sd.rows()) == len(sd.values())
-        assert len(sd.rows()) == 129
+        assert len(sd.rows()) == 19
         assert screen.armed is False
 
 
@@ -111,7 +111,7 @@ async def test_voice_editor_amp_filter_page() -> None:
         assert isinstance(screen.screen_data, VoiceAmpFilterScreen)
         sd = screen.screen_data
         assert len(sd.rows()) == len(sd.values())
-        assert len(sd.rows()) == 129
+        assert len(sd.rows()) == 30
         assert screen.armed is False
 
 
@@ -127,7 +127,7 @@ async def test_voice_editor_filter_page() -> None:
         assert isinstance(screen.screen_data, VoiceFilterScreen)
         sd = screen.screen_data
         assert len(sd.rows()) == len(sd.values())
-        assert len(sd.rows()) == 129
+        assert len(sd.rows()) == 30
         assert screen.armed is False
 
 
@@ -143,7 +143,7 @@ async def test_voice_editor_feg_page() -> None:
         assert isinstance(screen.screen_data, VoiceFegScreen)
         sd = screen.screen_data
         assert len(sd.rows()) == len(sd.values())
-        assert len(sd.rows()) == 129
+        assert len(sd.rows()) == 13
         assert screen.armed is False
 
 
@@ -159,5 +159,59 @@ async def test_voice_editor_ctrl_page() -> None:
         assert isinstance(screen.screen_data, VoiceCtrlScreen)
         sd = screen.screen_data
         assert len(sd.rows()) == len(sd.values())
-        assert len(sd.rows()) == 129
+        assert len(sd.rows()) == 24
         assert screen.armed is False
+
+
+@pytest.mark.asyncio
+async def test_voice_pages_cycle_with_manual_scoped_rows() -> None:
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = app._editor_screen_for(app.banks[0], 0)
+        app.push_screen(screen)
+        await pilot.pause()
+        assert screen.pages == (
+            "common",
+            "osc",
+            "aeg",
+            "filter",
+            "peg",
+            "lfo",
+            "ctrl",
+            "effect",
+        )
+        assert len(screen.screen_data.rows()) == 2
+        await pilot.press("]")
+        await pilot.pause()
+        assert screen.page == "osc"
+        assert len(screen.screen_data.rows()) == 9
+        await pilot.press("]")
+        await pilot.pause()
+        assert screen.page == "aeg"
+        assert len(screen.screen_data.rows()) == 19
+        assert "Voice AEG" in screen.title_text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("page", "module_name", "class_name", "count"),
+    [
+        ("aeg", "voice_amp", "VoiceAmpScreen", 19),
+        ("peg", "voice_pitch", "VoicePitchScreen", 14),
+        ("effect", "voice_effect", "VoiceEffectScreen", 21),
+    ],
+)
+async def test_manual_page_names_map_to_their_screens(
+    page: str, module_name: str, class_name: str, count: int
+) -> None:
+    import importlib
+
+    module = importlib.import_module(f"tg500ed.screens.{module_name}")
+    cls = getattr(module, class_name)
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = app._editor_screen_for(app.banks[0], 0, page=page)
+        assert isinstance(screen.screen_data, cls)
+        assert len(screen.screen_data.rows()) == count

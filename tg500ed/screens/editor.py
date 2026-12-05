@@ -91,7 +91,6 @@ class EditorScreen(ModalScreen[None]):
         page_loader: Callable[[Any], Any] | None = None,
         page: Any = None,
         target: tuple[str, int, int] | None = None,
-        title_suffix: str = "",
         **kwargs: Any,
     ) -> None:
         super().__init__()
@@ -104,7 +103,6 @@ class EditorScreen(ModalScreen[None]):
         self._record = record
         self._data = data
         self._title_override = title
-        self._title_suffix = str(title_suffix or "")
         self.gate = gate
         # The same shared WriteSession as the app; editors never write without
         # an armed gate, a backup, read-back and a kept undo inverse.
@@ -127,23 +125,22 @@ class EditorScreen(ModalScreen[None]):
 
     @property
     def title_text(self) -> str:
-        suffix = self._title_suffix
         if self._title_override is not None and not self._pages:
-            return str(self._title_override) + suffix
+            return str(self._title_override)
         sd = self.screen_data
         if sd is not None and hasattr(sd, "title"):
             try:
-                return str(sd.title) + suffix
+                return str(sd.title)
             except Exception:
                 pass
         if sd is not None and hasattr(sd, "name"):
             try:
-                return str(sd.name) + suffix
+                return str(sd.name)
             except Exception:
                 pass
         if self._title_override is not None:
-            return str(self._title_override) + suffix
-        return "Editor" + suffix
+            return str(self._title_override)
+        return "Editor"
 
     @property
     def title(self) -> str:

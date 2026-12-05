@@ -132,9 +132,8 @@ def test_voice_amp_literal_rows_values() -> None:
     assert voice_amp_literal("abc") == "abc"
     screen = VoiceAmpScreen(record=_voice_record())
     assert screen.rows()
-    assert len(screen.rows()) == len(screen.values())
-    assert screen.rows()[0] == "effect mode"
-    assert screen.values()[0] == 2
+    assert len(screen.rows()) == len(screen.values()) == 19
+    assert screen.rows()[0] == "rate scaling"
     assert screen.BINDINGS
     empty = VoiceAmpScreen()
     assert empty.values() == []

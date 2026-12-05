@@ -1416,3 +1416,14 @@ use the ladder, fix the test, or record the gap.
   edit/undo handlers were re-run against the unit: both reported read-back
   verified and undo; slot `int1-voices 000` stayed byte-identical
   (`da0b4043…`). Bulk protect is back `on`; no residue.
+- 2026-12-05 — voice pages grouped by the printed manual. `tg500/model.py` now
+  maps the 129 voice bindings onto the manual's Voice Edit pages (2-1 Level,
+  3-1 Oscillator, 3-2 AEG, 3-3 Filter, 3-4 PEG, 3-5 LFO, 3-6 Controller,
+  3-7 Effect): `VOICE_PAGE_ORDER`, `VOICE_PAGE_INDEXES` and
+  `voice_page_bindings()`, with the manual section cited per page. Pages are
+  disjoint and cover every binding (test-enforced); the FEG page is a
+  documented subset of Filter. Screen classes scope their rows, a new
+  `screens/voice_effect.py` covers 3-7, the editor cycle follows the manual,
+  and AEG/PEG titles are corrected. Removed the "(all voice parameters)"
+  suffix. Tests: new `tests/test_voice_pages.py` (coverage, disjointness,
+  sentinels) plus updated editor/count tests; gate green.

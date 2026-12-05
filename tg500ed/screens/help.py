@@ -67,7 +67,8 @@ In a stored-record editor (voice, performance, multi, drum, setup):
   r              revert unsaved changes
   u              undo the last save
   w              arm the write gate (full backup)
-  [ ]            next / previous page
+  [ ]            next / previous page (manual pages: common, osc, aeg,
+                 filter, peg, lfo, ctrl, effect)
 
 Demo mode never opens a MIDI port.
 """
