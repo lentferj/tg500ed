@@ -937,14 +937,18 @@ class Tg500edApp(App):
     def _effects_screen_data(self, bank: Any, index: int, page: Any = None) -> Any:
         from tg500ed.screens.effects import EffectsScreen
 
-        device = getattr(self, "device", None)
-        data = None
-        for attr in ("effects", "effect", "fx"):
-            value = getattr(device, attr, None)
-            if value is not None:
-                data = value
-                break
-        return EffectsScreen(data=data, bank=bank, slot=index)
+        # Effects live inside the focused record (voice/drum/perf/multi), so
+        # the page edits the same stored bytes and the same write target.
+        data = self._stored_record_data(bank, index)
+        if data is None:
+            device = getattr(self, "device", None)
+            for attr in ("effects", "effect", "fx"):
+                value = getattr(device, attr, None)
+                if value is not None:
+                    data = value
+                    break
+        kind = _normalised_init_kind(str(getattr(bank, "kind", "") or "")).lower()
+        return EffectsScreen(data=data, bank=bank, slot=index, kind=kind)
 
     def _performance_screen_data(self, bank: Any, index: int, page: Any = None) -> Any:
         from tg500ed.screens.performance import PerformanceScreen

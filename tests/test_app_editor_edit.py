@@ -11,9 +11,10 @@ from typing import Any
 
 import pytest
 
-from tg500 import banks, dumps, messages, model
+from tg500 import banks, dumps, messages, model, params
 from tg500.bridge import ReadBackMismatch
 from tg500ed import app as app_module
+from tg500ed.screens.effects import EffectsScreen
 
 
 def _size(fmt: str) -> int:
@@ -284,3 +285,62 @@ async def test_voice_page_title_admits_the_full_parameter_list(
         bank = banks.bank(app.profile_obj, "int1-voices")
         screen = app._editor_screen_for(bank, 0, page="osc")
         assert "all voice parameters" in screen.title_text
+
+
+def _effects_map(tmp_path: Path) -> Path:
+    payload = {
+        "version": 1,
+        "slots_per_effect": 12,
+        "types": {
+            "1": {
+                "name": "Hall",
+                "parameters": {
+                    "1": {
+                        "name": "Reverb time",
+                        "slots": [3],
+                        "raw_min": 30,
+                        "raw_max": 3000,
+                    }
+                },
+            }
+        },
+    }
+    path = tmp_path / "effects.json"
+    path.write_text(__import__("json").dumps(payload), encoding="utf-8")
+    return path
+
+
+@pytest.mark.asyncio
+async def test_effects_page_edits_a_measured_parameter(
+    app: app_module.Tg500edApp, tmp_path: Path
+) -> None:
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        device = await _wait_device(app, pilot)
+        app.action_arm_write()
+        table = model.bind_table(params.VOICE)
+        data = bytearray(_size(dumps.FMT_VOICE))
+        data = bytearray(table.set(data, "effect1_type", 1))
+        # Put the measured slot at the map's low edge so +1 is observable.
+        data[14] = 0
+        data[15] = 30
+        screen_data = EffectsScreen(
+            data=bytes(data), kind="voice", map_path=_effects_map(tmp_path)
+        )
+        assert screen_data.rows()[0].startswith("FX1 ")
+        bank = banks.bank(app.profile_obj, "int1-voices")
+        screen = app._editor_screen_for(bank, 0, screen=screen_data)
+        app.push_screen(screen)
+        await pilot.pause()
+        assert screen.target is not None
+        field = screen.screen_data.bindings_list[0]
+        before = int(field.get(screen._edited))
+        await pilot.press("plus")
+        await pilot.pause()
+        assert int(field.get(screen._edited)) == before + 1
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(device.writes) == 1
+        written = device.writes[0]
+        assert written.data != bytes(data)
+        assert "read-back verified" in str(screen.query_one("#editor-status").render())

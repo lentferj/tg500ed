@@ -249,20 +249,22 @@ class EditorScreen(ModalScreen[None]):
                 self._status("this page is read-only; no write target")
             return
         row, binding = current
+        name = getattr(binding, "display_name", None) or binding.param.name
         try:
-            low, high = model.scheme_range(binding.encoding, binding.param.bits)
+            low = getattr(binding, "low", None)
+            high = getattr(binding, "high", None)
+            if low is None or high is None:
+                low, high = model.scheme_range(binding.encoding, binding.param.bits)
             value = int(binding.get(self._edited))
             value = min(high, max(low, value + delta))
             binding.set(self._edited, value)
         except Exception as exc:
-            self._status(f"cannot change {binding.param.name}: {exc}")
+            self._status(f"cannot change {name}: {exc}")
             return
         self._dirty = True
         self._sync_data()
         self._set_cell(row, value)
-        self._status(
-            f"{binding.param.name} = {value} (unsaved; enter saves, r reverts)"
-        )
+        self._status(f"{name} = {value} (unsaved; enter saves, r reverts)")
 
     def action_bump_up(self) -> None:
         self._bump(1)
