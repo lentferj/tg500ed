@@ -19,6 +19,7 @@ this file mirrors the application shell, not every modal.
 | j | cursor_down | Move down |
 | k | cursor_up | Move up |
 | Enter | select | Select on the unit (Bank Select + PC) |
+| Double-click | select | Select the clicked slot (same as Enter) |
 | p | open_editor | Open the focused slot's editor |
 | e | open_editor | Open the focused slot's editor (family key) |
 | g | open_global | Open the setup/global record |
@@ -59,10 +60,11 @@ this file mirrors the application shell, not every modal.
 | o | store | Store edit buffer |
 | Esc | clear_search | Clear search |
 
-The browser restores bank, slot, view, rating and category filters from
+Favouriting or annotating a slot keeps the cursor on that slot. The browser
+restores bank, slot, view, rating and category filters from
 `config.toml` on launch (the launcher always names the path). The marker
 column shows `♥` for a favourite and `≠` when the printed catalog name differs
-from the live name read from the unit.
+from the live name read from the unit (case and spacing are ignored).
 
 Inside the editor / import preview, `[` and `]` step editor pages (voice osc/pitch/LFO/…,
 performance layer, multi part, drum key) and `Esc`/`q` close. Other pushed

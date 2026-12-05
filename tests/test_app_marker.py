@@ -57,3 +57,39 @@ async def test_favourite_and_disagreement_combine() -> None:
         app._populate_slots()
         table = app.query_one("#slot-table", DataTable)
         assert table.get_cell_at(Coordinate(0, 1)) == "♥≠"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("printed", "live"),
+    [
+        ("BA Syn 10", "BA Syn10"),
+        ("BA SYN 10", "ba syn 10"),
+        ("  BA Syn 10  ", "BA Syn 10"),
+    ],
+)
+async def test_spacing_and_case_do_not_raise_the_marker(
+    printed: str, live: str
+) -> None:
+    app = Tg500edApp(demo=True, favorites_path=":memory:")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        bank = app.banks[0]
+        _use_catalog(app, {(app._favourite_bank_id(bank), 0): printed})
+        bank.slots[0].name = live
+        app._populate_slots()
+        table = app.query_one("#slot-table", DataTable)
+        assert table.get_cell_at(Coordinate(0, 1)) == ""
+
+
+@pytest.mark.asyncio
+async def test_a_real_name_difference_still_raises_the_marker() -> None:
+    app = Tg500edApp(demo=True, favorites_path=":memory:")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        bank = app.banks[0]
+        _use_catalog(app, {(app._favourite_bank_id(bank), 0): "BA Syn 10"})
+        bank.slots[0].name = "BA Syn 12"
+        app._populate_slots()
+        table = app.query_one("#slot-table", DataTable)
+        assert table.get_cell_at(Coordinate(0, 1)) == "≠"

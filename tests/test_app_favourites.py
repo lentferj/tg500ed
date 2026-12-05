@@ -193,3 +193,20 @@ def test_demo_app_uses_an_isolated_memory_database() -> None:
         assert app.favourites.path == ":memory:"
     finally:
         app.favourites.close()
+
+
+@pytest.mark.asyncio
+async def test_favouriting_keeps_the_slot_cursor() -> None:
+    app = Tg500edApp(demo=True, favorites_path=":memory:")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        table = app.query_one("#slot-table", DataTable)
+        table.focus()
+        table.move_cursor(row=2)
+        await pilot.pause()
+        slot = app._filtered_slots()[2]
+        await pilot.press("f")
+        await pilot.pause()
+        assert table.cursor_row == 2
+        assert slot.favourite is True
+        assert "♥" in str(table.get_row_at(2)[1])

@@ -89,6 +89,13 @@ HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
     (
+        "Browser markers",
+        (
+            ("♥", "favourite"),
+            ("≠", "printed name differs from the live name (case/spacing ignored)"),
+        ),
+    ),
+    (
         "Stored-record editors (voice, performance, multi, drum, setup)",
         (
             ("+ / -", "change the focused parameter"),

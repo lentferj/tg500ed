@@ -68,7 +68,7 @@ was restored byte-identically.
 | Favourites persistence | SQLite | SQLite + content-addressed memory | SQLite (vinsynlib) | none |
 | Ratings 0–5 / tags / notes | yes | yes | yes | none |
 | Favourite / rating / category filters | yes | rating only | view cycle + rating + category | none |
-| Catalog vs live marking | `src` column | `*` marker | `≠` marker (with `♥` for favourites) | none |
+| Catalog vs live marking | `src` column | `*` marker | `≠` marker, ignoring case/spacing (with `♥` for favourites) | none |
 | Preset (ROM) bank listing | catalog file | manual catalog | printed names from the manual catalog, live names read on focus | none |
 | Reread names / rebuild catalog | `R` documented but **unbound** | none by design | `r` reload (banks + live names) | none |
 

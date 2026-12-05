@@ -1503,3 +1503,12 @@ use the ladder, fix the test, or record the gap.
   also persist. Hardware check: cached load showed 380 names instantly, `S`
   reported "already cached (drum kits come from the catalog)", selection
   restored to Int1 voice 000, bulk protect still on.
+- 2026-12-05 — mouse double-click and favourite cursor. The slot pane's
+  `RowSelected` handler now performs the Enter action (select the clicked slot
+  on the unit); Textual posts that message on the second click of the row that
+  is already under the cursor, which is why double-click had gone silent after
+  Enter stopped opening the editor. Favouriting/rating/tagging/noting a slot
+  no longer jumps the cursor to row 0: the pane rebuilds and restores the same
+  slot by identity, clamping to the nearest row when a filter removes it.
+  Tests: double-click handler sends the same CC0/CC32/PC bytes; favourite keeps
+  cursor row and marker.

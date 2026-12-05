@@ -836,6 +836,48 @@ class Tg500edApp(App):
         slots = self._view_slots(slots)
         return self._rating_slots(bank, slots)
 
+    @staticmethod
+    def _names_disagree(printed: str, live: str) -> bool:
+        """Whether two names differ beyond case and spacing.
+
+        The printed catalog and the unit often format the same name
+        differently ("BA Syn 10" vs "BA Syn10"); that is not a disagreement
+        worth a marker. Real differences still are.
+        """
+
+        def normalise(text: str) -> str:
+            return "".join(str(text).split()).casefold()
+
+        left, right = normalise(printed), normalise(live)
+        return bool(left and right and left != right)
+
+    def _repopulate_slots_keeping_cursor(self) -> None:
+        """Rebuild the slot pane but keep the focused slot where it was.
+
+        A table clear resets the cursor to row 0, which made favouriting or
+        annotating a slot jump back to the top. Remember the slot identity,
+        rebuild, then find it again (or clamp to the nearest row if a filter
+        removed it).
+        """
+        table = self.query_one("#slot-table", DataTable)
+        previous = table.cursor_row if isinstance(table.cursor_row, int) else 0
+        bank = self.banks[self.current_bank_index] if self.banks else None
+        before = self._filtered_slots()
+        anchor = None
+        if bank is not None and 0 <= previous < len(before):
+            anchor = self._slot_number(bank, before[previous])
+        self._populate_slots()
+        after = self._filtered_slots()
+        row = min(previous, max(0, len(after) - 1))
+        if bank is not None and anchor is not None:
+            for candidate_row, slot in enumerate(after):
+                if self._slot_number(bank, slot) == anchor:
+                    row = candidate_row
+                    break
+        if after:
+            table.move_cursor(row=row)
+            self._update_detail_for_cursor(row)
+
     def _populate_slots(self) -> None:
         table = self.query_one("#slot-table", DataTable)
         table.clear()
@@ -849,7 +891,7 @@ class Tg500edApp(App):
             if bank is not None:
                 number = self._slot_number(bank, slot)
                 printed = self._printed_name(bank_id, number, slot)
-                if printed and slot.name and printed.strip() != slot.name.strip():
+                if printed and slot.name and self._names_disagree(printed, slot.name):
                     # nanosyned marks a slot whose printed and live names
                     # disagree; search already matches both.
                     markers.append("≠")
@@ -1058,14 +1100,17 @@ class Tg500edApp(App):
                 # Detail widget not yet mounted (e.g., during screen transitions)
                 pass
 
-    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+    async def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         if event.data_table.id == "bank-table":
             self.current_bank_index = self._bank_index_for_row(event.cursor_row)
             self._populate_slots()
             self._update_detail()
             self.query_one("#slot-table", DataTable).focus()
         elif event.data_table.id == "slot-table":
+            # A mouse double-click (two clicks on the same row) posts this, and
+            # it means the same as Enter: select the focused slot on the unit.
             self._update_detail_for_cursor(event.cursor_row)
+            await self.action_select()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "search":
@@ -2065,11 +2110,7 @@ class Tg500edApp(App):
         _bank, slot, bank_id, number = target
         now_fav = self.favourites.toggle(bank_id, number, name=slot.name)
         slot.favourite = now_fav
-        table = self.query_one("#slot-table", DataTable)
-        row = table.cursor_row
-        self._populate_slots()
-        if row is not None:
-            self._update_detail_for_cursor(row)
+        self._repopulate_slots_keeping_cursor()
         self._set_status(
             f"{'favourited' if now_fav else 'unfavourited'} "
             f"{_literal(slot.name)} ({bank_id}:{number:03d})"
@@ -2102,10 +2143,7 @@ class Tg500edApp(App):
                 return
             self.favourites.set_rating(bank_id, number, rating)
             slot.favourite = True
-            self._populate_slots()
-            self._update_detail_for_cursor(
-                self.query_one("#slot-table", DataTable).cursor_row
-            )
+            self._repopulate_slots_keeping_cursor()
             self._set_status(
                 f"rating {rating}/5 for {_literal(slot.name)} ({bank_id}:{number:03d})"
             )
@@ -2128,10 +2166,7 @@ class Tg500edApp(App):
                 return
             self.favourites.set_tags(bank_id, number, text)
             slot.favourite = True
-            self._populate_slots()
-            self._update_detail_for_cursor(
-                self.query_one("#slot-table", DataTable).cursor_row
-            )
+            self._repopulate_slots_keeping_cursor()
             self._set_status(f"tags for {_literal(slot.name)}: {text.strip()}")
 
         self.push_screen(
@@ -2153,10 +2188,7 @@ class Tg500edApp(App):
                 return
             self.favourites.set_note(bank_id, number, text)
             slot.favourite = True
-            self._populate_slots()
-            self._update_detail_for_cursor(
-                self.query_one("#slot-table", DataTable).cursor_row
-            )
+            self._repopulate_slots_keeping_cursor()
             self._set_status(f"note for {_literal(slot.name)} saved")
 
         self.push_screen(PromptScreen(f"Note for {slot.name}:", current), apply)  # type: ignore[arg-type]
