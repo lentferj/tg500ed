@@ -1,0 +1,286 @@
+"""Gated parameter editing in the reusable editor screen.
+
+Every test uses a fake bridge and invented names; no MIDI port is opened.
+The fake records every write and verifies read-back like the real bridge.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tg500 import banks, dumps, messages, model
+from tg500.bridge import ReadBackMismatch
+from tg500ed import app as app_module
+
+
+def _size(fmt: str) -> int:
+    return int(dumps.FORMATS[fmt][1] or 0) or 288
+
+
+def _record(fmt: str, mt: int, mn: int, name: str = "Invented") -> dumps.Record:
+    data = bytearray(_size(fmt))
+    if fmt != dumps.FMT_SETUP:
+        data[dumps.NAME_SLICE] = dumps.encode_name(name)
+    return dumps.parse_dump(messages.bulk_dump(0, fmt, mt, mn, bytes(data)))
+
+
+class FakeDevice:
+    """In-memory unit: reads, gated writes and byte-exact read-back."""
+
+    def __init__(
+        self,
+        profile: banks.Profile,
+        transport: Any = None,
+        *,
+        device_number: int = 15,
+    ) -> None:
+        self.profile = profile
+        self.transport = transport
+        self.device_number = device_number
+        self.channel = 0
+        self.gate: Any = None
+        self.records: dict[tuple[str, int, int], bytes] = {}
+        self.writes: list[dumps.Record] = []
+        self.reads: list[tuple[str, int, int]] = []
+
+    def _stored(self, fmt: str, mt: int, mn: int) -> bytes:
+        key = (fmt, mt, mn)
+        if key not in self.records:
+            data = bytearray(_size(fmt))
+            if fmt != dumps.FMT_SETUP:
+                data[dumps.NAME_SLICE] = dumps.encode_name(f"Slot{mn:03d}")
+            self.records[key] = bytes(data)
+        return self.records[key]
+
+    def read_record(self, fmt: str, mt: int, mn: int) -> dumps.Record:
+        self.reads.append((fmt, mt, mn))
+        return dumps.parse_dump(
+            messages.bulk_dump(0, fmt, mt, mn, self._stored(fmt, mt, mn))
+        )
+
+    def read_edit_buffer(self, fmt: str, mt: int = 127, mn: int = 0) -> dumps.Record:
+        return self.read_record(fmt, mt, mn)
+
+    def send(self, frame: bytes) -> None:
+        pass
+
+    def write_record(self, record: dumps.Record) -> None:
+        self.writes.append(record)
+        self.records[(record.fmt, record.mt, record.mn)] = record.data
+
+    def read_back(self, record: dumps.Record) -> dumps.Record:
+        stored = self.records.get((record.fmt, record.mt, record.mn))
+        if stored != record.data:
+            raise ReadBackMismatch("read-back data differs", record, record)
+        return record
+
+
+@pytest.fixture
+def app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> app_module.Tg500edApp:
+    monkeypatch.setattr(app_module, "Bridge", FakeDevice)
+    monkeypatch.setattr(app_module, "RtMidiTransport", lambda _port: object())
+    monkeypatch.setattr(app_module, "cache_bank_names", lambda _banks: None)
+    return app_module.Tg500edApp(
+        port="fakeport",
+        demo=False,
+        config_path=str(tmp_path / "config.toml"),
+        favorites_path=":memory:",
+        library_path=str(tmp_path / "library.db"),
+    )
+
+
+async def _wait_device(app: app_module.Tg500edApp, pilot: Any) -> FakeDevice:
+    for _ in range(100):
+        if isinstance(app.device, FakeDevice):
+            return app.device
+        await pilot.pause()
+    raise AssertionError("app never connected its fake device")
+
+
+async def _open_voice(app: app_module.Tg500edApp, pilot: Any, index: int = 0) -> Any:
+    bank = banks.bank(app.profile_obj, "int1-voices")
+    screen = app._editor_screen_for(bank, index)
+    app.push_screen(screen)
+    await pilot.pause()
+    return screen
+
+
+@pytest.mark.asyncio
+async def test_voice_page_has_a_write_target(app: app_module.Tg500edApp) -> None:
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _wait_device(app, pilot)
+        screen = await _open_voice(app, pilot)
+        assert screen.target is not None
+        fmt, _mt, mn = screen.target
+        assert fmt == dumps.FMT_VOICE
+        assert mn == 0
+        assert screen._baseline is not None
+
+
+@pytest.mark.asyncio
+async def test_bump_then_enter_writes_the_record_with_read_back(
+    app: app_module.Tg500edApp,
+) -> None:
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        device = await _wait_device(app, pilot)
+        app.action_arm_write()
+        assert app.gate is not None and app.gate.armed
+        screen = await _open_voice(app, pilot)
+        binding = screen.screen_data.bindings_list[0]
+        before = int(binding.get(screen._edited))
+
+        await pilot.press("plus")
+        await pilot.pause()
+        assert screen._dirty
+        assert int(binding.get(screen._edited)) == min(
+            model.scheme_range(binding.encoding, binding.param.bits)[1], before + 1
+        )
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(device.writes) == 1
+        written = device.writes[0]
+        assert (written.fmt, written.mt, written.mn) == screen.target
+        assert not screen._dirty
+        status = str(screen.query_one("#editor-status").render())
+        assert "read-back verified" in status
+        assert "mt=" in status
+
+
+@pytest.mark.asyncio
+async def test_commit_refuses_without_an_armed_gate(app: app_module.Tg500edApp) -> None:
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        device = await _wait_device(app, pilot)
+        screen = await _open_voice(app, pilot)
+        await pilot.press("plus")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert device.writes == []
+        status = str(screen.query_one("#editor-status").render())
+        assert "not armed" in status
+
+
+@pytest.mark.asyncio
+async def test_undo_restores_the_baseline_and_reads_back(
+    app: app_module.Tg500edApp,
+) -> None:
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        device = await _wait_device(app, pilot)
+        app.action_arm_write()
+        screen = await _open_voice(app, pilot)
+        baseline = bytes(screen._baseline or b"")
+
+        await pilot.press("plus")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(device.writes) == 1
+
+        await pilot.press("u")
+        await pilot.pause()
+        assert len(device.writes) == 2
+        fmt, mt, mn = screen.target
+        assert device.records[(fmt, mt, mn)] == baseline
+        assert bytes(screen._edited or b"") == baseline
+        status = str(screen.query_one("#editor-status").render())
+        assert "restored the previous record" in status
+
+
+@pytest.mark.asyncio
+async def test_revert_drops_unsaved_edits(app: app_module.Tg500edApp) -> None:
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _wait_device(app, pilot)
+        screen = await _open_voice(app, pilot)
+        baseline = bytes(screen._baseline or b"")
+        await pilot.press("plus")
+        await pilot.pause()
+        assert screen._dirty
+        await pilot.press("r")
+        await pilot.pause()
+        assert not screen._dirty
+        assert bytes(screen._edited or b"") == baseline
+
+
+@pytest.mark.asyncio
+async def test_effects_page_stays_a_viewer(app: app_module.Tg500edApp) -> None:
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _wait_device(app, pilot)
+        bank = banks.bank(app.profile_obj, "int1-voices")
+        screen = app._editor_screen_for(bank, 0, page="fx")
+        app.push_screen(screen)
+        await pilot.pause()
+        assert screen.target is None
+        await pilot.press("plus")
+        await pilot.pause()
+        status = str(screen.query_one("#editor-status").render())
+        assert "read-only" in status
+
+
+@pytest.mark.parametrize(
+    ("bank_key", "page"),
+    [
+        ("int1-performances", None),
+        ("multi", 1),
+        ("int1-drum", 36),
+        ("setup", None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_every_record_family_page_is_editable(
+    app: app_module.Tg500edApp, bank_key: str, page: Any
+) -> None:
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _wait_device(app, pilot)
+        bank = banks.bank(app.profile_obj, bank_key)
+        screen = app._editor_screen_for(bank, 0, page=page)
+        app.push_screen(screen)
+        await pilot.pause()
+        assert screen.target is not None, bank_key
+        assert screen.screen_data.bindings_list, bank_key
+        assert screen._edited is not None, bank_key
+        assert screen._baseline is not None, bank_key
+
+
+@pytest.mark.asyncio
+async def test_multi_page_commits_the_multi_record(app: app_module.Tg500edApp) -> None:
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        device = await _wait_device(app, pilot)
+        app.action_arm_write()
+        bank = banks.bank(app.profile_obj, "multi")
+        screen = app._editor_screen_for(bank, 0, page=1)
+        app.push_screen(screen)
+        await pilot.pause()
+        assert screen.target is not None
+        fmt, _mt, _mn = screen.target
+        assert fmt == dumps.FMT_MULTI
+        await pilot.press("plus")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(device.writes) == 1
+        assert device.writes[0].fmt == dumps.FMT_MULTI
+        assert "read-back verified" in str(screen.query_one("#editor-status").render())
+
+
+@pytest.mark.asyncio
+async def test_voice_page_title_admits_the_full_parameter_list(
+    app: app_module.Tg500edApp,
+) -> None:
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _wait_device(app, pilot)
+        bank = banks.bank(app.profile_obj, "int1-voices")
+        screen = app._editor_screen_for(bank, 0, page="osc")
+        assert "all voice parameters" in screen.title_text

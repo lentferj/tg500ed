@@ -54,3 +54,11 @@ Inside the editor / import preview, `[` and `]` step editor pages (voice osc/pit
 performance layer, multi part, drum key) and `Esc`/`q` close. Other pushed
 screens use their own bindings (`RemoteScreen`, `DedupeModal`, `BackupModal`,
 library). The import preview adds `i` to map and write the parsed records.
+
+Stored-record editors (voice, performance, multi, drum, setup) are editable
+when the slot is a writable internal record: `+`/`-` change the focused
+parameter, `Enter` saves the whole record through the armed gate (fresh
+backup, `WriteSession` read-back, undo inverse), `r` reverts unsaved changes,
+`u` undoes the last save, and `w` arms the gate. The effects page stays a
+measured-map viewer. Voice pages all list the full parameter set; the page
+names are shortcuts, not per-page filters.

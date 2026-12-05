@@ -58,6 +58,14 @@ HELP_TEXT = """tg500ed keys
   ?              this help
   q              quit
 
+In a stored-record editor (voice, performance, multi, drum, setup):
+  + / -          change the focused parameter
+  enter          save through the armed gate (fresh backup + read-back)
+  r              revert unsaved changes
+  u              undo the last save
+  w              arm the write gate (full backup)
+  [ ]            next / previous page
+
 Demo mode never opens a MIDI port.
 """
 

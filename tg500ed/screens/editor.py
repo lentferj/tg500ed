@@ -21,6 +21,13 @@ a real, pushable Textual :class:`ModalScreen` with a title, a close/back
 binding and the shared legend.  When the app supplies a page list and a
 loader, ``[``/``]`` cycle the editor's pages (voice osc/pitch/LFO/..., layer,
 part, drum key) without losing the title or the table.
+
+When the app also supplies a write target ``(fmt, mt, mn)``, the page becomes
+editable: ``+``/``-`` step the focused parameter inside its encoded range,
+``enter`` commits the whole record through the shared
+:class:`~tg500.undo.WriteSession` (armed gate, fresh backup, read-back and a
+kept undo inverse), ``u`` undoes the last commit, ``r`` reverts unsaved edits
+and ``w`` arms the app's gate.  Without a target every page stays a viewer.
 """
 
 from __future__ import annotations
@@ -30,9 +37,12 @@ from typing import Any, ClassVar
 
 from textual.app import ComposeResult
 from textual.binding import Binding
+from textual.coordinate import Coordinate
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
+from tg500 import dumps, messages, model
+from tg500.undo import WriteSession
 from tg500ed.ui.legend import Legend
 
 __all__ = [
@@ -53,6 +63,13 @@ class EditorScreen(ModalScreen[None]):
         Binding("backspace", "close", "Back (close)", show=True),
         Binding("right_square_bracket", "next_page", "Next page", show=True),
         Binding("left_square_bracket", "prev_page", "Previous page", show=True),
+        Binding("plus", "bump_up", "+1", show=True),
+        Binding("equals", "bump_up", "+1", show=False),
+        Binding("minus", "bump_down", "-1", show=True),
+        Binding("enter", "commit", "Save", show=True),
+        Binding("r", "revert", "Revert", show=True),
+        Binding("u", "undo_edit", "Undo", show=True),
+        Binding("w", "arm_write", "Arm write", show=True),
     ]
 
     CSS = """
@@ -73,6 +90,8 @@ class EditorScreen(ModalScreen[None]):
         pages: Sequence[Any] | None = None,
         page_loader: Callable[[Any], Any] | None = None,
         page: Any = None,
+        target: tuple[str, int, int] | None = None,
+        title_suffix: str = "",
         **kwargs: Any,
     ) -> None:
         super().__init__()
@@ -85,6 +104,7 @@ class EditorScreen(ModalScreen[None]):
         self._record = record
         self._data = data
         self._title_override = title
+        self._title_suffix = str(title_suffix or "")
         self.gate = gate
         # The same shared WriteSession as the app; editors never write without
         # an armed gate, a backup, read-back and a kept undo inverse.
@@ -97,25 +117,33 @@ class EditorScreen(ModalScreen[None]):
                 self._page_index = self._pages.index(page)
             except ValueError:
                 self._page_index = 0
+        #: ``(fmt, mt, mn)`` of the stored record this page edits, or ``None``
+        #: for a viewer (import preview, effects map, demo without a unit).
+        self.target = target
+        self._baseline: bytes | None = None
+        self._edited: bytearray | None = None
+        self._dirty = False
+        self._seed_buffer()
 
     @property
     def title_text(self) -> str:
+        suffix = self._title_suffix
         if self._title_override is not None and not self._pages:
-            return str(self._title_override)
+            return str(self._title_override) + suffix
         sd = self.screen_data
         if sd is not None and hasattr(sd, "title"):
             try:
-                return str(sd.title)
+                return str(sd.title) + suffix
             except Exception:
                 pass
         if sd is not None and hasattr(sd, "name"):
             try:
-                return str(sd.name)
+                return str(sd.name) + suffix
             except Exception:
                 pass
         if self._title_override is not None:
-            return str(self._title_override)
-        return "Editor"
+            return str(self._title_override) + suffix
+        return "Editor" + suffix
 
     @property
     def title(self) -> str:
@@ -149,11 +177,199 @@ class EditorScreen(ModalScreen[None]):
         except Exception:
             return False
 
+    @property
+    def editable(self) -> bool:
+        """True when this page can change its stored record.
+
+        Editing the buffer needs only a target; committing additionally needs
+        the shared :class:`WriteSession`, checked again in ``action_commit``.
+        """
+        return self.target is not None
+
+    def _seed_buffer(self) -> None:
+        """Copy the record payload into the edit buffer (never into the unit)."""
+        if self.target is None:
+            return
+        sd = self.screen_data
+        raw = getattr(sd, "data", None) if sd is not None else None
+        if raw is None:
+            raw = self._data
+        if raw is None:
+            return
+        try:
+            self._baseline = bytes(raw)
+            self._edited = bytearray(raw)
+            self._dirty = False
+        except Exception:
+            self._baseline = None
+            self._edited = None
+
+    def _sync_data(self) -> None:
+        """Show the edit buffer (or read-back) on the holder."""
+        sd = self.screen_data
+        if sd is None or self._edited is None:
+            return
+        try:
+            sd.data = bytes(self._edited)
+        except Exception:
+            pass
+
+    def _status(self, text: str) -> None:
+        try:
+            self.query_one("#editor-status", Static).update(str(text))
+        except Exception:
+            pass
+
+    def _set_cell(self, row: int, value: Any) -> None:
+        try:
+            table = self.query_one("#editor-table", DataTable)
+            table.update_cell_at(Coordinate(row, 1), str(value), update_width=False)
+        except Exception:
+            pass
+
+    def _current_binding(self) -> tuple[int, Any] | None:
+        if not self.editable or self._edited is None:
+            return None
+        sd = self.screen_data
+        bindings = list(getattr(sd, "bindings_list", ()) or ())
+        if not bindings:
+            return None
+        try:
+            row = self.query_one("#editor-table", DataTable).cursor_row
+        except Exception:
+            return None
+        if not isinstance(row, int) or not 0 <= row < len(bindings):
+            return None
+        return row, bindings[row]
+
+    def _bump(self, delta: int) -> None:
+        current = self._current_binding()
+        if current is None:
+            if not self.editable:
+                self._status("this page is read-only; no write target")
+            return
+        row, binding = current
+        try:
+            low, high = model.scheme_range(binding.encoding, binding.param.bits)
+            value = int(binding.get(self._edited))
+            value = min(high, max(low, value + delta))
+            binding.set(self._edited, value)
+        except Exception as exc:
+            self._status(f"cannot change {binding.param.name}: {exc}")
+            return
+        self._dirty = True
+        self._sync_data()
+        self._set_cell(row, value)
+        self._status(
+            f"{binding.param.name} = {value} (unsaved; enter saves, r reverts)"
+        )
+
+    def action_bump_up(self) -> None:
+        self._bump(1)
+
+    def action_bump_down(self) -> None:
+        self._bump(-1)
+
+    def action_commit(self) -> None:
+        """``enter``: write the edited record through the shared session."""
+        if not self.editable or self.target is None:
+            self._status("this page is read-only; no write target")
+            return
+        if not self.armed:
+            self._status("write gate is not armed; press w to take a backup first")
+            return
+        session = self.session
+        if not isinstance(session, WriteSession):  # pragma: no cover - guarded above
+            self._status("no shared write session; nothing sent")
+            return
+        fmt, mt, mn = self.target
+        try:
+            record = dumps.parse_dump(
+                messages.bulk_dump(0, fmt, mt, mn, bytes(self._edited or b""))
+            )
+        except Exception as exc:
+            self._status(f"cannot build the record: {exc}; nothing sent")
+            return
+        try:
+            written = session.write(
+                record, action=f"edit {self.title_text} mt={mt} mn={mn}"
+            )
+        except Exception as exc:
+            explain = getattr(self.app, "_write_failure", None)
+            text = explain(exc) if callable(explain) else str(exc)
+            self._status(f"save failed: {text}; the previous record stays undoable")
+            return
+        self._edited = bytearray(written.data)
+        self._baseline = bytes(written.data)
+        self._dirty = False
+        self._sync_data()
+        self._fill_table()
+        self._status(
+            f"saved {self.title_text} mt={mt} mn={mn:03d}; read-back verified; "
+            "u undoes it"
+        )
+
+    def action_revert(self) -> None:
+        """``r``: drop unsaved edits, back to the record as opened/saved."""
+        if self.target is None:
+            self._status("this page is read-only")
+            return
+        if self._baseline is None:
+            self._status("nothing to revert to")
+            return
+        self._edited = bytearray(self._baseline)
+        self._dirty = False
+        self._sync_data()
+        self._fill_table()
+        self._status("reverted to the last read record")
+
+    def action_undo_edit(self) -> None:
+        """``u``: undo the most recent gated write through the shared log."""
+        session = self.session
+        if not isinstance(session, WriteSession):
+            self._status("undo: no shared write session")
+            return
+        try:
+            entry = session.undo()
+        except Exception as exc:
+            self._status(f"undo failed: {exc}")
+            return
+        if entry is None:
+            self._status("undo: nothing to undo")
+            return
+        self._edited = bytearray(entry.before.data)
+        self._baseline = bytes(entry.before.data)
+        self._dirty = False
+        self._sync_data()
+        self._fill_table()
+        self._status(f"undid {entry.action}; restored the previous record")
+
+    def action_arm_write(self) -> None:
+        """``w``: arm the app's shared gate (fresh full backup) in place."""
+        action = getattr(self.app, "action_arm_write", None)
+        if callable(action):
+            action()
+        self._status("write gate armed" if self.armed else "write gate is still locked")
+
     def compose(self) -> ComposeResult:
         yield Static(self.title_text, id="editor-title")
         yield DataTable(id="editor-table", cursor_type="row")
         yield Static("", id="editor-status")
-        hints = ("esc close", "q close", "⌫ close", "] page", "[ page")
+        hints: tuple[str, ...]
+        if self.target is not None:
+            hints = (
+                "esc close",
+                "⌫ close",
+                "+/- value",
+                "enter save",
+                "r revert",
+                "u undo",
+                "w arm",
+                "] page",
+                "[ page",
+            )
+        else:
+            hints = ("esc close", "q close", "⌫ close", "] page", "[ page")
         yield Legend(hints, cap=10)
 
     def on_mount(self) -> None:
@@ -163,6 +379,9 @@ class EditorScreen(ModalScreen[None]):
             table.add_column("Value")
         except Exception:
             pass
+        if self._edited is None:
+            self._seed_buffer()
+        self._sync_data()
         self._fill_table()
         pending = getattr(self, "_pending_status", "")
         if pending:
@@ -210,12 +429,20 @@ class EditorScreen(ModalScreen[None]):
         if not self._pages or self._page_loader is None:
             self._page_status("this page has no further pages")
             return
+        if self._dirty:
+            self._page_status("save (enter) or revert (r) before changing page")
+            return
         self._page_index = (self._page_index + delta) % len(self._pages)
         try:
             self.screen_data = self._page_loader(self._pages[self._page_index])
         except Exception as exc:
             self._page_status(f"page failed: {exc}")
             return
+        self._baseline = None
+        self._edited = None
+        if self.target is not None:
+            self._seed_buffer()
+        self._sync_data()
         self._fill_table()
         self._page_status(f"page {self._page_index + 1}/{len(self._pages)}")
 

@@ -1075,11 +1075,17 @@ class Tg500edApp(App):
         if title is None:
             title = str(getattr(bank, "kind", "Editor") or "Editor").title()
         pages = () if screen is not None else self._editor_pages_for(bank, page)
+        title_suffix = ""
+        if pages and _normalised_init_kind(kind) == banks.Kind.VOICE:
+            # The voice pages share the full parameter table, so say so rather
+            # than let a page title imply a filter that does not exist.
+            title_suffix = " (all voice parameters)"
         loader = None
         if pages:
             loader = lambda requested: self._editor_data_for(  # noqa: E731
                 bank, index, requested
             )
+        target = self._editor_write_target(bank, index, screen_data)
         return EditorScreen(
             screen_data,
             title=title,
@@ -1088,7 +1094,41 @@ class Tg500edApp(App):
             pages=pages,
             page_loader=loader,
             page=page,
+            target=target,
+            title_suffix=title_suffix,
         )
+
+    def _editor_write_target(  # noqa: PLR0911
+        self, bank: Any, index: int, screen_data: Any
+    ) -> tuple[str, int, int] | None:
+        """The stored record an editable page saves to, or ``None``.
+
+        A page is editable only when it carries binding rows and record bytes,
+        the bank has a direct memory type, is writable and not ROM, and the
+        index is inside the bank. Import previews and the effects map carry no
+        binding rows, so they stay viewers.
+        """
+        if not getattr(screen_data, "bindings_list", None):
+            return None
+        if getattr(screen_data, "data", None) is None:
+            return None
+        try:
+            profile_bank = _profile_bank_for(self.profile_obj, bank)
+        except Exception:
+            profile_bank = None
+        if profile_bank is None:
+            return None
+        kind = _normalised_init_kind(str(getattr(profile_bank, "kind", "") or ""))
+        fmt = _FMT_BY_KIND.get(kind)
+        if fmt not in dumps.FORMATS:
+            return None
+        if profile_bank.memory_type is None:
+            return None
+        if not profile_bank.writable or profile_bank.rom:
+            return None
+        if not 0 <= int(index) < profile_bank.count:
+            return None
+        return (fmt, profile_bank.memory_type, profile_bank.first + int(index))
 
     async def _forward_enter_to_modal(self, screen: Any) -> None:
         """Deliver the app's priority ``enter`` to the modal on top.
