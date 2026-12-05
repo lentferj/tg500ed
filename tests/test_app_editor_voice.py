@@ -32,7 +32,7 @@ async def test_voice_editor_common_page() -> None:
         await pilot.pause()
         slots.move_cursor(row=0)
         await pilot.pause()
-        await pilot.press("enter")
+        await pilot.press("p")
         await pilot.pause()
         assert isinstance(app.screen, EditorScreen)
         assert isinstance(app.screen.screen_data, VoiceCommonScreen)

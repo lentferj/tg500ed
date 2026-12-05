@@ -67,7 +67,7 @@ was restored byte-identically.
 | Favourites persistence | SQLite | SQLite + content-addressed memory | SQLite (vinsynlib) | none |
 | Ratings 0–5 / tags / notes | yes | yes | yes | none |
 | Favourite / rating / category filters | yes | rating only | view cycle + rating + category | none |
-| Catalog vs live marking | `src` column | `*` marker | `≠` marker (with `*` for favourites) | none |
+| Catalog vs live marking | `src` column | `*` marker | `≠` marker (with `♥` for favourites) | none |
 | Reread names / rebuild catalog | `R` documented but **unbound** | none by design | `r` reload (banks + live names) | none |
 
 ### 2.3 Editing
@@ -141,8 +141,8 @@ dumps are protected by a setup switch.
 
 | Area | ensqsqed | nanosyned | tg500ed |
 |---|---|---|---|
-| Browser panes | bank/slot, src/PC columns | bank/slot, PC/LSB/MSB columns, MIXES | bank/slot, marker column |
-| Enter | select on unit | select on unit (+mode) | select on unit, then editor |
+| Browser panes | bank/slot, src/PC columns | bank/slot, PC/LSB/MSB columns, MIXES | bank/slot, marker + PC/LSB/MSB columns |
+| Enter | select on unit | select on unit (+mode) | select on unit only; `p` opens the editor |
 | Channel | `[`/`]`/`c` | `[`/`]`/`c` | `[`/`]`/`c` |
 | Search | `/` fields | `/` fields | `/` live filter, `S` fields |
 | Favourites | `f`, `v`, `*`, `t`, `n` | `f`, `F`, `*`, `t`, `n` | `f`, `v`/`F`, `*`, `t`, `n` |

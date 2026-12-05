@@ -1427,3 +1427,14 @@ use the ladder, fix the test, or record the gap.
   and AEG/PEG titles are corrected. Removed the "(all voice parameters)"
   suffix. Tests: new `tests/test_voice_pages.py` (coverage, disjointness,
   sentinels) plus updated editor/count tests; gate green.
+- 2026-12-05 — browser selection semantics and columns. `Enter` on a slot now
+  only sends the unit selection (Bank Select CC0/CC32 then Program Change) and
+  no longer opens an editor; `p` opens the focused slot's editor page(s).
+  The slot pane gained `PC`, `LSB` (CC32) and `MSB` (CC0) columns from
+  `banks.selection()`, showing `-` for non-selectable banks (multi, setup, ROM
+  without a table); demo banks now carry their real keys so the columns work in
+  demo too. The favourite marker is `♥` (matching the siblings and vinsynlib's
+  library screen; vinsynlib does not export a constant) and still combines with
+  `≠` for printed/live disagreements. Tests: slot-column coverage for voice,
+  drum and setup, Enter-sends-but-does-not-open, `p` opens; editor tests updated
+  to use `p`; gate green (1508 passed, 1 skipped).

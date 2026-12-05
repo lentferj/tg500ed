@@ -28,7 +28,8 @@ HELP_TEXT = """tg500ed keys
 
   arrows / j k   move
   tab / h l      switch pane
-  enter          open the editor / select on the unit
+  enter          select the focused slot on the unit (CC0/CC32/PC)
+  p              open the focused slot's editor (voice/performance/multi/drum/setup)
   [ ] / c        MIDI channel down / up / picker (1-16)
   r              reload banks and live names
   ctrl+s         scan MIDI ports and reconnect to the unit

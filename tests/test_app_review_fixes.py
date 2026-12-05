@@ -261,10 +261,10 @@ async def test_browser_keys_are_ignored_inside_a_modal(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_live_select_sends_first_then_opens_editor(
+async def test_live_select_sends_selection_and_p_opens_the_editor(
     live_app: Tg500edApp,
 ) -> None:
-    """Bank Select/PC is sent before the editor covers the status line."""
+    """Enter selects on the unit only; `p` opens the focused slot's editor."""
     from tg500ed.screens.editor import EditorScreen
 
     async with live_app.run_test() as pilot:
@@ -277,7 +277,7 @@ async def test_live_select_sends_first_then_opens_editor(
         await pilot.press("enter")
         await pilot.pause()
         await pilot.pause()
-        assert isinstance(live_app.screen, EditorScreen)
+        assert not isinstance(live_app.screen, EditorScreen)
         bridge = FakeBridge.instances[-1]
         assert bridge.sent == [
             bytes([0xB0, 0, 0]),
@@ -285,7 +285,10 @@ async def test_live_select_sends_first_then_opens_editor(
             bytes([0xC0, 0]),
         ]
         assert "selected" in str(live_app.query_one("#status").render())
-        assert "selected" in str(live_app.screen.query_one("#editor-status").render())
+
+        await pilot.press("p")
+        await pilot.pause()
+        assert isinstance(live_app.screen, EditorScreen)
 
 
 @pytest.mark.asyncio

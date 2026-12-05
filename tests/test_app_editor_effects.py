@@ -106,6 +106,6 @@ async def test_effects_editor_no_port_opened() -> None:
         slots.focus()
         slots.move_cursor(row=0)  # type: ignore[attr-defined]
         await pilot.pause()
-        await pilot.press("enter")
+        await pilot.press("p")
         await pilot.pause()
         assert isinstance(app.screen, EditorScreen)

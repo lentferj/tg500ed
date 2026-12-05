@@ -27,8 +27,7 @@ async def test_marker_shows_a_printed_live_disagreement() -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         bank = app.banks[0]
-        # Demo banks have no key; the fallback bank id is the bank name.
-        _use_catalog(app, {(bank.name, 0): "Printed Voice 1"})
+        _use_catalog(app, {(app._favourite_bank_id(bank), 0): "Printed Voice 1"})
         app._populate_slots()
         table = app.query_one("#slot-table", DataTable)
         assert table.get_cell_at(Coordinate(0, 1)) == "≠"
@@ -40,7 +39,7 @@ async def test_marker_is_quiet_when_names_agree() -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         bank = app.banks[0]
-        _use_catalog(app, {(bank.name, 0): "Demo Voice 1"})
+        _use_catalog(app, {(app._favourite_bank_id(bank), 0): "Demo Voice 1"})
         app._populate_slots()
         table = app.query_one("#slot-table", DataTable)
         assert table.get_cell_at(Coordinate(0, 1)) == ""
@@ -52,9 +51,9 @@ async def test_favourite_and_disagreement_combine() -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         bank = app.banks[0]
-        _use_catalog(app, {(bank.name, 0): "Printed Voice 1"})
+        _use_catalog(app, {(app._favourite_bank_id(bank), 0): "Printed Voice 1"})
         bank_id = app._favourite_bank_id(bank)
         app.favourites.toggle(bank_id, 0, name=bank.slots[0].name)
         app._populate_slots()
         table = app.query_one("#slot-table", DataTable)
-        assert table.get_cell_at(Coordinate(0, 1)) == "*≠"
+        assert table.get_cell_at(Coordinate(0, 1)) == "♥≠"

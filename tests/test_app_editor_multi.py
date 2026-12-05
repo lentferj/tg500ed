@@ -70,7 +70,7 @@ async def test_multi_editor_no_port_opened() -> None:
         await pilot.pause()
         slots.move_cursor(row=0)
         await pilot.pause()
-        await pilot.press("enter")
+        await pilot.press("p")
         await pilot.pause()
         assert isinstance(app.screen, EditorScreen)
         await pilot.press("escape")

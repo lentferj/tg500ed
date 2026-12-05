@@ -130,6 +130,11 @@ _FMT_BY_KIND: dict[str, str] = {
 FAVOURITES_APP_NAME = "tg500ed"
 
 #: View cycle for the slot pane, in order; ``v``/``F`` steps through it.
+#: Browser marker for a favourite; the siblings and vinsynlib's library screen
+#: all draw U+2665.  vinsynlib does not export it, so the glyph is defined here
+#: once rather than repeated.
+FAVOURITE_MARKER = "♥"
+
 VIEW_ALL = "all"
 VIEW_FAVS = "favs"
 VIEW_NON_FAVS = "non-favs"
@@ -164,16 +169,16 @@ def _demo_banks() -> list[_Bank]:
     """Invented demo data; no real Yamaha names."""
     banks: list[_Bank] = []
     specs = [
-        ("Int1 voices", "voice"),
-        ("Int2 voices", "voice"),
-        ("Int1 performances", "performance"),
-        ("Multi", "multi"),
-        ("Drum", "drum kit"),
-        ("Setup", "setup"),
+        ("Int1 voices", "voice", "int1-voices"),
+        ("Int2 voices", "voice", "int2-voices"),
+        ("Int1 performances", "performance", "int1-performances"),
+        ("Multi", "multi", "multi"),
+        ("Drum", "drum kit", "int1-drum"),
+        ("Setup", "setup", "setup"),
     ]
-    for bank_name, kind in specs:
+    for bank_name, kind, key in specs:
         slots = [_Slot(name=f"Demo {kind.title()} {i + 1}") for i in range(4)]
-        banks.append(_Bank(name=bank_name, kind=kind, slots=slots))
+        banks.append(_Bank(name=bank_name, kind=kind, key=key, slots=slots))
     return banks
 
 
@@ -376,6 +381,7 @@ class Tg500edApp(App):
         Binding("j", "cursor_down", "Move down", priority=True),
         Binding("k", "cursor_up", "Move up", priority=True),
         Binding("enter", "select", "Select", priority=True),
+        Binding("p", "open_editor", "Editor"),
         Binding("left_square_bracket", "channel_down", "Channel -"),
         Binding("right_square_bracket", "channel_up", "Channel +"),
         Binding("c", "pick_channel", "Set channel"),
@@ -532,6 +538,9 @@ class Tg500edApp(App):
         slot_table = self.query_one("#slot-table", DataTable)
         slot_table.add_column("Name")
         slot_table.add_column("Marker")
+        slot_table.add_column("PC")
+        slot_table.add_column("LSB")
+        slot_table.add_column("MSB")
         self._populate_banks()
         self._populate_slots()
         self._update_detail()
@@ -758,7 +767,7 @@ class Tg500edApp(App):
         for slot in self._filtered_slots():
             markers: list[str] = []
             if slot.favourite:
-                markers.append("*")
+                markers.append(FAVOURITE_MARKER)
             if bank is not None:
                 number = self._slot_number(bank, slot)
                 printed = self._printed_name(bank_id, number, slot)
@@ -767,7 +776,27 @@ class Tg500edApp(App):
                     # disagree; search already matches both.
                     markers.append("≠")
             marker = "".join(markers) or slot.marker
-            table.add_row(_literal(slot.name), _literal(marker))
+            program = lsb = msb = "-"
+            if bank is not None:
+                try:
+                    selection = banks.selection(
+                        self.profile_obj,
+                        str(getattr(bank, "key", "") or ""),
+                        self._slot_number(bank, slot),
+                    )
+                except (KeyError, ValueError):
+                    pass
+                else:
+                    program = str(selection.program)
+                    lsb = str(selection.cc32)
+                    msb = str(selection.cc0)
+            table.add_row(
+                _literal(slot.name),
+                _literal(marker),
+                _literal(program),
+                _literal(lsb),
+                _literal(msb),
+            )
 
     def _update_detail(self) -> None:
         if not self.banks:
@@ -1414,7 +1443,7 @@ class Tg500edApp(App):
             f"program {selection.program}) bytes {messages}"
         )
 
-    async def action_select(self) -> None:  # noqa: PLR0911
+    async def action_select(self) -> None:
         # In the dedupe modal, `enter` keeps the group's best rather than
         # selecting a slot; the app's priority `enter` would otherwise shadow
         # the modal's own binding.
@@ -1447,29 +1476,31 @@ class Tg500edApp(App):
         slot = filtered[row]
         index = self._slot_number(bank, slot)
         self._update_detail_for_cursor(row)
-        # Select on the unit first so the channel/CC/program result exists
-        # before the editor covers the status line; the same message is
-        # then surfaced on the editor's own status line.
+        # Enter is the select action only (manual 2.2): send Bank Select
+        # CC0/CC32 then Program Change.  Opening a page is `p`, so browsing
+        # never puts a modal over the browser by surprise.
         status = self._send_selection(bank, index)
         if status is None:
-            self.push_screen(self._editor_screen_for(bank, index))
             self._set_status("demo mode (no MIDI port opened)")
             return
-        if status.startswith("cannot select"):
-            self.push_screen(self._editor_screen_for(bank, index))
-            self._set_status(status)
-            return
-        screen = self._editor_screen_for(bank, index)
-        try:
-            screen._pending_status = status  # type: ignore[attr-defined]
-        except Exception:
-            pass
-        self.push_screen(screen)
         self._set_status(status)
-        try:
-            screen._page_status(status)  # type: ignore[attr-defined]
-        except Exception:
-            pass
+
+    def action_open_editor(self) -> None:
+        """``p``: open the focused slot's editor page(s) without selecting it."""
+        if self.screen is not self.screen_stack[0]:
+            raise SkipAction
+        if not self.banks:
+            self._set_status("editor: no bank loaded")
+            return
+        slots = self.query_one("#slot-table", DataTable)
+        row = slots.cursor_row
+        filtered = self._filtered_slots()
+        if not filtered or not isinstance(row, int) or not (0 <= row < len(filtered)):
+            self._set_status("editor: no slot selected")
+            return
+        bank = self.banks[self.current_bank_index]
+        index = self._slot_number(bank, filtered[row])
+        self.push_screen(self._editor_screen_for(bank, index))
 
     def action_effects(self) -> None:
         """``x``: open the effects editor for the focused slot.

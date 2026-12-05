@@ -75,6 +75,10 @@ async def test_select_sends_exact_bytes(tmp_path: Path) -> None:
             bytes([0xB2, 32, 0]),
             bytes([0xC2, 5]),
         ]
+        # Enter selects only; the editor is a separate key (p).
+        from tg500ed.screens.editor import EditorScreen
+
+        assert not isinstance(app.screen, EditorScreen)
         assert "CC0 0, CC32 0, program 5" in str(
             app.query_one("#status", Static).content
         )

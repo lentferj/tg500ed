@@ -18,7 +18,8 @@ this file mirrors the application shell, not every modal.
 | Up | cursor_up | Move up |
 | j | cursor_down | Move down |
 | k | cursor_up | Move up |
-| Enter | select | Select / open editor |
+| Enter | select | Select on the unit (Bank Select + PC) |
+| p | open_editor | Open the focused slot's editor |
 | [ | channel_down | Channel - |
 | ] | channel_up | Channel + |
 | c | pick_channel | Set channel |
@@ -54,7 +55,7 @@ this file mirrors the application shell, not every modal.
 
 The browser restores bank, slot, view, rating and category filters from
 `config.toml` on launch (the launcher always names the path). The marker
-column shows `*` for a favourite and `≠` when the printed catalog name differs
+column shows `♥` for a favourite and `≠` when the printed catalog name differs
 from the live name read from the unit.
 
 Inside the editor / import preview, `[` and `]` step editor pages (voice osc/pitch/LFO/…,
