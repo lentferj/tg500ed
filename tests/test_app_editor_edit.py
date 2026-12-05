@@ -333,6 +333,7 @@ async def test_effects_page_edits_a_measured_parameter(
         app.push_screen(screen)
         await pilot.pause()
         assert screen.target is not None
+        assert "all voice parameters" not in screen.title_text
         field = screen.screen_data.bindings_list[0]
         before = int(field.get(screen._edited))
         await pilot.press("plus")

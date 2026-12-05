@@ -1080,7 +1080,8 @@ class Tg500edApp(App):
             title = str(getattr(bank, "kind", "Editor") or "Editor").title()
         pages = () if screen is not None else self._editor_pages_for(bank, page)
         title_suffix = ""
-        if pages and _normalised_init_kind(kind) == banks.Kind.VOICE:
+        is_effects = "effect" in page_name or "fx" in page_name or page_name in ("x",)
+        if pages and not is_effects and _normalised_init_kind(kind) == banks.Kind.VOICE:
             # The voice pages share the full parameter table, so say so rather
             # than let a page title imply a filter that does not exist.
             title_suffix = " (all voice parameters)"
