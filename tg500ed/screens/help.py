@@ -96,6 +96,7 @@ HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ),
             ("r", "revert unsaved changes"),
             ("u", "undo the last save"),
+            ("n", "rename the record (8 characters)"),
             ("w", "arm the write gate (full backup)"),
             (
                 "[ ]",

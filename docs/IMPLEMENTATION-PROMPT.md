@@ -1455,3 +1455,14 @@ use the ladder, fix the test, or record the gap.
   `ctrl+f` so `S` is scan; export slot moved to `ctrl+e` so `e` is the editor
   and `E` stays bank export. Help/KEY-MAP and the parity matrix updated; tests
   pin primary and alias keys.
+- 2026-12-05 — architecture audit and record names. Verified model coverage
+  against the manual: a TG500 voice is one AWM element (1-1 Wave Select,
+  p.97; A/B tone generator unit determined by the wave), while a performance
+  layers up to four voices (p.263) and a multi holds 16 parts. Binding tables
+  cover voice 129, performance 165 (common + 4 layers), multi 264 (common +
+  16 parts), drum 714 (common + 49 key blocks), setup 32; all are reachable
+  from their editor page lists. The missing architectural piece was the
+  record name: bulk bytes 73..80 were read but not editable. Editor pages now
+  bind `n` to rename the focused record (same field on voice, performance,
+  multi and drum), saved through the normal gated WriteSession with read-back
+  and undo. Help/KEY-MAP updated; new test covers rename + save + undo.

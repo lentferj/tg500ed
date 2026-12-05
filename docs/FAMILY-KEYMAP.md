@@ -53,8 +53,9 @@ agree where the function exists:
 | Multi / mix | `m` | `e` (Mix mode) | `p` on the multi bank |
 | Global / setup | — | `g` | `g` |
 
-`e` and `p` both open the editor in tg500ed so users of either sibling hit a
-familiar key. Export moved off `e` to `ctrl+e` because `e` is the editor key in
+Inside the editor, `n` renames the record, matching the siblings' rename
+actions. `e` and `p` both open the editor in tg500ed so users of either sibling
+hit a familiar key. Export moved off `e` to `ctrl+e` because `e` is the editor key in
 nanosyned; `E` still exports the bank (nanosyned's `E` is a bulk export).
 
 ## 3. Intentional differences

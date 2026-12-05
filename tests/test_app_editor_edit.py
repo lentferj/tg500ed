@@ -349,3 +349,36 @@ async def test_effects_page_edits_a_measured_parameter(
         written = device.writes[0]
         assert written.data != bytes(data)
         assert "read-back verified" in str(screen.query_one("#editor-status").render())
+
+
+@pytest.mark.asyncio
+async def test_name_is_editable_and_saved_with_the_record(
+    app: app_module.Tg500edApp,
+) -> None:
+    from vinsynlib.ui.prompt import PromptScreen
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        device = await _wait_device(app, pilot)
+        app.action_arm_write()
+        screen = await _open_voice(app, pilot)
+        original = screen.current_name
+        await pilot.press("n")
+        await pilot.pause()
+        assert isinstance(app.screen, PromptScreen)
+        prompt_input = app.screen.query_one("Input")
+        prompt_input.value = "NEWNAME"  # type: ignore[attr-defined]
+        await pilot.press("enter")
+        await pilot.pause()
+        assert screen._dirty
+        assert screen.current_name == "NEWNAME"
+
+        await pilot.press("enter")
+        await pilot.pause()
+        written = device.writes[-1]
+        assert dumps.decode_name(bytes(written.data[dumps.NAME_SLICE])) == "NEWNAME"
+        assert "read-back verified" in str(screen.query_one("#editor-status").render())
+
+        await pilot.press("u")
+        await pilot.pause()
+        assert screen.current_name == original

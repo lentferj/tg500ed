@@ -73,7 +73,8 @@ Stored-record editors (voice, performance, multi, drum, setup) are editable
 when the slot is a writable internal record: `+`/`-` change the focused
 parameter, `Enter` saves the whole record through the armed gate (fresh
 backup, `WriteSession` read-back, undo inverse), `r` reverts unsaved changes,
-`u` undoes the last save, and `w` arms the gate. The effects page edits the
+`u` undoes the last save, `n` renames the record (8 characters, saved with the
+rest), and `w` arms the gate. The effects page edits the
 current effect type's measured parameters when the map knows them, and lists
 the measured types (or refuses) otherwise.
 

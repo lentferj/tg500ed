@@ -70,6 +70,7 @@ class EditorScreen(ModalScreen[None]):
         Binding("r", "revert", "Revert", show=True),
         Binding("u", "undo_edit", "Undo", show=True),
         Binding("w", "arm_write", "Arm write", show=True),
+        Binding("n", "edit_name", "Name", show=True),
     ]
 
     CSS = """
@@ -350,6 +351,43 @@ class EditorScreen(ModalScreen[None]):
             action()
         self._status("write gate armed" if self.armed else "write gate is still locked")
 
+    @property
+    def current_name(self) -> str:
+        """The record's eight-character name, decoded from the edit buffer."""
+        if self._edited is None:
+            return ""
+        try:
+            return dumps.decode_name(bytes(self._edited[dumps.NAME_SLICE]))
+        except Exception:
+            return ""
+
+    def action_edit_name(self) -> None:
+        """``n``: rename the record (bulk bytes 73..80), then save with enter."""
+        buffer = self._edited
+        if self.target is None or buffer is None:
+            self._status("this page is read-only; no record name")
+            return
+        from vinsynlib.ui.prompt import PromptScreen
+
+        def apply(value: str | None) -> None:
+            if value is None:
+                return
+            name = str(value)[: dumps.NAME_LENGTH]
+            try:
+                encoded = dumps.encode_name(name)
+            except ValueError as exc:
+                self._status(f"name refused: {exc}")
+                return
+            buffer[dumps.NAME_SLICE] = encoded
+            self._dirty = True
+            self._sync_data()
+            self._status(f"name = {name!r} (unsaved; enter saves, r reverts)")
+
+        self.app.push_screen(
+            PromptScreen("Name (up to 8 characters):", self.current_name),
+            apply,
+        )
+
     def compose(self) -> ComposeResult:
         yield Static(self.title_text, id="editor-title")
         yield DataTable(id="editor-table", cursor_type="row")
@@ -364,6 +402,7 @@ class EditorScreen(ModalScreen[None]):
                 "r revert",
                 "u undo",
                 "w arm",
+                "n name",
                 "] page",
                 "[ page",
             )
