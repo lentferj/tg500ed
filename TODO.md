@@ -8,13 +8,13 @@ The full plan is `docs/IMPLEMENTATION-PROMPT.md`.
 
 ## Out of scope for v1
 
-- **Sample dump and wave editing.** The TG500 can send and receive sample
-  data in bulk. v1 reads enough of the documentation to write the protocol
-  notes, and implements none of it: no sample dump, no wave view, no wave
-  edit. Doing it properly needs its own record codec, a memory budget and a
-  hardware card that is not in this run.
-- **Sample import and export.** No `.wav`/`.syx` sample conversion, no
-  sample bank import, no export. Same reason as above.
+- **Sample RAM, wave memory and SY85 `.G01` images — parked, see
+  [docs/SAMPLE-RAM-TODO.md](docs/SAMPLE-RAM-TODO.md).** The TG500 side is
+  understood (SDS dump request/transmit, 1 MB battery-backed SYEMB06 wave RAM,
+  Wave Edit data not dumpable). The blocker is reading the SY85 `.G01`
+  floppy-disk images that carry the user’s sound sets, so the phases
+  (disk-image reader → SDS core → sample-info → backup → send → annotations)
+  wait for that. No sample code is in v1.
 - **Sequencer editing.** The SY85 profile carries sequencer and rhythm
   data; the TG500 does not have a sequencer in the sense the SY85 does.
   Neither is decoded or driven by v1. The SY85 manuals are read for the
