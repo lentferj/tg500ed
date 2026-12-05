@@ -24,7 +24,7 @@ the function, so the key is free.
 | Tags / note | `t` / `n` | `t` / `n` | `t` / `n` |
 | Rating filter | `V` | `V` | `V` |
 | Search | `/` | `/` | `/` |
-| Scan ports | `S` | `S` | `S` (and `ctrl+s`) |
+| Scan device names | `S` (ROM/card/drums) | `S` (User bank) | `S` (preset banks; second press stops) |
 | Read names / reload | `r` | `r` | `r` |
 | Write gate | `w` | `w` | `w` |
 | Undo / undo all | `z` / `Z` | `z` / `Z` | `z` / `Z` (and `u` / `U`) |
@@ -65,6 +65,7 @@ nanosyned; `E` still exports the bank (nanosyned's `E` is a bulk export).
 | Mode select | `M` in ensqsqed/nanosyned | The TG500 has no Program/Mix mode switch, so `M` stays free. |
 | Copy mix | `C` in nanosyned | `C` is the category filter in ensqsqed and tg500ed; the TG500 multi is one record, so mix copy is not mirrored (open task). |
 | Export slot | `ctrl+e` | Keeps `e` = editor (nanosyned) and `E` = bank export. |
+| Port sweep | `ctrl+s` (local) | The siblings use `S` for scanning names; tg500ed moved its port sweep off the family key. |
 | Search fields | `ctrl+f` | The siblings' search dialogs carry their fields inline; tg500ed adds a field picker without taking `S` (scan) or `/` (search). |
 | Send file / store | `s` / `o` | The siblings send from the library screen (`i`); the TG500 browser has direct file send and edit-buffer store. |
 | Auto-load | `a` | nanosyned has it; ensqsqed does not. tg500ed matches nanosyned. |

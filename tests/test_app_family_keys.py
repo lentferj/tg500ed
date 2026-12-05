@@ -37,7 +37,7 @@ def app(monkeypatch: pytest.MonkeyPatch, tmp_path) -> app_module.Tg500edApp:
     [
         ("z", "action_undo"),
         ("Z", "action_undo_all"),
-        ("S", "action_scan"),
+        ("S", "action_preset_scan"),
         ("ctrl+f", "action_search_fields"),
         ("g", "action_open_global"),
         ("i", "action_device_info"),

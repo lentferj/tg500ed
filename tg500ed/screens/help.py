@@ -39,7 +39,8 @@ HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("p / e", "open the focused slot's editor"),
             ("[ ] / c", "MIDI channel down / up / picker (1-16)"),
             ("r", "reload banks and live names"),
-            ("S", "scan MIDI ports and reconnect to the unit"),
+            ("S", "read preset bank names (second press stops)"),
+            ("ctrl+shift+p", "re-read preset names and refresh the cache"),
             ("x", "effects editor (measured map or refusal)"),
             ("/", "search (printed/live name, tags, notes)"),
             ("f", "favourite (persisted)"),
@@ -53,6 +54,7 @@ HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("V", "rating filter"),
             ("C", "category filter (bank kind)"),
             ("ctrl+f", "search fields (printed / live / tags / note)"),
+            ("ctrl+s", "scan MIDI ports and reconnect to the unit"),
             (
                 "a",
                 "auto-load: select the focused slot on the unit (persisted)",

@@ -47,6 +47,7 @@ from tg500 import (
     messages,
     model,
     params,
+    presetnames,
 )
 from tg500.bridge import Bridge, ReadBackMismatch, RtMidiTransport, WriteRefused
 from tg500.undo import SessionGate, UndoError, WriteSession
@@ -442,7 +443,7 @@ class Tg500edApp(App):
         Binding("C", "pick_categories", "Categories"),
         Binding("ctrl+f", "search_fields", "Search fields"),
         Binding("a", "toggle_auto_load", "Auto-load"),
-        Binding("S", "scan", "Scan ports"),
+        Binding("S", "preset_scan", "Read preset names"),
         Binding("z", "undo", "Undo"),
         Binding("u", "undo", "Undo", show=False),
         Binding("Z", "undo_all", "Undo all"),
@@ -450,6 +451,13 @@ class Tg500edApp(App):
         Binding("w", "arm_write", "Arm write"),
         Binding("N", "init", "Init record"),
         Binding("ctrl+o", "remote", "Remote panel"),
+        Binding("ctrl+p", "preset_scan", "Read preset names", show=False),
+        Binding(
+            "ctrl+shift+p",
+            "preset_rescan",
+            "Re-read preset names",
+            show=False,
+        ),
         Binding("b", "backup", "Backup"),
         Binding("B", "backup", "Backup", show=False),
         Binding("R", "restore", "Restore"),
@@ -480,6 +488,8 @@ class Tg500edApp(App):
         favorites_path: str | None = None,
         favorites: Favorites | None = None,
         library_path: str | None = None,
+        preset_names_path: str | None = None,
+        offer_preset_scan: bool = False,
     ) -> None:
         super().__init__()
         self.port = port
@@ -493,6 +503,12 @@ class Tg500edApp(App):
         #: launcher does; unit tests and embedders usually do not, so they
         #: cannot rewrite somebody's local config.toml by moving a cursor).
         self._persist_ui = config_path is not None
+        #: ROM/preset names cache (one-time read; preset banks never change).
+        self._preset_names_path = preset_names_path
+        self._offer_preset_scan_enabled = offer_preset_scan
+        self._preset_offer_shown = False
+        self._preset_scan_running = False
+        self._preset_scan_cancel = False
         self.channel = 0
         remembered = config.load_channel(self._config_path)
         if remembered is not None:
@@ -513,6 +529,7 @@ class Tg500edApp(App):
         self.banks: list[_Bank] = (
             _demo_banks() if self.demo or not port else cached_banks(self.profile_obj)
         )
+        self._apply_preset_cache()
         self._apply_printed_names()
         self.current_bank_index = 0
         # True while the bank table is being rebuilt: the row-0 highlight a
@@ -640,12 +657,14 @@ class Tg500edApp(App):
     def _show_loaded_banks(self, loaded: list[_Bank], status: str) -> None:
         cache_bank_names(loaded)
         self.banks = loaded
+        self._apply_preset_cache(loaded)
         self._apply_printed_names(loaded)
         self.current_bank_index = min(self.current_bank_index, len(loaded) - 1)
         self._populate_banks()
         self._populate_slots()
         self._update_detail()
         self._set_status(status)
+        self._offer_preset_scan_soon()
         if self.banks:
             self._maybe_load_bank_names(self.banks[self.current_bank_index])
 
@@ -1154,6 +1173,224 @@ class Tg500edApp(App):
         except Exception as exc:  # pragma: no cover - worker failure
             self._set_status(f"reconnect failed: {exc}")
 
+    def _apply_preset_cache(self, loaded: list[_Bank] | None = None) -> None:
+        """Apply cached ROM names, so a one-time read is not repeated."""
+        try:
+            cached = presetnames.load(self.profile_obj.name, self._preset_names_path)
+        except Exception:
+            return
+        if not cached:
+            return
+        for bank in self.banks if loaded is None else loaded:
+            key = str(getattr(bank, "key", "") or "")
+            if not key.startswith("pre") or not bank.slots:
+                continue
+            known = 0
+            for index, slot in enumerate(bank.slots):
+                name = cached.get(f"{key}:{index:03d}")
+                if name:
+                    slot.name = name
+                    known += 1
+            if known == len(bank.slots):
+                bank.loaded = True
+
+    def _preset_names_missing(self) -> bool:
+        """Whether a preset bank still has no names from cache or catalog."""
+        for bank in self.banks:
+            key = str(getattr(bank, "key", "") or "")
+            if not key.startswith("pre") or bank.loaded or not bank.slots:
+                continue
+            try:
+                profile_bank = banks.bank(self.profile_obj, key)
+            except KeyError:
+                continue
+            if profile_bank.kind == banks.Kind.DRUM:
+                continue  # drum edit buffers do not answer; catalog only
+            bank_id = self._favourite_bank_id(bank)
+            if not self._printed_name(bank_id, 0, bank.slots[0]):
+                return True
+        return False
+
+    def _offer_preset_scan_soon(self) -> None:
+        """Ask once, shortly after the browser is usable, whether to read ROM."""
+        if (
+            not self._offer_preset_scan_enabled
+            or self.demo
+            or not self.port
+            or self._preset_offer_shown
+        ):
+            return
+        try:
+            self.set_timer(0.3, self._offer_preset_scan)
+        except Exception:
+            pass
+
+    def _offer_preset_scan(self) -> None:
+        if self._preset_offer_shown or not self._preset_names_missing():
+            return
+        self._preset_offer_shown = True
+
+        def answer(ok: bool | None) -> None:
+            if ok:
+                self._start_preset_scan()
+            else:
+                self._set_status(
+                    "preset names not read; focus a preset bank or press ctrl+p"
+                )
+
+        self.push_screen(
+            ConfirmScreen(
+                "The preset (ROM) banks have no names yet.\n\n"
+                "Read all preset banks from the unit now? This is a one-time "
+                "read: ROM never changes, and the names are cached. The "
+                "unit's current program moves while the scan runs.",
+                confirm="Read now",
+                cancel="Later",
+            ),
+            answer,  # type: ignore[arg-type]
+        )
+
+    def action_preset_scan(self) -> None:
+        """``S``: read the preset banks' names; a second press stops the scan."""
+        if self.screen is not self.screen_stack[0]:
+            raise SkipAction
+        if self._preset_scan_running:
+            self._preset_scan_cancel = True
+            self._set_status("preset scan: stopping after the current slot ...")
+            return
+        self._start_preset_scan(force=False)
+
+    def action_preset_rescan(self) -> None:
+        """``ctrl+shift+p``: read every preset bank again and refresh the cache."""
+        if self.screen is not self.screen_stack[0]:
+            raise SkipAction
+        if self._preset_scan_running:
+            self._preset_scan_cancel = True
+            return
+        self._start_preset_scan(force=True)
+
+    def _start_preset_scan(self, *, force: bool = False) -> None:
+        if self.demo or not self.port:
+            self._set_status("preset names: no real MIDI port")
+            return
+        if self._preset_scan_running:
+            self._set_status("preset scan already running")
+            return
+        keys: list[str] = []
+        for bank in self.banks:
+            key = str(getattr(bank, "key", "") or "")
+            if not key.startswith("pre") or (not force and bank.loaded):
+                continue
+            try:
+                profile_bank = banks.bank(self.profile_obj, key)
+            except KeyError:
+                continue
+            if profile_bank.kind == banks.Kind.DRUM:
+                continue  # no edit-buffer reply for drum kits
+            keys.append(key)
+        if not keys:
+            self._set_status(
+                "preset names are already cached (drum kits come from the catalog)"
+            )
+            return
+        self._preset_scan_running = True
+        self._preset_scan_cancel = False
+        self._set_status(f"reading {len(keys)} preset bank(s) from the unit ...")
+        self._preset_scan_worker(keys)
+
+    @work(thread=True)
+    def _preset_scan_worker(self, keys: list[str]) -> None:  # noqa: C901
+        collected: dict[str, str] = {}
+        failures = 0
+        total = 0
+        try:
+            total = sum(banks.bank(self.profile_obj, key).count for key in keys)
+        except KeyError:
+            self.call_from_thread(self._preset_scan_done, {}, 0, 0, False, keys)
+            return
+        done = 0
+        device = self.device
+        if device is None:
+            self.call_from_thread(self._preset_scan_done, {}, 0, total, False, keys)
+            return
+        for key in keys:
+            try:
+                profile_bank = banks.bank(self.profile_obj, key)
+            except KeyError:
+                continue
+            for index in range(profile_bank.count):
+                if self._preset_scan_cancel:
+                    break
+                try:
+                    selection = banks.selection(self.profile_obj, key, index)
+                    for message in selection.messages(self.channel):
+                        device.send(bytes(message))
+                    record = device.read_record(profile_bank.format, 127, 0)
+                    collected[f"{key}:{index:03d}"] = record.name
+                except Exception:
+                    failures += 1
+                done += 1
+                if done % 8 == 0:
+                    self.call_from_thread(self._preset_progress, done, total, key)
+        cancelled = self._preset_scan_cancel
+        if collected:
+            try:
+                presetnames.save(
+                    self.profile_obj.name,
+                    collected,
+                    self._preset_names_path,
+                )
+            except Exception:
+                failures += 1
+        self.call_from_thread(
+            self._preset_scan_done, collected, failures, total, cancelled, keys
+        )
+
+    def _preset_progress(self, done: int, total: int, key: str) -> None:
+        self._set_status(f"reading preset names: {done}/{total} ({key}) ...")
+
+    def _preset_scan_done(
+        self,
+        collected: dict[str, str],
+        failures: int,
+        total: int,
+        cancelled: bool = False,
+        keys: list[str] | None = None,
+    ) -> None:
+        self._preset_scan_running = False
+        self._preset_scan_cancel = False
+        touched: set[str] = set()
+        scanned = set(keys or ())
+        for bank in self.banks:
+            key = str(getattr(bank, "key", "") or "")
+            if not key.startswith("pre") or not bank.slots:
+                continue
+            known = 0
+            for index, slot in enumerate(bank.slots):
+                name = collected.get(f"{key}:{index:03d}")
+                if name:
+                    slot.name = name
+                    known += 1
+            if key in scanned:
+                # Mark it read even when some slots failed: ROM cannot change,
+                # and a retry is explicit (ctrl+shift+p).
+                bank.loaded = True
+            if known:
+                touched.add(key)
+        if self.banks and self.banks[self.current_bank_index].key in touched:
+            self._populate_slots()
+            self._update_detail()
+        if collected:
+            prefix = "stopped" if cancelled else "read"
+            self._set_status(
+                f"{prefix} after {len(collected)}/{total} preset name(s); "
+                "cached" + (f"; {failures} failed" if failures else "")
+            )
+        elif cancelled:
+            self._set_status("preset scan stopped")
+        else:
+            self._set_status("could not read any preset names")
+
     def _maybe_load_bank_names(self, bank: _Bank) -> None:
         """Read a ROM/card bank's names lazily by selecting each program.
 
@@ -1173,6 +1410,8 @@ class Tg500edApp(App):
             return
         if profile_bank.direct_read or not profile_bank.rom:
             return
+        if profile_bank.kind == banks.Kind.DRUM:
+            return  # no edit-buffer reply; the catalog names drum kits
         self._bank_loads.add(key)
         self._set_status(
             f"reading {bank.name} names ({profile_bank.count} selections) ..."
@@ -1220,6 +1459,15 @@ class Tg500edApp(App):
             if 0 <= index < len(bank.slots):
                 bank.slots[index].name = name
         bank.loaded = True
+        if names:
+            try:
+                presetnames.save(
+                    self.profile_obj.name,
+                    {f"{bank_key}:{index:03d}": name for index, name in names.items()},
+                    self._preset_names_path,
+                )
+            except Exception:
+                pass
         if self.banks[self.current_bank_index] is bank:
             self._populate_slots()
             self._update_detail()
@@ -1234,6 +1482,7 @@ class Tg500edApp(App):
     def action_reload(self) -> None:
         if self.demo or not self.port:
             self.banks = _demo_banks()
+            self._apply_preset_cache()
             self._apply_printed_names()
             self._populate_banks()
             self._populate_slots()
@@ -3880,6 +4129,7 @@ def main(argv: list[str] | None = None) -> int:
         profile=args.profile,
         config_path=args.config or config.DEFAULT_PATH,
         favorites_path=args.favorites,
+        offer_preset_scan=True,
     )
     app.run()
     return 0

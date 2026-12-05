@@ -1482,3 +1482,24 @@ use the ladder, fix the test, or record the gap.
   (2.2) The script is the user-facing catalog filler. Tests: manual parser on
   a synthetic page, printed-overlay/`≠` on preset banks, placeholder and
   lazy-read behaviour; gate green.
+- 2026-12-05 — one-time preset-name read, on demand. Preset names read from
+  the unit are cached in `tg500/data/preset-names.json` (profile-scoped,
+  atomic, lenient). `S` reads every preset bank not yet cached, at any time;
+  a second `S` stops between slots and keeps what was read. `ctrl+shift+p`
+  re-reads and refreshes. Startup offers the scan once when preset banks have
+  no names from cache or catalog (launcher only; tests and embedders opt in
+  with `offer_preset_scan=True`). Lazy per-bank reads also persist. Help,
+  KEY-MAP, family keymap, matrix and README updated; tests cover caching,
+  cache-skip, startup offer, S scan and stop.
+- 2026-12-05 — preset scan availability and one-time cache. `S` now reads
+  every uncached preset bank at any time (family key, matching ensqsqed's
+  scan-device); a second `S` stops between slots and keeps what was read.
+  `ctrl+shift+p` re-reads and refreshes. Names persist in
+  `tg500/data/preset-names.json` (profile-scoped, atomic, lenient), so a later
+  launch opens on them without touching the unit. Startup offers the scan once
+  when the banks have no names from cache or catalog. Drum-kit slots inside the
+  preset banks are skipped: the drum edit buffer does not answer a bulk
+  request, so their names come from the manual catalog. Lazy per-bank reads
+  also persist. Hardware check: cached load showed 380 names instantly, `S`
+  reported "already cached (drum kits come from the catalog)", selection
+  restored to Int1 voice 000, bulk protect still on.

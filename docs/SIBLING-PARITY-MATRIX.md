@@ -45,7 +45,8 @@ was restored byte-identically.
 
 | Feature | ensqsqed | nanosyned | tg500ed | tg500ed gap |
 |---|---|---|---|---|
-| Port sweep | TUI `S` | TUI `S`, first-run offer | `S` off-thread (`ctrl+s` alias); startup offer; `r` reload | none |
+| Port sweep | — | — | `ctrl+s` off-thread | none |
+| Read device/preset names | `S` (ROM/card/drums) | `S` (User bank) | `S` preset banks, cached; startup offer | none |
 | Remembered port | yes | yes | yes (`config.toml`, local) | none |
 | MIDI channel selection | `[`/`]`/`c` | `[`/`]`/`c` | `[`/`]`/`c`, persisted | none |
 | Device number / ID | CLI | CLI, `i` info | CLI `--device-number`, config | none |

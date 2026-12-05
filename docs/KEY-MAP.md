@@ -35,7 +35,9 @@ this file mirrors the application shell, not every modal.
 | V | rating_filter | Rating filter |
 | C | pick_categories | Categories |
 | Ctrl+F | search_fields | Search fields |
-| S | scan | Scan ports and reconnect |
+| S | preset_scan | Read preset bank names (second press stops) |
+| Ctrl+P | preset_scan | Read preset bank names (alias of `S`) |
+| Ctrl+Shift+P | preset_rescan | Re-read preset names |
 | a | toggle_auto_load | Auto-load (select on cursor; persisted) |
 | z | undo | Undo (family key; `u` also works) |
 | Z | undo_all | Undo all (family key; `U` also works) |
