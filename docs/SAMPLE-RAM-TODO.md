@@ -66,9 +66,41 @@ Supplied archives (filenames; kept outside this repository):
     `tg500cli send` can already load (under Windows, or Wine if it runs);
   - a useful **oracle** when implementing a native G01 reader: its output can
     be compared against a decoder byte-for-byte.
+- **SYTG internals** (the supplied `SYTG1032.rar` is a .NET WinForms app with
+  its PDB): the PDB names the conversion map directly —
+  `GetG01Data`, `ProcessDiskImageVoices`, `ProcessDiskImagePerformances`,
+  `Performance_Start_Ofs`, `voiceBytes_Header1..4`,
+  `performanceBytes_Header/Header2`, `ConvertDataToSysex` and
+  `Calculate_Checksum`. That confirms a native `.G01` reader is feasible and
+  where to look; decompiling those methods (ILSpy/dnSpy) or running SYTG once
+  to produce reference SysEx would supply the exact offsets.
+- **SY85-Sysex-to-Midnam** (`github.com/Schmitty2005/SY85-Sysex-to-Midnam`):
+  a small Python parser for SY85 *synth bulk* SysEx. It documents the block
+  layout we need for comparing SYTG output: format id at bytes `10:16`
+  (`0065VC` voice, `0065PF` performance), 8-character name at `105:113`, and
+  the order 4 × 64 voices then 2 × 64 performances. Useful as a cross-check
+  and as a starting point for a `.syx`-side reader; it does not read `.G01`.
 - **HxCFloppyEmulator**: checked the source; it has no SY85/Yamaha loader and
   the `.G01` is not a floppy filesystem image (`SY85ALL` archive), so it does
   not solve this. It would only help if a genuine floppy image were involved.
+
+## Workflow that works today
+
+1. Convert the `.G01` with SYTG (Windows, or Wine if the GUI runs) to SysEx
+   for the TG500. Use the split output (`*_FULL_1.syx`, `*_FULL_2.syx`) or the
+   per-voice files. SYTG does not remap performance→voice references, so some
+   performances may need a different VCE bank.
+2. Load that SysEx with `tg500cli send` (bulk gate, fresh backup, read-back).
+3. Send the set's `Samples/*.syx` via SDS in the unit's Sample Receive mode.
+4. Assign samples to waveforms and key ranges using the set's allocation
+   chart. Neither SYTG nor the documented MIDI dumps carry those Wave Edit
+   settings.
+5. Back up: bulk backup + SDS sample dumps + the chart/notes.
+
+SYTG’s documentation also states explicitly that it does **not** convert
+samples or songs, and that a TG500 receives only PFM1/VCE1/VCE2 from a plain
+SY85 sysex; its split mode rewrites the headers to target the second TG500
+banks.
 
 ## Planned phases
 
