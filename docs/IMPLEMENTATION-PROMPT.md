@@ -1512,3 +1512,12 @@ use the ladder, fix the test, or record the gap.
   slot by identity, clamping to the nearest row when a filter removes it.
   Tests: double-click handler sends the same CC0/CC32/PC bytes; favourite keeps
   cursor row and marker.
+- 2026-12-05 — SY85 .G01 structure decoded. SYTG's PDB plus a dnfile/dncil IL
+  disassembly gave the fixed offsets: SY85ALL holds performance banks at
+  0x014a/0x814a and voice banks at 0x2bea/0x55f0/0xabea/0xd5f0, 64 records of
+  168 bytes per bank with the name at record offset 49; a second signature
+  SY85WVAL marks a wave/sample container. Implemented `tg500/g01.py` and
+  `tg500cli g01-info FILE [--json]` to list the banks/names (verified on
+  AMBTECH.G01 and both PIANO_NV disks); wave-container decoding and record →
+  TG500 bulk-payload conversion remain. Tests cover both signatures, truncated
+  files and the CLI output.

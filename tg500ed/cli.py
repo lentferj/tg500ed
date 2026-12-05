@@ -41,6 +41,7 @@ from tg500 import (
     config,
     dumps,
     effects,
+    g01,
     importer,
     initial,
     livenames,
@@ -1550,6 +1551,36 @@ def _cmd_protect(device: Bridge, args: argparse.Namespace) -> None:
     print(f"bulk protect {'off' if value == 0 else 'on'}")
 
 
+def _cmd_g01_info(_device: Bridge | None, args: argparse.Namespace) -> None:
+    image = g01.read(args.file)
+    payload = {
+        "signature": image.signature,
+        "size": image.size,
+        "banks": {
+            key: {
+                "kind": g01.BANK_KINDS.get(key, ""),
+                "count": len(records),
+                "names": [record.name for record in records],
+            }
+            for key, records in image.banks.items()
+        },
+    }
+    if getattr(args, "json", False):
+        import json
+
+        print(json.dumps(payload, indent=2))
+        return
+    print(f"{args.file}: {image.signature}, {image.size} bytes")
+    if image.is_wave_container:
+        print("wave/sample container; decoding is not implemented yet")
+        return
+    for key, records in image.banks.items():
+        names = ", ".join(record.name for record in records[:6])
+        more = " ..." if len(records) > 6 else ""
+        kind = g01.BANK_KINDS.get(key, "")
+        print(f"{key:7s} {kind:12s} {len(records):3d}  {names}{more}")
+
+
 def _cmd_switch(device: Bridge | None, args: argparse.Namespace) -> None:
     if args.list:
         rows = [
@@ -1624,6 +1655,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "db-import": _cmd_db_import,
     "db-list": _cmd_db_list,
     "db-fav": _cmd_db_fav,
+    "g01-info": _cmd_g01_info,
     "db-rate": _cmd_db_rate,
     "db-tag": _cmd_db_tag,
     "db-note": _cmd_db_note,
@@ -1675,6 +1707,7 @@ def _is_offline(args: argparse.Namespace) -> bool:
         "db-import",
         "db-list",
         "db-fav",
+        "g01-info",
         "db-rate",
         "db-tag",
         "db-note",
@@ -2080,6 +2113,13 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp.add_argument("id", type=int)
     sp.add_argument("note")
     sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+
+    sp = sub.add_parser(
+        "g01-info",
+        help="inspect an SY85 .G01 (SY85ALL/SY85WVAL) container",
+    )
+    sp.add_argument("file", help="path to the .G01 file")
+    sp.add_argument("--json", action="store_true", help="machine-readable output")
 
     sp = sub.add_parser("db-dedupe", help="deduplicate library records")
     sp.add_argument("--db", default=None, metavar="PATH", help="library path")

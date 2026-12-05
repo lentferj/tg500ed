@@ -1,0 +1,75 @@
+"""SY85 .G01 (SY85ALL / SY85WVAL) structural reader and CLI."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tg500 import g01
+from tg500ed import cli
+
+
+def _image(path: Path, signature: bytes = g01.ALL_SIGNATURE) -> Path:
+    data = bytearray(0x11000)
+    data[: len(signature)] = signature
+    for key, start in g01.BANK_STARTS.items():
+        for index in range(g01.COUNT):
+            base = start + index * g01.RECORD_SIZE
+            name = f"{key[:2].upper()}{index:02d}Test".encode()[:8]
+            data[base + g01.NAME_OFFSET : base + g01.NAME_OFFSET + 8] = name.ljust(8)
+    path.write_bytes(bytes(data))
+    return path
+
+
+def test_reads_banks_and_names(tmp_path: Path) -> None:
+    image = g01.read(_image(tmp_path / "set.G01"))
+    assert image.signature == "SY85ALL"
+    assert not image.is_wave_container
+    assert set(image.banks) == set(g01.BANK_STARTS)
+    assert len(image.banks["voice1"]) == 64
+    assert image.banks["voice1"][0].name == "VO00Test"
+    assert image.banks["perf2"][63].name == "PE63Test"
+    assert image.banks["voice1"][0].index == 0
+    assert len(image.banks["voice1"][0].data) == g01.DATA_SIZE
+
+
+def test_wave_container_is_recognised_but_not_decoded(tmp_path: Path) -> None:
+    image = g01.read(_image(tmp_path / "wave.G01", g01.WAVE_SIGNATURE))
+    assert image.signature == "SY85WVAL"
+    assert image.is_wave_container
+    assert image.banks == {}
+
+
+def test_unknown_signature_refuses(tmp_path: Path) -> None:
+    path = tmp_path / "not.G01"
+    path.write_bytes(b"NOPE" + bytes(1000))
+    with pytest.raises(g01.G01Error):
+        g01.read(path)
+
+
+def test_truncated_voice_banks_refuse(tmp_path: Path) -> None:
+    path = tmp_path / "short.G01"
+    path.write_bytes(g01.ALL_SIGNATURE + bytes(1000))
+    with pytest.raises(g01.G01Error):
+        g01.read(path)
+
+
+def test_cli_g01_info_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = _image(tmp_path / "set.G01")
+    code = cli.main(["g01-info", str(path), "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["signature"] == "SY85ALL"
+    assert payload["banks"]["voice1"]["count"] == 64
+    assert payload["banks"]["voice1"]["names"][0] == "VO00Test"
+
+
+def test_cli_g01_info_table(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = _image(tmp_path / "set.G01")
+    code = cli.main(["g01-info", str(path)])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "SY85ALL" in out
+    assert "voice1" in out and "64" in out

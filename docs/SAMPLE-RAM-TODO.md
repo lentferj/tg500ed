@@ -1,8 +1,8 @@
 # Sample RAM, wave memory and SY85 disk images — TODO
 
-Status: **parked** (2026-12-05). The TG500 side is understood well enough to
-plan; the blocker is the SY85 `.G01` disk images. Until those can be read, the
-sample path is not worth implementing beyond protocol scaffolding.
+Status: **in progress** (2026-12-05). The container structure is now decoded
+and exposed by `tg500cli g01-info`; voice conversion and the `SY85WVAL` wave
+container remain.`
 
 ## What is known
 
@@ -49,10 +49,16 @@ Supplied archives (filenames; kept outside this repository):
 - The `.G01` images are what need decoding to understand what a sound set
   actually contains (voices + waves + sample allocation) and whether any of it
   is TG500-compatible.
-- A first look inside `AMBTECH.G01` found the ASCII signature `SY85ALL`, then
-  fixed-size records: 64 voice records of **168 bytes** each (the 8-character
-  name comes first), starting at offset 379. Performance/setup records and any
-  wave payloads follow. This is a custom archive, not FAT/floppy.
+- Container layout (from SYTG’s `GetG01Data` IL and verified on the supplied
+  images): `SY85ALL` is a fixed-offset archive with 64 records of 168 bytes per
+  bank, the name at record offset 49:
+  - performances: `0x014a`, `0x814a`
+  - voices: `0x2bea`, `0x55f0`, `0xabea`, `0xd5f0`
+- A `.G01` can also be `SY85WVAL` (e.g. disk 2 of the ProPiano set): a
+  wave/sample container, not decoded yet.
+- `tg500cli g01-info FILE [--json]` reads the container and lists the bank
+  names; `tg500/g01.py` is the reader. Conversion of a 168-byte record to a
+  TG500 bulk payload is not implemented yet.
 
 ### Tooling found
 
@@ -104,13 +110,14 @@ banks.
 
 ## Planned phases
 
-0. **SY85 `.G01` (`SY85ALL`) reader** (the blocker)
-   - Map the container: header, 64 × 168-byte voice records, performance/
-     setup records, wave/sample payloads (if present).
-   - Compare a decoded voice record with SYTG output and with the TG500 bulk
-     voice payload to decide whether native conversion is tractable.
-   - Use the SDS `Samples/` folder as the authoritative sample source; the
-     G01 does not need to supply sample data.
+0. **SY85 `.G01` reader**
+   - done: `SY85ALL` bank offsets, 64 × 168-byte records, names, `SY85WVAL`
+     recognition, CLI inspector and tests.
+   - next: turn a record into the TG500 bulk voice/performance payloads using
+     SYTG’s byte map (`ProcessDiskImageVoices`/`Performances` and the
+     `voiceBytes_Header*` templates), then verify against a SYTG conversion.
+   - `SY85WVAL` decoding remains for sets that only ship the disk image (the
+     Ambient/Techno sets also provide the same samples as SDS).
 1. **SDS core** (`tg500/sds.py`)
    - Frame codec: dump request, header, data packets, ACK/NAK/WAIT/CANCEL,
      XOR checksum, 7-bit packing.
