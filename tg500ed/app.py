@@ -35,8 +35,19 @@ from textual.containers import Horizontal
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Header, Input, Static
 
-from tg500 import backup, banks, catalog, config, dumps, initial, livenames, messages
-from tg500.bridge import Bridge, RtMidiTransport, WriteRefused
+from tg500 import (
+    backup,
+    banks,
+    catalog,
+    config,
+    dumps,
+    initial,
+    livenames,
+    messages,
+    model,
+    params,
+)
+from tg500.bridge import Bridge, ReadBackMismatch, RtMidiTransport, WriteRefused
 from tg500.undo import SessionGate, UndoError, WriteSession
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.backup import BackupModal, BackupScreen
@@ -57,6 +68,9 @@ from vinsynlib.ui.modals import (
 from vinsynlib.ui.prompt import PromptScreen
 
 __all__ = ["KEY_HINTS", "HelpModal", "Tg500edApp", "main"]
+
+#: Setup bindings, used only to explain a failed write on real hardware.
+_SETUP_BINDINGS = model.bind_table(params.SETUP)
 
 
 class HelpModal(ModalScreen[None]):
@@ -1558,10 +1572,10 @@ class Tg500edApp(App):
             self._set_status(f"undo refused: {exc}")
             return
         except UndoError as exc:
-            self._set_status(f"undo failed: {exc}")
+            self._set_status(f"undo failed: {self._write_failure(exc)}")
             return
         except Exception as exc:  # read-back / transport failure: keep entry
-            self._set_status(f"undo failed: {exc}")
+            self._set_status(f"undo failed: {self._write_failure(exc)}")
             return
         if entry is None:
             self._set_status("undo: nothing to undo")
@@ -1587,10 +1601,10 @@ class Tg500edApp(App):
             self._set_status(f"undo all refused: {exc}")
             return
         except UndoError as exc:
-            self._set_status(f"undo all failed: {exc}")
+            self._set_status(f"undo all failed: {self._write_failure(exc)}")
             return
         except Exception as exc:
-            self._set_status(f"undo all failed: {exc}")
+            self._set_status(f"undo all failed: {self._write_failure(exc)}")
             return
         if count == 0:
             self._set_status("undo all: nothing to undo")
@@ -1711,6 +1725,32 @@ class Tg500edApp(App):
         except Exception:
             pass
         return session
+
+    def _write_failure(self, exc: BaseException) -> str:
+        """Explain a failed write, naming bulk protect when it is the cause.
+
+        A unit with bulk protect on silently ignores bulk dumps; the
+        read-back guard then fails with "read-back data differs".  The hint
+        saves the user from hunting a write that never left the app.
+        """
+        text = str(exc)
+        if isinstance(exc, ReadBackMismatch) and self._bulk_protect_on():
+            text += (
+                "; the unit's bulk protect is on, so it ignores dumps"
+                " — turn it off (tg500cli protect off) and retry"
+            )
+        return text
+
+    def _bulk_protect_on(self) -> bool:
+        """Read the setup record and report the bulk-protect switch, best effort."""
+        device = self.device
+        if device is None or not self._has_real_port():
+            return False
+        try:
+            record = device.read_record(dumps.FMT_SETUP, 0, 0)
+            return bool(_SETUP_BINDINGS.get(record.data, "bulk_protect_switch"))
+        except Exception:
+            return False
 
     def _fresh_safety(
         self, device: Any, gate: SessionGate, prefix: str, label: str
@@ -2015,7 +2055,8 @@ class Tg500edApp(App):
                 )
             except Exception as exc:
                 self._set_status(
-                    f"send failed: {exc}; undo inverse is kept if the write was sent"
+                    f"send failed: {self._write_failure(exc)}; "
+                    "undo inverse is kept if the write was sent"
                 )
                 return False
             sent += 1
@@ -2183,7 +2224,8 @@ class Tg500edApp(App):
             session.write(record, action=f"store {label}")
         except Exception as exc:
             self._set_status(
-                f"store failed: {exc}; undo inverse is kept if the write was sent"
+                f"store failed: {self._write_failure(exc)}; "
+                "undo inverse is kept if the write was sent"
             )
             return False
         self._set_status(
@@ -2503,7 +2545,8 @@ class Tg500edApp(App):
             written = session.write(record, action=action)
         except Exception as exc:
             self._set_status(
-                f"init failed: {exc}; undo inverse is kept if the write was sent"
+                f"init failed: {self._write_failure(exc)}; "
+                "undo inverse is kept if the write was sent"
             )
             return False
 
@@ -2683,7 +2726,8 @@ class Tg500edApp(App):
             report = backup.restore_all(device, directory)  # type: ignore[arg-type]
         except Exception as exc:
             self._set_status(
-                f"restore failed: {exc}; safety backup at {safety.directory}; "
+                f"restore failed: {self._write_failure(exc)}; "
+                f"safety backup at {safety.directory}; "
                 "undo available"
             )
             return False
@@ -3179,7 +3223,7 @@ class Tg500edApp(App):
             try:
                 session.write(record, action=f"import {target.label} {new_slot:03d}")
             except Exception as exc:
-                self._set_status(f"import: write failed: {exc}")
+                self._set_status(f"import: write failed: {self._write_failure(exc)}")
                 return False
             mapping.append(f"{old_name} -> {source_name}")
             wrote += 1

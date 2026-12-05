@@ -34,7 +34,7 @@ from pathlib import Path
 
 import pytest
 
-from tg500 import backup, banks, dumps, messages, model
+from tg500 import backup, banks, dumps, messages, model, params
 from tg500.bridge import DeviceError, DumpChecksumError, ReadBackMismatch
 from tg500.undo import BackupRequired
 from tg500ed import cli
@@ -1126,3 +1126,59 @@ def test_set_drum_reports_a_read_back_mismatch(
     assert "read-back data differs" in capsys.readouterr().err
     assert len(device.writes) == 1
     assert device.closed
+
+
+class ProtectOnDevice(FakeDevice):
+    """A fake whose setup record reports bulk protect on."""
+
+    def read_record(self, fmt: str, mt: int, mn: int) -> dumps.Record:
+        rec = super().read_record(fmt, mt, mn)
+        if fmt != dumps.FMT_SETUP:
+            return rec
+        table = model.bind_table(params.SETUP)
+        data = table.set(bytearray(rec.data), "bulk_protect_switch", 1)
+        return replace(rec, data=bytes(data))
+
+
+def _run_mismatch_set(
+    device: FakeDevice, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_connect(monkeypatch, device)
+    cli.main(
+        [
+            "--port",
+            "Fake",
+            "--allow-write",
+            "--yes",
+            "set",
+            "int1-voices",
+            "0",
+            VOICE_KEY,
+            str(VOICE_VALUE),
+            "--safety",
+            str(tmp_path / "safety"),
+        ]
+    )
+
+
+def test_read_back_mismatch_names_bulk_protect_when_it_is_on(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _run_mismatch_set(ProtectOnDevice(mismatch=True), tmp_path, monkeypatch)
+    err = capsys.readouterr().err
+    assert "read-back data differs" in err
+    assert "bulk protect is on" in err
+    assert "tg500cli protect off" in err
+
+
+def test_read_back_mismatch_with_protect_off_has_no_hint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _run_mismatch_set(FakeDevice(mismatch=True), tmp_path, monkeypatch)
+    err = capsys.readouterr().err
+    assert "read-back data differs" in err
+    assert "bulk protect" not in err

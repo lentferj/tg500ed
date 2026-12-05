@@ -52,6 +52,7 @@ from tg500 import (
 from tg500.bridge import (
     Bridge,
     DeviceError,
+    ReadBackMismatch,
     RtMidiTransport,
     list_ports,
 )
@@ -2092,6 +2093,24 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
 # --- entry point -------------------------------------------------------------
 
 
+def _protect_hint(device: Bridge) -> str:
+    """Name bulk protect when a read-back failure is caused by it.
+
+    With bulk protect on the unit silently ignores bulk dumps, so the
+    read-back guard is the only symptom; say what to turn off.
+    """
+    try:
+        record = device.read_record(dumps.FMT_SETUP, 0, 0)
+        if _SETUP_BINDINGS.get(record.data, "bulk_protect_switch"):
+            return (
+                "\nhint: the unit's bulk protect is on, so it ignores dumps;"
+                " run 'tg500cli protect off --allow-write --yes' and retry"
+            )
+    except Exception:  # pragma: no cover - best-effort hint
+        pass
+    return ""
+
+
 def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     args_list = list(sys.argv[1:] if argv is None else argv)
 
@@ -2134,6 +2153,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
         device = _connect(args)
         try:
             handler(device, args)
+        except ReadBackMismatch as exc:
+            print(f"error: {exc}{_protect_hint(device)}", file=sys.stderr)
+            return 1
         finally:
             device.transport.close()
         return 0
