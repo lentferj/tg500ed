@@ -557,7 +557,7 @@ class Tg500edApp(App):
             bridge = Bridge(
                 self.profile_obj,
                 RtMidiTransport(self.port),
-                device_number=config.device_number(),
+                device_number=config.device_number(self._config_path),
             )
             bridge.channel = self.channel  # type: ignore[attr-defined]
             loaded = load_banks(self.profile_obj, bridge)
@@ -3630,6 +3630,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--profile", choices=["tg500", "sy85"], default="tg500")
     parser.add_argument(
+        "--config",
+        default=None,
+        metavar="PATH",
+        help="settings file (default: config.toml beside the launcher)",
+    )
+    parser.add_argument(
         "--favorites",
         default=None,
         help="favourites database path (default: per-platform data directory)",
@@ -3642,6 +3648,15 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         port = found
     port = port or config.port()
+    if not port and not args.demo:
+        # First run (or a stale config): offer the sweep the siblings prompt
+        # for, on the terminal, before the TUI takes over the screen.
+        try:
+            answer = input("no MIDI port configured; scan for a TG500? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() in ("y", "yes"):
+            port = scan_for_tg500() or ""
     demo = args.demo or (port == "")
     app = Tg500edApp(
         port=port,

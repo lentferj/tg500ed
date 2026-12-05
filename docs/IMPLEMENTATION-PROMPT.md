@@ -1393,3 +1393,15 @@ use the ladder, fix the test, or record the gap.
   saved, `u` restored 15. Slot `int1-voices 000` read back byte-identical to
   the pre-test capture (`da0b4043…`) after each run; bulk protect turned off
   for the writes and back on afterwards.
+- 2026-12-05 — convenience wave. Persisted browser state (bank key, slot,
+  view, rating filter, category set, auto-load) in `config.toml`, restored on
+  launch and saved on change; persistence requires an explicit config path so
+  tests cannot rewrite a local file. Marker column shows `*` favourite and `≠`
+  printed/live disagreement. `a` toggles auto-load (0.12 s debounce, selects
+  without opening the editor, persisted). `db-fav ID` toggles a library
+  record's flag offline. `ctrl+s` scans ports off the UI thread, remembers the
+  stable name and reloads; startup offers the scan when no port is configured.
+  Import runs in a worker with `n/m` progress and Esc cancel between records;
+  `_set_status` is thread-safe. Commits `df1ef8a`, `d513029`, plus the startup
+  offer and docs. Tests: 3 UI-state, 3 marker, 3 auto-load, 3 config, 2 db-fav,
+  3 scan, 1 import cancel, 3 startup. Gate green.

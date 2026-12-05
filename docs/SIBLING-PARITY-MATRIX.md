@@ -30,11 +30,11 @@ of the slot's current effect types. That covers more record families than
 either sibling: ensqsqed edits Multi and FX; nanosyned edits mix, effects,
 global and a live parameter table (plus a name-only program editor).
 
-Smaller differences: no auto-load-on-cursor toggle (`a` in nanosyned;
-deliberate so far), no catalog-vs-live disagreement marker, UI state
-(bank/slot/view/filters) is not restored across runs (only the channel is),
-no `db-fav` CLI, no TUI port-scan key/offer, and the voice editor pages all
-list the full parameter table (page names are shortcuts, not filters).
+What remains is cosmetic: the voice editor pages all list the full parameter
+table (page names are shortcuts, not filters), and nanosyned's `C` mix copy
+has no TG500 equivalent yet (its layout does not carry over). Session state,
+the catalog/live marker, auto-load, `db-fav`, the port scan (including a
+first-run offer) and import cancellation are now present.
 
 Real hardware is no longer theoretical: gate arming, store and undo were
 driven through the TUI's own handlers against the unit and the touched slot
@@ -46,14 +46,14 @@ was restored byte-identically.
 
 | Feature | ensqsqed | nanosyned | tg500ed | tg500ed gap |
 |---|---|---|---|---|
-| Port sweep | TUI `S` | TUI `S`, first-run offer | CLI `--scan`; `r` reload | **no TUI scan key/offer** |
+| Port sweep | TUI `S` | TUI `S`, first-run offer | `ctrl+s` off-thread; startup offer; `r` reload | none |
 | Remembered port | yes | yes | yes (`config.toml`, local) | none |
 | MIDI channel selection | `[`/`]`/`c` | `[`/`]`/`c` | `[`/`]`/`c`, persisted | none |
 | Device number / ID | CLI | CLI, `i` info | CLI `--device-number`, config | none |
 | Demo mode | yes | yes | yes | none |
 | Live-name cache | yes | yes, marks printed vs live | yes (sidecar); printed names used for search | **disagreement marker missing** |
 | Help screen | `?` | `?` | `?` | none |
-| Restores UI state (bank/slot/view/filters) | yes | yes | channel only | **missing** |
+| Restores UI state (bank/slot/view/filters) | yes | yes | yes (`config.toml`) | none |
 
 ### 2.2 Browse and select
 
@@ -63,12 +63,12 @@ was restored byte-identically.
 | Cursor move is silent | yes | yes, optional `a` | yes | none |
 | Enter selects on unit | group selector + PC | CC0 + PC (+ mode) | CC0 + CC32 + PC | none |
 | Mode select | `M` | `M` | n/a for TG500 | n/a |
-| Auto-load on cursor | no (opt-in in import only) | `a`, persisted | no | optional difference |
+| Auto-load on cursor | no (opt-in in import only) | `a`, persisted | `a`, persisted, 0.12 s debounce | none |
 | Search | fields: names/tags/notes, substring | same, tags exact | fields: printed/live/tags/note (`S`), substring | none |
 | Favourites persistence | SQLite | SQLite + content-addressed memory | SQLite (vinsynlib) | none |
 | Ratings 0–5 / tags / notes | yes | yes | yes | none |
 | Favourite / rating / category filters | yes | rating only | view cycle + rating + category | none |
-| Catalog vs live marking | `src` column | `*` marker | no | **missing** |
+| Catalog vs live marking | `src` column | `*` marker | `≠` marker (with `*` for favourites) | none |
 | Reread names / rebuild catalog | `R` documented but **unbound** | none by design | `r` reload (banks + live names) | none |
 
 ### 2.3 Editing
@@ -103,8 +103,8 @@ was restored byte-identically.
 | Preview / audition | yes | yes | yes (`l`, plus auto-preview) | none |
 | Dedupe report / discard | yes | yes, per-duplicate policy | yes, keep-best/merge/discard | none |
 | Library annotations | yes | yes | yes | none |
-| `db-fav` CLI | yes | yes | **no** (library `f` works) | **CLI gap** |
-| Cancel long import | yes, partial report | yes | not surfaced in TUI | minor |
+| `db-fav` CLI | yes | yes | `db-fav ID` (offline toggle) | none |
+| Cancel long import | yes, partial report | yes | Esc between records, `n/m` progress | none |
 
 ### 2.5 Other
 
@@ -174,27 +174,9 @@ dumps are protected by a setup switch.
 
 ## 4. Residual gaps (ranked)
 
-### Functional
+### Remaining
 
-1. **Session UI state.** Restore bank index, slot cursor, view, rating and
-   category filters like both siblings (channel is already persisted).
-2. **Catalog-vs-live marker.** nanosyned marks a slot whose live name differs
-   from the printed catalog name; tg500ed keeps both names (search uses them)
-   but draws no marker.
-
-### Convenience
-
-4. **Auto-load toggle.** nanosyned `a`; ensqsqed only inside single import.
-   Deliberate omission in tg500ed so browsing never changes the unit; revisit
-   as an opt-in, persisted, debounced key.
-5. **`db-fav` CLI.** Siblings have it; the library screen can favourite, but
-   scripting cannot.
-6. **TUI port scan / first-run offer.** ensqsqed and nanosyned offer `S` and a
-   first-run prompt; tg500ed has `--scan` and `r` reload only.
-7. **Import cancel/progress.** Siblings can stop a long import and report the
-   partial result; tg500ed's loop is all-or-refuse per record but has no
-   progress screen.
-8. **Mix copy.** nanosyned `C`; TG500 multi layouts differ, so this needs a
+1. **Mix copy.** nanosyned `C`; TG500 multi layouts differ, so this needs a
    decision before it is worth mirroring.
 
 ### Docs and polish
@@ -214,6 +196,9 @@ dumps are protected by a setup switch.
 - **Breadth:** six editable editor families (voice, effects, performance,
   multi, drum, setup), import mapping, library capture/dedupe, remote panel,
   init, export/send/store — all reachable from the browser.
+- **Convenience:** persisted bank/slot/view/filters, printed-vs-live marker,
+  opt-in auto-load, `db-fav`, off-thread port scan, cancellable import with
+  progress.
 - **Bulk protect:** only project that detects a protect-on read-back failure,
   names the cause and ships a `protect off/on` control.
 - **CLI depth:** stored-record editing for every family plus `--render`/`--spec`.
@@ -223,7 +208,8 @@ dumps are protected by a setup switch.
 ## 6. Bottom line
 
 `tg500ed` is no longer "TUI-early". For the TG500's use cases it is at parity
-on browsing, selection, the library, import/export/send/store, safety and
-editing, and ahead on verified, undoable writes and the breadth of editable
-record families. What remains is convenience polish: session UI state, the
-catalog/live marker, auto-load, `db-fav`, a TUI scan key and import cancel.
+on browsing, selection, the library, import/export/send/store, safety,
+editing and the day-to-day conveniences (session state, markers, auto-load,
+`db-fav`, scan, cancelling imports), and ahead on verified, undoable writes
+and the breadth of editable record families. What remains is a first-run scan
+offer, mix copy (if wanted) and the cosmetic voice-page scoping.
