@@ -37,10 +37,11 @@ HELP_TEXT = """tg500ed keys
   *              rating 0-5
   t              tags
   n              note
-  v / F          view: all / favourites / non-favourites
+  v / F          view: all / favourites / non-favourites (restored on launch)
   V              rating filter
   C              category filter (bank kind)
   S              search fields (printed / live / tags / note)
+  a              auto-load: select the focused slot on the unit (persisted)
   u              undo last write
   U              undo all writes
   w              arm write gate

@@ -42,3 +42,44 @@ def test_missing_file_fallback(tmp_path: Path):
     path = tmp_path / "nope.toml"
     assert config.port(str(path)) == ""
     assert config.device_number(str(path)) == 15
+
+
+def test_ui_state_round_trip(tmp_path: Path):
+    path = str(tmp_path / "config.toml")
+    config.save_ui_state(
+        bank="int1-voices",
+        slot=7,
+        view="favs",
+        rating=4,
+        rating_at_least=False,
+        categories=["voice", "drum"],
+        autoload=True,
+        path=path,
+    )
+    state = config.load_ui_state(path)
+    assert state == {
+        "bank": "int1-voices",
+        "slot": 7,
+        "view": "favs",
+        "rating": 4,
+        "rating_at_least": False,
+        "categories": ["drum", "voice"],
+        "autoload": True,
+    }
+
+
+def test_ui_state_unset_removes_keys(tmp_path: Path):
+    path = str(tmp_path / "config.toml")
+    config.save_ui_state(bank="multi", slot=3, autoload=True, path=path)
+    config.save_ui_state(bank=None, slot=None, autoload=None, path=path)
+    assert config.load_ui_state(path) == {}
+
+
+def test_ui_state_rejects_bad_values(tmp_path: Path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "ui_bank = 7\nui_slot = -1\nui_view = 12\nui_rating = 9\n"
+        'ui_autoload = "yes"\nui_categories = " , "\n',
+        encoding="utf-8",
+    )
+    assert config.load_ui_state(str(path)) == {}

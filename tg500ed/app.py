@@ -387,6 +387,7 @@ class Tg500edApp(App):
         Binding("V", "rating_filter", "Rating filter"),
         Binding("C", "pick_categories", "Categories"),
         Binding("S", "search_fields", "Search fields"),
+        Binding("a", "toggle_auto_load", "Auto-load"),
         Binding("u", "undo", "Undo"),
         Binding("U", "undo_all", "Undo all"),
         Binding("w", "arm_write", "Arm write"),
@@ -427,6 +428,10 @@ class Tg500edApp(App):
         self._config_path = (
             config_path if config_path is not None else config.DEFAULT_PATH
         )
+        #: UI state is persisted only when the caller named a config path (the
+        #: launcher does; unit tests and embedders usually do not, so they
+        #: cannot rewrite somebody's local config.toml by moving a cursor).
+        self._persist_ui = config_path is not None
         self.channel = 0
         remembered = config.load_channel(self._config_path)
         if remembered is not None:
@@ -469,6 +474,12 @@ class Tg500edApp(App):
         # A21: persistent favourites / ratings / tags / notes.
         self.view_mode: str = VIEW_ALL
         self.rating_filter: RatingFilter | None = None
+        #: Opt-in select-on-cursor (``a``); persisted with the other UI state.
+        self.auto_load: bool = False
+        self._auto_load_timer: Any = None
+        #: True while startup restores saved state, so moving the cursor does
+        #: not immediately write the same state back.
+        self._restoring_ui: bool = False
         if favorites is not None:
             self.favourites = favorites
         elif favorites_path is not None:
@@ -517,6 +528,7 @@ class Tg500edApp(App):
         self._populate_slots()
         self._update_detail()
         self._update_status()
+        self._restore_ui_state()
         bank_table.focus()
         if not self.demo and self.port and self.device is None:
             self._set_status(f"connecting to {self.port} ...")
@@ -722,10 +734,20 @@ class Tg500edApp(App):
         table = self.query_one("#slot-table", DataTable)
         table.clear()
         self._apply_favourites()
+        bank = self.banks[self.current_bank_index] if self.banks else None
+        bank_id = self._favourite_bank_id(bank) if bank is not None else ""
         for slot in self._filtered_slots():
-            marker = slot.marker
-            if slot.favourite and not marker:
-                marker = "*"
+            markers: list[str] = []
+            if slot.favourite:
+                markers.append("*")
+            if bank is not None:
+                number = self._slot_number(bank, slot)
+                printed = self._printed_name(bank_id, number, slot)
+                if printed and slot.name and printed.strip() != slot.name.strip():
+                    # nanosyned marks a slot whose printed and live names
+                    # disagree; search already matches both.
+                    markers.append("≠")
+            marker = "".join(markers) or slot.marker
             table.add_row(_literal(slot.name), _literal(marker))
 
     def _update_detail(self) -> None:
@@ -768,8 +790,104 @@ class Tg500edApp(App):
             self.search_query = self.query_one("#search", Input).value
             self._populate_slots()
             self._update_detail()
+            self._save_ui_state()
         elif table.id == "slot-table":
             self._update_detail_for_cursor(event.cursor_row)
+            self._save_ui_state()
+            self._schedule_auto_load()
+
+    def _save_ui_state(self) -> None:
+        """Persist bank, slot, view and filters; best effort, never fatal."""
+        if getattr(self, "_restoring_ui", False) or not getattr(
+            self, "_persist_ui", False
+        ):
+            return
+        try:
+            bank = self.banks[self.current_bank_index] if self.banks else None
+            slot_number = None
+            if bank is not None:
+                slots = self._filtered_slots()
+                row = self.query_one("#slot-table", DataTable).cursor_row
+                if isinstance(row, int) and 0 <= row < len(slots):
+                    slot_number = self._slot_number(bank, slots[row])
+            flt = self.rating_filter
+            config.save_ui_state(
+                bank=(
+                    str(getattr(bank, "key", "") or getattr(bank, "name", "") or "")
+                    or None
+                ),
+                slot=slot_number,
+                view=self.view_mode,
+                rating=flt.stars if flt is not None else None,
+                rating_at_least=flt.at_least if flt is not None else None,
+                categories=(
+                    sorted(self.category_filter) if self.category_filter else None
+                ),
+                autoload=self.auto_load,
+                path=self._config_path,
+            )
+        except Exception:
+            pass
+
+    def _restore_ui_state(self) -> None:  # noqa: C901, PLR0912 -- read once
+        """Apply the saved browser state once the bank rows exist."""
+        if not getattr(self, "_persist_ui", False):
+            return
+        try:
+            state = config.load_ui_state(self._config_path)
+        except Exception:
+            return
+        if not state:
+            return
+        self._restoring_ui = True
+        try:
+            view = state.get("view")
+            if view in VIEW_CYCLE:
+                self.view_mode = str(view)
+            rating = state.get("rating")
+            if isinstance(rating, int) and rating > 0:
+                self.rating_filter = RatingFilter(
+                    stars=rating, at_least=bool(state.get("rating_at_least", True))
+                )
+            categories = state.get("categories")
+            if categories:
+                self.category_filter = {str(kind) for kind in categories}
+            if "autoload" in state:
+                self.auto_load = bool(state["autoload"])
+            self._populate_banks()
+            key = state.get("bank")
+            if key:
+                visible = self._visible_banks()
+                for row, candidate in enumerate(visible):
+                    if key in (
+                        str(getattr(candidate, "key", "")),
+                        str(getattr(candidate, "name", "")),
+                    ):
+                        self.current_bank_index = self._bank_index_for_row(row)
+                        try:
+                            self.query_one("#bank-table", DataTable).move_cursor(
+                                row=row
+                            )
+                        except Exception:
+                            pass
+                        break
+            self._populate_slots()
+            number = state.get("slot")
+            if isinstance(number, int):
+                bank = self.banks[self.current_bank_index] if self.banks else None
+                slots = self._filtered_slots()
+                for row, slot in enumerate(slots):
+                    if bank is not None and self._slot_number(bank, slot) == number:
+                        try:
+                            self.query_one("#slot-table", DataTable).move_cursor(
+                                row=row
+                            )
+                        except Exception:
+                            pass
+                        self._update_detail_for_cursor(row)
+                        break
+        finally:
+            self._restoring_ui = False
 
     def _update_detail_for_cursor(self, row: int) -> None:
         if not self.banks:
@@ -1168,7 +1286,73 @@ class Tg500edApp(App):
                     await result
                 return
 
-    async def action_select(self) -> None:  # noqa: C901, PLR0911
+    def action_toggle_auto_load(self) -> None:
+        """``a``: select the focused slot on the unit as the cursor moves."""
+        if self.screen is not self.screen_stack[0]:
+            raise SkipAction
+        self.auto_load = not self.auto_load
+        self._save_ui_state()
+        state = "on (0.12 s after the cursor stops)" if self.auto_load else "off"
+        self._set_status(f"auto-load {state}")
+
+    def _schedule_auto_load(self) -> None:
+        if not self.auto_load or getattr(self, "_restoring_ui", False):
+            return
+        if self.screen is not self.screen_stack[0]:
+            return
+        timer = self._auto_load_timer
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:
+                pass
+        try:
+            self._auto_load_timer = self.set_timer(0.12, self._auto_load_now)
+        except Exception:
+            self._auto_load_timer = None
+
+    def _auto_load_now(self) -> None:
+        self._auto_load_timer = None
+        if not self.auto_load or self.screen is not self.screen_stack[0]:
+            return
+        if not self.banks:
+            return
+        bank = self.banks[self.current_bank_index]
+        filtered = self._filtered_slots()
+        table = self.query_one("#slot-table", DataTable)
+        row = table.cursor_row
+        if not isinstance(row, int) or not (0 <= row < len(filtered)):
+            return
+        index = self._slot_number(bank, filtered[row])
+        status = self._send_selection(bank, index)
+        if status is not None:
+            self._set_status(status)
+
+    def _send_selection(self, bank: Any, index: int) -> str | None:
+        """Send Bank Select/PC for one slot; ``None`` when nothing was sent."""
+        device = self.device
+        if (
+            self.demo
+            or not self.port
+            or device is None
+            or isinstance(device, DemoDevice)
+            or not hasattr(device, "send")
+        ):
+            return None
+        try:
+            selection = banks.selection(self.profile_obj, bank.key, index)
+            messages = selection.messages(self.channel)
+        except (KeyError, ValueError) as exc:
+            return f"cannot select: {exc}"
+        for message in messages:
+            device.send(bytes(message))
+        return (
+            f"selected {bank.name} {index:03d} on channel {self.channel + 1} "
+            f"(CC0 {selection.cc0}, CC32 {selection.cc32}, "
+            f"program {selection.program}) bytes {messages}"
+        )
+
+    async def action_select(self) -> None:  # noqa: PLR0911
         # In the dedupe modal, `enter` keeps the group's best rather than
         # selecting a slot; the app's priority `enter` would otherwise shadow
         # the modal's own binding.
@@ -1204,31 +1388,15 @@ class Tg500edApp(App):
         # Select on the unit first so the channel/CC/program result exists
         # before the editor covers the status line; the same message is
         # then surfaced on the editor's own status line.
-        device = self.device
-        if (
-            self.demo
-            or not self.port
-            or device is None
-            or isinstance(device, DemoDevice)
-            or not hasattr(device, "send")
-        ):
+        status = self._send_selection(bank, index)
+        if status is None:
             self.push_screen(self._editor_screen_for(bank, index))
             self._set_status("demo mode (no MIDI port opened)")
             return
-        try:
-            selection = banks.selection(self.profile_obj, bank.key, index)
-            messages = selection.messages(self.channel)
-        except (KeyError, ValueError) as exc:
+        if status.startswith("cannot select"):
             self.push_screen(self._editor_screen_for(bank, index))
-            self._set_status(f"cannot select: {exc}")
+            self._set_status(status)
             return
-        for message in messages:
-            device.send(bytes(message))
-        status = (
-            f"selected {bank.name} {index:03d} on channel {self.channel + 1} "
-            f"(CC0 {selection.cc0}, CC32 {selection.cc32}, "
-            f"program {selection.program}) bytes {messages}"
-        )
         screen = self._editor_screen_for(bank, index)
         try:
             screen._pending_status = status  # type: ignore[attr-defined]
@@ -1458,6 +1626,7 @@ class Tg500edApp(App):
         self.view_mode = VIEW_CYCLE[(index + 1) % len(VIEW_CYCLE)]
         self._populate_slots()
         self._update_detail()
+        self._save_ui_state()
         self._set_status(f"view: {VIEW_LABELS.get(self.view_mode, self.view_mode)}")
 
     # sibling spellings
@@ -3370,6 +3539,7 @@ def main(argv: list[str] | None = None) -> int:
         port=port,
         demo=demo,
         profile=args.profile,
+        config_path=args.config or config.DEFAULT_PATH,
         favorites_path=args.favorites,
     )
     app.run()

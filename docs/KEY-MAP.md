@@ -31,6 +31,7 @@ this file mirrors the application shell, not every modal.
 | V | rating_filter | Rating filter |
 | C | pick_categories | Categories |
 | S | search_fields | Search fields |
+| a | toggle_auto_load | Auto-load (select on cursor; persisted) |
 | u | undo | Undo |
 | U | undo_all | Undo all |
 | w | arm_write | Arm write |
@@ -49,6 +50,11 @@ this file mirrors the application shell, not every modal.
 | s | send | Send file |
 | o | store | Store edit buffer |
 | Esc | clear_search | Clear search |
+
+The browser restores bank, slot, view, rating and category filters from
+`config.toml` on launch (the launcher always names the path). The marker
+column shows `*` for a favourite and `≠` when the printed catalog name differs
+from the live name read from the unit.
 
 Inside the editor / import preview, `[` and `]` step editor pages (voice osc/pitch/LFO/…,
 performance layer, multi part, drum key) and `Esc`/`q` close. Other pushed
