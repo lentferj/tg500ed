@@ -32,7 +32,7 @@ from textual import work
 from textual.actions import SkipAction
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal
+from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Header, Input, Static
 
@@ -53,7 +53,7 @@ from tg500.undo import SessionGate, UndoError, WriteSession
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.backup import BackupModal, BackupScreen
 from tg500ed.screens.editor import EditorScreen
-from tg500ed.screens.help import HELP_TEXT
+from tg500ed.screens.help import help_table
 from tg500ed.screens.remote import RemoteScreen
 from tg500ed.screens.undo import UndoScreen
 from tg500ed.ui.legend import Legend
@@ -85,12 +85,27 @@ class HelpModal(ModalScreen[None]):
 
     CSS = """
     HelpModal { align: center middle; }
-    #help { width: 60; height: auto; padding: 1 2; border: round $panel; }
+    #help-scroll {
+        width: 90%;
+        max-width: 120;
+        height: auto;
+        max-height: 85%;
+        padding: 1 2;
+        border: round $panel;
+    }
+    #help { width: 100%; height: auto; }
     """
 
     def compose(self) -> ComposeResult:
-        yield Static(HELP_TEXT, id="help")
+        with VerticalScroll(id="help-scroll"):
+            yield Static(help_table(), id="help")
         yield Legend(KEY_HINTS, cap=_LEGEND_CAP)
+
+    def on_mount(self) -> None:
+        try:
+            self.query_one("#help-scroll", VerticalScroll).focus()
+        except Exception:
+            pass
 
     def action_close(self) -> None:
         self.dismiss()

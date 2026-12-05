@@ -23,56 +23,138 @@ def _literal(text: object) -> str:
     return str(text)
 
 
-#: Short help text shown by the ``?`` binding. Invented, no Yamaha content.
-HELP_TEXT = """tg500ed keys
+#: Structured help: one section title and ``(keys, description)`` rows.
+#: Keeping the rows structured lets the modal wrap long descriptions under
+#: their own column instead of hard-wrapping the source text.
+HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "tg500ed keys",
+        (
+            ("arrows / j k", "move"),
+            ("tab / h l", "switch pane"),
+            (
+                "enter",
+                "select the focused slot on the unit (Bank Select + PC)",
+            ),
+            ("p", "open the focused slot's editor"),
+            ("[ ] / c", "MIDI channel down / up / picker (1-16)"),
+            ("r", "reload banks and live names"),
+            ("ctrl+s", "scan MIDI ports and reconnect to the unit"),
+            ("x", "effects editor (measured map or refusal)"),
+            ("/", "search (printed/live name, tags, notes)"),
+            ("f", "favourite (persisted)"),
+            ("*", "rating 0-5"),
+            ("t", "tags"),
+            ("n", "note"),
+            (
+                "v / F",
+                "view: all / favourites / non-favourites (restored on launch)",
+            ),
+            ("V", "rating filter"),
+            ("C", "category filter (bank kind)"),
+            ("S", "search fields (printed / live / tags / note)"),
+            (
+                "a",
+                "auto-load: select the focused slot on the unit (persisted)",
+            ),
+            ("u", "undo last write"),
+            ("U", "undo all writes"),
+            ("w", "arm write gate"),
+            (
+                "I",
+                "import a file (preview, then i to map/write; Esc stops "
+                "a running import between records)",
+            ),
+            ("L", "sysex library browser"),
+            ("D", "sysex library dedupe"),
+            ("N", "init voice/drum/performance/multi (needs w)"),
+            (
+                "ctrl+o",
+                "remote panel: 12 panel switches (needs w; EXIT/cancel after each)",
+            ),
+            (
+                "e / E",
+                "export focused slot / whole bank to a .syx file (needs w)",
+            ),
+            ("s", "send a file (.syx/.mid/raw) to the unit (needs w)"),
+            ("o", "store edit buffer to focused slot (needs w)"),
+            ("b", "backup whole unit (manifest shown)"),
+            ("R", "restore (two confirmations; needs w)"),
+            ("Esc", "clear search / close a modal"),
+            ("?", "this help"),
+            ("q", "quit"),
+        ),
+    ),
+    (
+        "Stored-record editors (voice, performance, multi, drum, setup)",
+        (
+            ("+ / -", "change the focused parameter"),
+            (
+                "enter",
+                "save through the armed gate (fresh backup + read-back)",
+            ),
+            ("r", "revert unsaved changes"),
+            ("u", "undo the last save"),
+            ("w", "arm the write gate (full backup)"),
+            (
+                "[ ]",
+                "next / previous page (manual pages: common, osc, aeg, "
+                "filter, peg, lfo, ctrl, effect)",
+            ),
+        ),
+    ),
+)
 
-  arrows / j k   move
-  tab / h l      switch pane
-  enter          select the focused slot on the unit (CC0/CC32/PC)
-  p              open the focused slot's editor (voice/performance/multi/drum/setup)
-  [ ] / c        MIDI channel down / up / picker (1-16)
-  r              reload banks and live names
-  ctrl+s         scan MIDI ports and reconnect to the unit
-  x              effects editor (measured map or refusal)
-  /              search (printed/live name, tags, notes)
-  f              favourite (persisted)
-  *              rating 0-5
-  t              tags
-  n              note
-  v / F          view: all / favourites / non-favourites (restored on launch)
-  V              rating filter
-  C              category filter (bank kind)
-  S              search fields (printed / live / tags / note)
-  a              auto-load: select the focused slot on the unit (persisted)
-  u              undo last write
-  U              undo all writes
-  w              arm write gate
-  I              import a file (preview, then i to map/write; Esc stops
-                 a running import between records)
-  L              sysex library browser
-  D              sysex library dedupe
-  N              init voice/drum/performance/multi (needs w)
-  ctrl+o         remote panel: 12 panel switches (needs w; EXIT/cancel after each)
-  e / E          export focused slot / whole bank to a .syx file (needs w)
-  s              send a file (.syx/.mid/raw) to the unit (needs w)
-  o              store edit buffer to focused slot (needs w)
-  b              backup whole unit (manifest shown)
-  R              restore (two confirmations; needs w)
-  Esc            clear search / close a modal
-  ?              this help
-  q              quit
+#: Column where descriptions start in the plain-text form of the help.
+_HELP_KEY_COLUMN = 16
 
-In a stored-record editor (voice, performance, multi, drum, setup):
-  + / -          change the focused parameter
-  enter          save through the armed gate (fresh backup + read-back)
-  r              revert unsaved changes
-  u              undo the last save
-  w              arm the write gate (full backup)
-  [ ]            next / previous page (manual pages: common, osc, aeg,
-                 filter, peg, lfo, ctrl, effect)
 
-Demo mode never opens a MIDI port.
-"""
+def format_help(
+    sections: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = HELP_SECTIONS,
+    width: int = 78,
+) -> str:
+    """Render the structured help as plain text with aligned continuations."""
+    from textwrap import wrap
+
+    lines: list[str] = []
+    for title, rows in sections:
+        if lines:
+            lines.append("")
+        lines.append(title)
+        for key, description in rows:
+            prefix = f"  {key:<{_HELP_KEY_COLUMN - 2}}"
+            available = max(20, width - _HELP_KEY_COLUMN)
+            parts = wrap(description, width=available) or [""]
+            lines.append(prefix + parts[0])
+            lines.extend(" " * _HELP_KEY_COLUMN + part for part in parts[1:])
+    lines.append("")
+    lines.append("Demo mode never opens a MIDI port.")
+    return "\n".join(lines) + "\n"
+
+
+#: Short help text shown by the ``?`` binding. Generated from the rows above
+#: so the modal and this text never disagree. Invented, no Yamaha content.
+HELP_TEXT = format_help()
+
+
+def help_table() -> Any:
+    """The help as a Rich grid: fixed key column, wrapping description column.
+
+    A grid keeps continuation lines under the description instead of at the
+    left margin, which is what made the old fixed-width Static unreadable.
+    """
+    from rich.table import Table
+
+    table = Table.grid(padding=(0, 2), expand=True)
+    table.add_column(no_wrap=True, style="bold")
+    table.add_column(overflow="fold")
+    for title, rows in HELP_SECTIONS:
+        table.add_row("", title, style="bold")
+        for key, description in rows:
+            table.add_row(f"  {key}", description)
+        table.add_row("", "")
+    table.add_row("Demo mode", "never opens a MIDI port.")
+    return table
 
 
 @dataclass
@@ -124,6 +206,7 @@ HelpEditor = HelpScreen
 HelpEditorScreen = HelpScreen
 
 __all__ = [
+    "HELP_SECTIONS",
     "HELP_TEXT",
     "Help",
     "HelpEditor",
@@ -132,4 +215,6 @@ __all__ = [
     "HelpScreen",
     "HelpView",
     "_literal",
+    "format_help",
+    "help_table",
 ]

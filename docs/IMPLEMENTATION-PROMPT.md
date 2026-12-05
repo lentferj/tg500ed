@@ -1438,3 +1438,11 @@ use the ladder, fix the test, or record the gap.
   `≠` for printed/live disagreements. Tests: slot-column coverage for voice,
   drum and setup, Enter-sends-but-does-not-open, `p` opens; editor tests updated
   to use `p`; gate green (1508 passed, 1 skipped).
+- 2026-12-05 — help modal readability. The help is now a structured table
+  (`HELP_SECTIONS`) rendered as a Rich grid with a fixed key column and a
+  wrapping description column, so continuation lines stay under the
+  description instead of the left margin. `HELP_TEXT` is generated from the
+  same rows. The modal resizes with the terminal (`width: 90%`, max 120,
+  max-height 85%) and scrolls inside a focused `VerticalScroll`; long
+  section titles no longer widen the key column. Tests: small (46x18) and
+  large (120x40) layouts, scrollability, hanging-indent text, table columns.
