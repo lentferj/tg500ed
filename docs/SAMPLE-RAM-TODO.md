@@ -64,12 +64,17 @@ Supplied archives (filenames; kept outside this repository):
   the drum kit and is skipped). The maps were taken from SYTG’s IL, then
   verified **byte-for-byte** against SYTG’s own conversion for all 64 records
   of both Factory performance banks and records 0–62 of all four voice banks.
-- Hardware check: one converted voice read back identically and its slot was
-  restored byte-identically. One converted performance read back with a single
-  device-side normalisation, `data[128]` bit 4, which the TG500 clears on store
-  (the byte maps to source record byte 87, whose values there are `0..3` or
-  `16..19`); all other 255 bytes matched, and the slot was restored
-  byte-identically. `SY85WVAL` decoding remains.
+- Hardware check: five banks picked at random from the corpus (two
+  performance, three voice) were converted and written whole. Every record
+  read back identically: 64/64 and 64/64 performances, 63/63, 63/63 and 63/63
+  voices. The full pre-test backup was restored (212 records) and verified
+  190/190 in the three touched banks; bulk protect ended on.
+- Two TG500 behaviours had to be handled. It silently drops performance bulk
+  dumps sent back-to-back, so `Bridge.send` now waits out a bulk frame’s wire
+  time plus 50 ms for real connections. It also clears bit 4 in four per-part
+  performance bytes (payload offsets 85, 128, 171, 214); the converter clears
+  those bits so a write read-back compares equal.
+- `SY85WVAL` decoding remains.
 - Corpus check on `SY85_Sound_Disks.zip` (84 containers): 74 `SY85ALL`,
   3 `SY85SYNALL` (same offsets, 64 KB), 3 `SY85SEQ` (songs, out of scope),
   4 `SY85WVALL` (waves). Zero parse errors; full banks decode 64/64 names.

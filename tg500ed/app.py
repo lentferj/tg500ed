@@ -49,7 +49,13 @@ from tg500 import (
     params,
     presetnames,
 )
-from tg500.bridge import Bridge, ReadBackMismatch, RtMidiTransport, WriteRefused
+from tg500.bridge import (
+    DEFAULT_BULK_GAP,
+    Bridge,
+    ReadBackMismatch,
+    RtMidiTransport,
+    WriteRefused,
+)
 from tg500.undo import SessionGate, UndoError, WriteSession
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.backup import BackupModal, BackupScreen
@@ -641,6 +647,7 @@ class Tg500edApp(App):
                 RtMidiTransport(self.port),
                 device_number=config.device_number(self._config_path),
             )
+            bridge.bulk_gap = DEFAULT_BULK_GAP
             bridge.channel = self.channel  # type: ignore[attr-defined]
             loaded = load_banks(self.profile_obj, bridge)
             self.device = bridge
@@ -1188,6 +1195,7 @@ class Tg500edApp(App):
                     transport,
                     device_number=config.device_number(self._config_path),
                 )
+                bridge.bulk_gap = DEFAULT_BULK_GAP
                 found = bridge.detect()
                 if found is not None:
                     stable = _stable_port_name(name)

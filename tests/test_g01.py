@@ -183,6 +183,14 @@ def test_performance_payload_mapping_and_fold() -> None:
     assert payload[12] == 1
 
 
+def test_performance_payload_clears_the_tg500_masked_flag() -> None:
+    raw = bytearray(0xA8)
+    for source in (60, 87, 114, 141):
+        raw[source] = 0x13
+    payload = g01.performance_payload(bytes(raw))
+    assert [payload[offset] for offset in g01.PERF_MASKED_BITS] == [3, 3, 3, 3]
+
+
 def test_cli_g01_convert_writes_performance_frames(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -51,6 +51,7 @@ from tg500 import (
     syxdb,
 )
 from tg500.bridge import (
+    DEFAULT_BULK_GAP,
     Bridge,
     DeviceError,
     ReadBackMismatch,
@@ -1683,7 +1684,9 @@ def _connect(args: argparse.Namespace) -> Bridge:
     if not 0 <= device_number <= 15:
         raise CliError("--device-number is 0-15", code=2)
     transport = RtMidiTransport(port)
-    return Bridge(profile, transport, device_number=device_number)
+    device = Bridge(profile, transport, device_number=device_number)
+    device.bulk_gap = DEFAULT_BULK_GAP
+    return device
 
 
 # --- command table -----------------------------------------------------------

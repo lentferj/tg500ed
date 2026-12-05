@@ -1547,3 +1547,14 @@ use the ladder, fix the test, or record the gap.
   identical; the device clears bit 4 of `data[128]` (source byte 87) on store,
   matching the SY85-only-flag pattern; restored the slot byte-identically,
   protect on. `SY85WVAL` decoding remains.
+
+- 2026-12-05 — G01 whole-bank hardware confirmation. Five banks chosen at
+  random from the corpus were written whole: `LOOKEAST.G01` voice4,
+  `UK-SOUND.G01` voice3, `FRHRNENS.G01` perf2, `PDD8510.G01` perf2 and
+  `PDD8514.G01` voice3. All read back exactly (63/63, 63/63, 64/64, 64/64,
+  63/63). Found that the TG500 drops performance bulk dumps when they arrive
+  back-to-back; `Bridge.send` now paces bulk dumps by their MIDI wire time plus
+  50 ms, enabled for real CLI/TUI connections. Found that it clears bit 4 in
+  performance payload bytes 85/128/171/214; `performance_payload` normalises
+  them. Restored the 212-record pre-test backup, verified 190/190 records in
+  the touched banks, bulk protect on.

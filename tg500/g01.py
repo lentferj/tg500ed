@@ -30,8 +30,9 @@ first 162 bytes as the record payload.
 
 The module also converts voice and performance records to the TG500 bulk
 payloads using the byte maps from SYTG's ``ProcessDiskImageVoices`` and
-``ProcessDiskImagePerformances``. Both maps were verified byte-for-byte
-against SYTG's own output for the Factory set.
+``ProcessDiskImagePerformances``. The maps match SYTG's own Factory output;
+performance output additionally clears the four per-part bytes where the
+TG500 ignores bit 4, so a whole-bank read-back compares equal.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ __all__ = [
     "NAME_OFFSET",
     "PERF_DATA_SIZE",
     "PERF_MAP",
+    "PERF_MASKED_BITS",
     "RECORD_SIZE",
     "VOICE_DATA_SIZE",
     "VOICE_MAP",
@@ -285,6 +287,11 @@ VOICE_DATA_SIZE = 206
 #: The TG500/SY85 performance payload size.
 PERF_DATA_SIZE = 256
 
+#: Performance payload bytes where the TG500 clears bit 4 on store.  They
+#: correspond to source bytes 60, 87, 114 and 141, one per part; the source
+#: values there are 0..3 or 16..19 and the unit ignores the 0x10 flag.
+PERF_MASKED_BITS: tuple[int, ...] = (85, 128, 171, 214)
+
 #: Frame offset where the payload starts in a bulk dump (after ``mn``).
 _FRAME_DATA_START = 32
 #: Bytes to scan for non-7-bit values: everything from ``0x14`` to the byte
@@ -323,10 +330,14 @@ def voice_payload(record: G01Record | bytes) -> bytes:
 def performance_payload(record: G01Record | bytes) -> bytes:
     """Convert one 168-byte disk performance record to a 256-byte payload.
 
-    This is SYTG's ``ProcessDiskImagePerformances`` mapping, verified
-    byte-for-byte against its output for all 64 records of both Factory
-    performance banks. The source record is 168 bytes but only 166 are used.
-    Non-7-bit bytes are folded exactly as in :func:`voice_payload`.
+    This is SYTG's ``ProcessDiskImagePerformances`` mapping, verified against
+    its output for all 64 records of both Factory performance banks. The source
+    record is 168 bytes but only 166 are used. Non-7-bit bytes are folded
+    exactly as in :func:`voice_payload`.
+
+    The TG500 clears bit 4 in four per-part payload bytes on store (see
+    :data:`PERF_MASKED_BITS`); those bits are cleared here so a read-back
+    compares equal.
     """
     raw = record.raw if isinstance(record, G01Record) else bytes(record)
     if len(raw) < PERF_RECORD_SIZE:
@@ -344,7 +355,12 @@ def performance_payload(record: G01Record | bytes) -> bytes:
         if frame[index] > 0x7F:
             frame[index - 1] = 1
             frame[index] = (frame[index] - 0x80) & 0x7F
-    return bytes(frame[_FRAME_DATA_START : _FRAME_DATA_START + PERF_DATA_SIZE])
+    payload = bytearray(frame[_FRAME_DATA_START : _FRAME_DATA_START + PERF_DATA_SIZE])
+    # The TG500 drops the per-part 0x10 flag; send what it will store so a
+    # read-back compares equal.
+    for offset in PERF_MASKED_BITS:
+        payload[offset] &= ~0x10
+    return bytes(payload)
 
 
 def record_size(bank: str) -> int:

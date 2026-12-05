@@ -166,6 +166,30 @@ class TestSend:
         assert transport.sent == [frame]
         assert slept == [bridge.SEND_GAP]
 
+    def test_bulk_dump_waits_for_wire_time_and_gap(self, monkeypatch) -> None:
+        transport = FakeTransport([])
+        b = bridge.Bridge(
+            banks.TG500,
+            transport,
+            device_number=15,
+            timeout=1.0,
+            bulk_gap=0.05,
+        )
+        slept: list[float] = []
+        monkeypatch.setattr(time, "sleep", slept.append)
+        frame = messages.bulk_dump(0, dumps.FMT_PERF, 0, 0, bytes(256))
+        b.send(frame)
+        wire = len(frame) * 10 / bridge.MIDI_BITS_PER_SECOND
+        assert slept == [pytest.approx(wire + 0.05)]
+
+    def test_bulk_gap_disabled_by_default(self, monkeypatch) -> None:
+        transport = FakeTransport([])
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)
+        slept: list[float] = []
+        monkeypatch.setattr(time, "sleep", slept.append)
+        b.send(messages.bulk_dump(0, dumps.FMT_PERF, 0, 0, bytes(256)))
+        assert slept == [bridge.SEND_GAP]
+
     def test_send_param_bytes(self):
         transport = FakeTransport([])
         b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=1.0)

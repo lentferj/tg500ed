@@ -34,6 +34,7 @@ from tg500 import banks, dumps, messages
 from vinsynlib import midi
 
 __all__ = [
+    "DEFAULT_BULK_GAP",
     "SEND_GAP",
     "Bridge",
     "ClosedGate",
@@ -54,6 +55,16 @@ __all__ = [
 #: Gap between outgoing messages, in seconds.  Zero on the bench: the unit's
 #: own reply latency dominates any pacing this program could add.
 SEND_GAP = 0.0
+
+#: MIDI wire rate, used to wait out a bulk frame's own transmission time.
+MIDI_BITS_PER_SECOND = 31250
+
+#: Extra settle time after a bulk dump, above its wire time, in seconds.
+#: The TG500 silently drops most performance bulk dumps when they arrive
+#: back-to-back; this margin makes whole-bank sends reliable.  ``Bridge``
+#: leaves it disabled by default so unit tests stay fast; real connections
+#: pass this value.
+DEFAULT_BULK_GAP = 0.05
 
 #: The bench port, matched by substring rather than by client number.
 BENCH_PORT = "ESI M4U XT MIDI 4"
@@ -285,7 +296,7 @@ class RtMidiTransport:
 class Bridge:
     """A session with one unit, over a transport."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the connection options are all optional
         self,
         profile: banks.Profile,
         transport: Transport,
@@ -293,12 +304,14 @@ class Bridge:
         device_number: int = 15,
         timeout: float = 2.0,
         gate: WriteGate | None = None,
+        bulk_gap: float | None = None,
     ) -> None:
         self.profile = profile
         self.transport = transport
         self.device_number = device_number
         self.timeout = timeout
         self.gate = gate
+        self.bulk_gap = bulk_gap
         self._buffer = bytearray()
 
     # -- detection ----------------------------------------------------------
@@ -327,9 +340,24 @@ class Bridge:
     # -- low level ----------------------------------------------------------
 
     def send(self, frame: bytes) -> None:
-        """Send one frame, then wait the (zero) inter-message gap."""
+        """Send one frame and pace the next one.
+
+        A bulk dump also waits out its own MIDI transmission time plus
+        :attr:`bulk_gap`; without that the TG500 drops most performance
+        records sent as a quick batch.
+        """
         self.transport.send(frame)
-        time.sleep(SEND_GAP)
+        delay = SEND_GAP
+        if (
+            self.bulk_gap is not None
+            and len(frame) >= 4
+            and frame[0] == messages.SYSEX_START
+            and frame[1] == messages.YAMAHA
+            and frame[3] == messages.BULK_ID
+            and (frame[2] & 0xF0) == messages.BULK_DUMP_FUNCTION
+        ):
+            delay += len(frame) * 10 / MIDI_BITS_PER_SECOND + self.bulk_gap
+        time.sleep(delay)
 
     def _extract_frames(self, data: bytes) -> tuple[list[bytes], bytes]:
         """Split complete frames off the front of ``data``.
