@@ -15,8 +15,9 @@ follows the family's conventions.
   multis, drum kits and setup, with library browsing, backup/restore/undo and
   a demo mode on invented names (`--demo`, no hardware, no port).
 - `tg500cli` — the command line: port probe, status, backup/restore, import/
-  export/send/store, init, sysex library (`db-*`), SY85 `.G01` inspection and
-  voice conversion (`g01-info`, `g01-convert`), render/spec/JSON.
+  export/send/store, init, sysex library (`db-*`), SY85 `.G01` inspection,
+  conversion and direct import (`g01-info`, `g01-convert`, `import
+  --source-bank`), render/spec/JSON.
 - Safety: full backup before any write, an armed `SessionGate`, write plus
   read-back, bulk-protect restore in `finally`. ROM/preset banks and the
   SY85 are never written.

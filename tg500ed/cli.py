@@ -43,6 +43,7 @@ from tg500 import (
     effects,
     g01,
     importer,
+    importplan,
     initial,
     livenames,
     messages,
@@ -471,11 +472,64 @@ def _source_to_record(source_record: importer.SourceRecord) -> dumps.Record:
     )
 
 
-def _cmd_import(device: Bridge | None, args: argparse.Namespace) -> None:
+def _selected_slots(text: str | None) -> list[int] | None:
+    """Parse ``--select 0,4,7`` into source slot numbers."""
+    if text is None:
+        return None
+    try:
+        return [int(part) for part in text.replace(",", " ").split()]
+    except ValueError:
+        raise CliError(
+            "--select takes comma- or space-separated slot numbers", code=2
+        ) from None
+
+
+def _destination_snapshot(
+    device: Bridge, profile: banks.Profile
+) -> importplan.Destination:
+    """Read the writable sound banks, so the planner knows what is free."""
+    records: dict[str, dict[int, bytes]] = {}
+    for bank in profile.banks:
+        if (
+            bank.rom
+            or not bank.present
+            or not bank.writable
+            or bank.memory_type is None
+            or bank.kind not in (dumps.VOICE, dumps.PERFORMANCE, dumps.MULTI)
+        ):
+            continue
+        slots: dict[int, bytes] = {}
+        for index in range(bank.count):
+            try:
+                record = device.read_record(
+                    bank.format, bank.memory_type, bank.first + index
+                )
+            except DeviceError as exc:
+                raise CliError(f"cannot read {bank.label}: {exc}", code=1) from exc
+            slots[bank.first + index] = record.data
+        records[bank.key] = slots
+    return importplan.Destination.from_profile(profile, records)
+
+
+def _cmd_import(  # noqa: C901, PLR0912 - the plan has several optional shapes
+    device: Bridge | None, args: argparse.Namespace
+) -> None:
     source = importer.read_import(args.file)
+    source_bank = getattr(args, "source_bank", None)
+    selected = _selected_slots(getattr(args, "select", None))
+    preview = [
+        record
+        for record in source.records
+        if (source_bank is None or record.source_bank == source_bank)
+        and (
+            selected is None
+            or (record.mn if record.mn is not None else record.index) in selected
+        )
+    ]
     rows = [
         [
             f"{record.index:03d}",
+            record.source_bank or "-",
             record.kind,
             record.name,
             record.fmt,
@@ -483,10 +537,15 @@ def _cmd_import(device: Bridge | None, args: argparse.Namespace) -> None:
             "-" if record.mn is None else f"{record.mn:03d}",
             str(len(record.raw)),
         ]
-        for record in source.records
+        for record in preview
     ]
-    print(f"{source.path}: {source.container}, {len(source.records)} record(s)")
-    print(render.table(["#", "kind", "name", "format", "mt", "mn", "bytes"], rows))
+    print(
+        f"{source.path}: {source.container}, {len(preview)} of "
+        f"{len(source.records)} record(s)"
+    )
+    print(
+        render.table(["#", "bank", "kind", "name", "format", "mt", "mn", "bytes"], rows)
+    )
     to_bank = getattr(args, "to", None)
     if to_bank is None:
         return
@@ -496,32 +555,68 @@ def _cmd_import(device: Bridge | None, args: argparse.Namespace) -> None:
         raise CliError(
             "import --to writes to the unit; pass --allow-write and --yes", code=2
         )
-    bank = _bank(args, to_bank)
-    _require_writable_bank(bank, _profile(args))
-    destination = _safety_dir(args, "pre-import-")
-    safety = _safety_gate(device, destination)
-    gate = device.gate
-    if not isinstance(gate, SessionGate):
-        raise CliError("write gate is not armed", code=2)
-    device.gate = gate
+    profile = _profile(args)
+    target = _bank(args, to_bank)
+    _require_writable_bank(target, profile)
+    if selected is not None and source_bank is None:
+        raise CliError("--select needs --source-bank", code=2)
+    destination = _destination_snapshot(device, profile)
+    planner = importplan.Planner(source, destination, target_profile=profile)
+    if source_bank is not None:
+        if selected is not None:
+            plan = planner.plan_single(
+                [(source_bank, slot) for slot in selected],
+                to_bank,
+                append=bool(getattr(args, "append", False)),
+            )
+        elif getattr(args, "append", False):
+            plan = planner.plan_append(source_bank, to_bank)
+        else:
+            plan = planner.plan_bank(source_bank, to_bank)
+    else:
+        selections = [
+            (
+                record.source_bank or "",
+                record.mn if record.mn is not None else record.index,
+            )
+            for record in source.records
+        ]
+        plan = planner.plan_single(
+            selections, to_bank, append=bool(getattr(args, "append", False))
+        )
+    step_rows = [
+        [
+            f"{position:02d}",
+            "root" if step.root else "dependency",
+            step.kind,
+            f"{step.source_bank or '-'} {step.source_number:03d}",
+            step.source_name,
+            f"{step.target.bank} {step.target.slot:03d}",
+        ]
+        for position, step in enumerate(plan.steps, start=1)
+    ]
+    print(render.table(["#", "role", "kind", "source", "name", "target"], step_rows))
+    for warning in plan.warnings:
+        print(f"warning: {warning}")
+    for skipped in plan.skipped:
+        print(f"skipped: {skipped}")
+    if getattr(args, "plan", False):
+        return
+    if not plan.steps:
+        raise CliError("the plan is empty; nothing to import", code=2)
+    safety = _safety_gate(device, _safety_dir(args, "pre-import-"))
     session = WriteSession(device)
-    slot = bank.first
-    for source_record in source.records:
-        record = _source_to_record(source_record)
-        mt = bank.memory_type
-        if mt is None:
+    for step in plan.steps:
+        bank = banks.bank(profile, step.target.bank)
+        if bank.memory_type is None:  # pragma: no cover - planner checked
             raise CliError(f"{bank.label} has no memory type", code=2)
         record = dumps.parse_dump(
-            messages.bulk_dump(0, record.fmt, mt, slot, record.data)
+            messages.bulk_dump(
+                0, bank.format, bank.memory_type, step.target.slot, step.data
+            )
         )
-        session.write(record, action=f"import {bank.label} {slot:03d}")
-        slot += 1
-        if slot >= bank.first + bank.count:
-            break
-    print(
-        f"imported {len(source.records)} record(s) into {bank.label}; "
-        f"safety backup at {safety.directory}"
-    )
+        session.write(record, action=f"import {bank.label} {step.target.slot:03d}")
+    print(f"imported {len(plan.steps)} record(s); safety backup at {safety.directory}")
 
 
 def _cmd_export(_device: Bridge | None, args: argparse.Namespace) -> None:
@@ -746,6 +841,13 @@ def _cmd_db_dedupe(_device: Bridge | None, args: argparse.Namespace) -> None:
                 lib.discard(other.id, merge_into=group.best.id)
                 merged += 1
     print(f"deduped {merged} record(s) in {path}")
+
+
+def _cmd_db_reindex(_device: Bridge | None, args: argparse.Namespace) -> None:
+    path = _db_path(args)
+    with syxdb.SyxLibrary(path) as lib:
+        count = lib.reindex()
+    print(f"reindexed {count} record(s) in {path}")
 
 
 def _cmd_db_capture(device: Bridge, args: argparse.Namespace) -> None:
@@ -1730,6 +1832,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "db-tag": _cmd_db_tag,
     "db-note": _cmd_db_note,
     "db-dedupe": _cmd_db_dedupe,
+    "db-reindex": _cmd_db_reindex,
     "db-capture": _cmd_db_capture,
     "db-send": _cmd_db_send,
     "fx": _cmd_fx,
@@ -1783,6 +1886,7 @@ def _is_offline(args: argparse.Namespace) -> bool:
         "db-tag",
         "db-note",
         "db-dedupe",
+        "db-reindex",
         "syx",
     }:
         offline = True
@@ -2120,6 +2224,28 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp.add_argument("file")
     sp.add_argument("--to", default=None, metavar="BANK", help="import into this bank")
     sp.add_argument(
+        "--source-bank",
+        default=None,
+        metavar="BANK",
+        help="the .G01 bank to import, or the source bank for --select",
+    )
+    sp.add_argument(
+        "--select",
+        default=None,
+        metavar="N[,N...]",
+        help="source slots to import (needs --source-bank)",
+    )
+    sp.add_argument(
+        "--append",
+        action="store_true",
+        help="place records in free destination slots instead of fixed slots",
+    )
+    sp.add_argument(
+        "--plan",
+        action="store_true",
+        help="show the resolved plan and stop before the safety backup/write",
+    )
+    sp.add_argument(
         "--safety",
         default=None,
         metavar="DIR",
@@ -2202,6 +2328,10 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         default=".",
         metavar="DIR",
         help="output directory (default: current directory)",
+    )
+
+    sp = sub.add_parser(
+        "db-reindex", help="recompute library digests after a mask change"
     )
 
     sp = sub.add_parser("db-dedupe", help="deduplicate library records")

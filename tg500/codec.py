@@ -47,7 +47,7 @@ translation on its way into the library.
 
 from __future__ import annotations
 
-from tg500 import dumps
+from tg500 import bundle, dumps
 from vinsynlib.syxdb import KindSpec, Mask, RecordCodec
 
 __all__ = ["Tg500Codec"]
@@ -140,4 +140,6 @@ class Tg500Codec(RecordCodec):
         re-typed, so a corrected name layout moves the mask with it.
         """
         self._require_kind(kind)
-        return Mask((dumps.NAME_OFFSET * 8, dumps.NAME_LENGTH * 8))
+        runs = [(dumps.NAME_OFFSET * 8, dumps.NAME_LENGTH * 8)]
+        runs.extend(bundle.reference_mask_runs(kind))
+        return Mask(*runs)

@@ -245,6 +245,31 @@ class SyxLibrary:
             note=note,
         )
 
+    def set_record(
+        self,
+        record_id: int,
+        record: bytes | Sequence[int],
+        *,
+        kind: str | None = None,
+        name: str | None = None,
+    ) -> None:
+        """Replace one row's bytes and recompute its derived keys."""
+        self._store.set_record(record_id, record, kind=kind, name=name)
+
+    def reindex(self) -> int:
+        """Recompute every row's digests after a codec mask change.
+
+        The shared schema did not move, so opening the file cannot tell that
+        a mask changed.  This walks every row through ``set_record``, which
+        recomputes the name, both digests and the full digest in one
+        transaction.  Returns the number of rows visited.
+        """
+        rows = self._store.list_records(order="id", inactive=True)
+        with self._store.transaction():
+            for row in rows:
+                self._store.set_record(row.id, row.record, kind=row.kind)
+        return len(rows)
+
     # --- reading ----------------------------------------------------------
 
     def get(self, record_id: int) -> SyxRecord | None:

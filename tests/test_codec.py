@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import pytest
 
-from tg500 import dumps
+from tg500 import bundle, dumps
 from tg500.codec import KINDS, Tg500Codec
 from vinsynlib.syxdb import extra_digest, masked_sound, sound_digest, tier
 
@@ -66,9 +66,22 @@ def flipped(record_bytes: bytes, index: int) -> bytes:
     return bytes(data)
 
 
-def mask_bytes() -> set[int]:
-    """The byte indexes the name mask covers."""
-    return set(range(dumps.NAME_OFFSET, dumps.NAME_OFFSET + dumps.NAME_LENGTH))
+def masked_runs(kind: str) -> tuple[tuple[int, int], ...]:
+    """The name run plus, for a layered kind, its reference runs."""
+    runs = [(dumps.NAME_OFFSET * 8, dumps.NAME_LENGTH * 8)]
+    runs.extend(bundle.reference_mask_runs(kind))
+    return tuple(runs)
+
+
+def mask_bytes(kind: str) -> set[int]:
+    """The byte indexes any part of the mask touches."""
+    return {start // 8 for start, _width in masked_runs(kind)}
+
+
+def mask_bits(kind: str) -> set[int]:
+    return {
+        bit for start, width in masked_runs(kind) for bit in range(start, start + width)
+    }
 
 
 @pytest.fixture
@@ -154,18 +167,16 @@ def test_name_refuses_a_wrong_width(codec: Tg500Codec, kind: str) -> None:
 
 
 @pytest.mark.parametrize("kind", ALL_KINDS)
-def test_mask_is_exactly_the_name_field(codec: Tg500Codec, kind: str) -> None:
-    mask = codec.sound_mask(kind)
-    assert mask.ranges == ((dumps.NAME_OFFSET * 8, dumps.NAME_LENGTH * 8),)
+def test_mask_is_the_name_and_for_layers_the_references(
+    codec: Tg500Codec, kind: str
+) -> None:
+    assert codec.sound_mask(kind).ranges == masked_runs(kind)
 
 
 @pytest.mark.parametrize("kind", ALL_KINDS)
-def test_mask_bits_are_the_name_bytes(codec: Tg500Codec, kind: str) -> None:
-    expected: set[int] = set()
-    for byte in mask_bytes():
-        expected.update(range(byte * 8, byte * 8 + 8))
-    assert set(codec.sound_mask(kind).bits()) == expected
-    assert len(codec.sound_mask(kind)) == dumps.NAME_LENGTH * 8
+def test_mask_bits_are_the_expected_runs(codec: Tg500Codec, kind: str) -> None:
+    assert set(codec.sound_mask(kind).bits()) == mask_bits(kind)
+    assert len(codec.sound_mask(kind)) == len(mask_bits(kind))
 
 
 @pytest.mark.parametrize("kind", ALL_KINDS)
@@ -181,15 +192,40 @@ def test_there_is_no_remap_or_fx_tier(codec: Tg500Codec, kind: str) -> None:
 
 
 @pytest.mark.parametrize("kind", ALL_KINDS)
-def test_masked_sound_clears_the_name_and_nothing_else(
+def test_masked_sound_clears_only_the_mask(codec: Tg500Codec, kind: str) -> None:
+    original = record(kind)
+    masked = masked_sound(original, kind, codec)
+    expected = bytearray(original)
+    for bit in mask_bits(kind):
+        expected[bit >> 3] &= ~(1 << (bit & 7))
+    assert masked == bytes(expected)
+    assert masked[dumps.NAME_SLICE] == bytes(dumps.NAME_LENGTH)
+
+
+@pytest.mark.parametrize("kind", ("performance", "multi"))
+def test_reference_bits_do_not_change_the_sound_digest(
     codec: Tg500Codec, kind: str
 ) -> None:
     original = record(kind)
-    masked = masked_sound(original, kind, codec)
-    assert masked[dumps.NAME_SLICE] == bytes(dumps.NAME_LENGTH)
-    for index in range(len(original)):
-        if index not in mask_bytes():
-            assert masked[index] == original[index]
+    data = bytearray(original)
+    # The first reference run starts at the layer/part bank byte.
+    start = codec.sound_mask(kind).ranges[1][0]
+    data[start >> 3] ^= 1 << (start & 7)
+    assert sound_digest(original, kind, codec) == sound_digest(bytes(data), kind, codec)
+
+
+@pytest.mark.parametrize("kind", ("performance", "multi"))
+def test_switch_bits_still_change_the_sound_digest(
+    codec: Tg500Codec, kind: str
+) -> None:
+    original = record(kind)
+    data = bytearray(original)
+    # The layer/part switch is the top bit of the voice-number low byte,
+    # which the mask deliberately leaves alone.
+    runs = codec.sound_mask(kind).ranges
+    voice_low = next(start for start, width in runs if width in (6, 7))
+    data[voice_low >> 3] ^= 0x80
+    assert sound_digest(original, kind, codec) != sound_digest(bytes(data), kind, codec)
 
 
 # --- fingerprints ------------------------------------------------------------
@@ -218,9 +254,11 @@ def test_an_edit_inside_the_name_is_the_only_silent_one(
     codec: Tg500Codec, kind: str
 ) -> None:
     original = record(kind)
-    for index in mask_bytes():
+    for bit in mask_bits(kind):
+        data = bytearray(original)
+        data[bit >> 3] ^= 1 << (bit & 7)
         assert sound_digest(original, kind, codec) == sound_digest(
-            flipped(original, index), kind, codec
+            bytes(data), kind, codec
         )
 
 

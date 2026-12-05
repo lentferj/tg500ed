@@ -60,9 +60,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from tg500 import dumps, messages
+from tg500 import dumps, g01, messages
 
 __all__ = [
+    "CONTAINER_G01",
     "CONTAINER_RAW",
     "CONTAINER_SMF",
     "CONTAINER_SYX",
@@ -78,6 +79,7 @@ __all__ = [
 CONTAINER_SYX = "syx"
 CONTAINER_SMF = "smf"
 CONTAINER_RAW = "raw"
+CONTAINER_G01 = "g01"
 
 #: The raw record widths E2 defines, mapped to the format that owns them.
 #:
@@ -120,6 +122,9 @@ class SourceRecord:
     :func:`tg500.messages.bulk_dump` when the record is sent back to a unit.
     ``mt`` and ``mn`` are :data:`None` for a bare record file, which has no
     header to carry them; ``device`` is :data:`None` for the same reason.
+    ``source_bank`` names the bank inside the source container (a `.G01`
+    bank such as ``voice1`` or a TG500 bank key) and ``source_profile`` says
+    which convention that bank key uses.
     """
 
     index: int
@@ -130,6 +135,8 @@ class SourceRecord:
     mt: int | None
     mn: int | None
     device: int | None
+    source_bank: str | None = None
+    source_profile: str | None = None
 
 
 @dataclass(frozen=True)
@@ -171,6 +178,19 @@ def _payload_name(data: bytes, kind: str) -> str:
         return dumps.decode_name(data[dumps.NAME_SLICE])
     except ValueError:
         return dumps.UNKNOWN_NAME
+
+
+def _source_bank(kind: str, memory_type: int | None) -> str | None:
+    """The TG500 bank a bulk frame's memory type names, when it is direct."""
+    if memory_type is None or memory_type == 127:
+        return None
+    if kind == dumps.VOICE:
+        return {0: "int1-voices", 3: "int2-voices"}.get(memory_type)
+    if kind == dumps.PERFORMANCE:
+        return {0: "int1-performances"}.get(memory_type)
+    if kind == dumps.MULTI:
+        return "multi" if memory_type == 0 else None
+    return None
 
 
 def _is_bulk_dump_frame(frame: bytes) -> bool:
@@ -226,6 +246,8 @@ def _records_from_frames(
                 mt=record.mt,
                 mn=record.mn,
                 device=parsed.device,
+                source_bank=_source_bank(record.kind, record.mt),
+                source_profile="tg500",
             )
         )
     if not records:
@@ -428,6 +450,70 @@ def _sysex_from_smf(data: bytes) -> list[bytes]:
     return frames
 
 
+# --- SY85 .G01 ---------------------------------------------------------------
+
+
+def _read_g01(path: str) -> ImportSource:
+    """Read an SY85 ``SY85ALL``/``SY85SYNALL`` container as source records.
+
+    The voices and performances are converted to the TG500 bulk payloads at
+    read time, so the rest of the import path only ever sees records it
+    already understands.  The source bank key is kept for dependency
+    resolution: a performance's layer points at ``voice1``..``voice4``,
+    which are the container's own names.
+    """
+    try:
+        image = g01.read(path)
+    except g01.G01Error as exc:
+        raise ImportFormatError(f"{path}: {exc}") from exc
+    if image.is_wave_container:
+        raise ImportFormatError(
+            f"{path}: wave/sample .G01 containers are not importable records"
+        )
+    if image.is_sequence_container:
+        raise ImportFormatError(
+            f"{path}: song/sequence .G01 containers are out of scope"
+        )
+    records: list[SourceRecord] = []
+    for bank_key in ("perf1", "perf2", "voice1", "voice2", "voice3", "voice4"):
+        bank_records = image.banks.get(bank_key)
+        if not bank_records:
+            continue
+        performance = bank_key.startswith("perf")
+        used = bank_records if performance else bank_records[:63]
+        for record in used:
+            if performance:
+                raw = g01.performance_payload(record)
+                fmt = dumps.FMT_PERF
+                kind = dumps.PERFORMANCE
+            else:
+                raw = g01.voice_payload(record)
+                fmt = dumps.FMT_VOICE
+                kind = dumps.VOICE
+            records.append(
+                SourceRecord(
+                    index=len(records),
+                    kind=kind,
+                    name=record.name,
+                    raw=raw,
+                    fmt=fmt,
+                    mt=None,
+                    mn=record.index,
+                    device=None,
+                    source_bank=bank_key,
+                    source_profile="sy85",
+                )
+            )
+    if not records:
+        raise ImportFormatError(f"{path}: the .G01 holds no voices or performances")
+    return ImportSource(
+        path=path,
+        container=CONTAINER_G01,
+        records=tuple(records),
+        device=None,
+    )
+
+
 # --- raw records -------------------------------------------------------------
 
 
@@ -495,6 +581,8 @@ def read_import(path: str) -> ImportSource:
     data = Path(path).read_bytes()
     if not data:
         raise ImportFormatError(f"{path} is empty")
+    if g01.signature(data):
+        return _read_g01(path)
     if data.startswith(b"MThd"):
         frames = _sysex_from_smf(data)
         return _records_from_frames(frames, path, CONTAINER_SMF)

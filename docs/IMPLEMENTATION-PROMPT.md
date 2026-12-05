@@ -1558,3 +1558,17 @@ use the ladder, fix the test, or record the gap.
   performance payload bytes 85/128/171/214; `performance_payload` normalises
   them. Restored the 212-record pre-test backup, verified 190/190 records in
   the touched banks, bulk protect on.
+
+- 2026-12-06 — G01 import, dependency resolution and reference-aware masks.
+  `importer.read_import` now reads `SY85ALL`/`SY85SYNALL` as converted TG500
+  records and keeps `source_bank`/`source_profile`. Added `tg500.bundle` for
+  performance→voice and multi→performance/voice reference decoding and
+  rewriting (43-byte layer stride, 10-byte part stride, SY85 vs TG500 bank
+  conventions), and `tg500.importplan` for whole-bank, single/select and
+  append plans: closure, destination reuse/free-slot allocation, pointer
+  rewriting, voices→performances→multis order. `import --source-bank` /
+  `--select` / `--append` / `--plan` wires it into the CLI. Performance and
+  multi library fingerprints now mask the reference fields; `db-reindex`
+  recomputes existing digests. Tests cover reference decode/rewrite, closure,
+  collision relocation, append/cut, full destinations, .G01 import and CLI
+  plans. `SY85WVAL` decoding and a family-wide dependency schema remain.

@@ -29,7 +29,7 @@ from typing import cast
 
 import pytest
 
-from tg500 import backup, banks, dumps, messages
+from tg500 import backup, banks, dumps, g01, importplan, messages
 from tg500.bridge import Bridge, DeviceError, DumpChecksumError, ReadBackMismatch
 from tg500ed import cli
 
@@ -105,6 +105,19 @@ class FakeDevice:
 
 def fake_connect(monkeypatch: pytest.MonkeyPatch, device: FakeDevice) -> None:
     monkeypatch.setattr(cli, "_connect", lambda args: device)
+
+
+def g01_image(path: Path) -> Path:
+    """A synthetic SY85ALL container with every bank named."""
+    data = bytearray(0x11000)
+    data[: len(g01.ALL_SIGNATURE)] = g01.ALL_SIGNATURE
+    for key, start in g01.BANK_STARTS.items():
+        for index in range(g01.COUNT):
+            base = start + index * g01.record_size(key)
+            name = f"{key[:2].upper()}{index:02d}Test".encode()[:8]
+            data[base + g01.NAME_OFFSET : base + g01.NAME_OFFSET + 8] = name.ljust(8)
+    path.write_bytes(bytes(data))
+    return path
 
 
 def expected_calls() -> list[tuple[str, int, int]]:
@@ -778,3 +791,109 @@ def test_restore_cannot_make_a_safety_backup_for_the_sy85(
     assert "TG500 profile only" in capsys.readouterr().err
     assert device.writes == []
     assert device.closed
+
+
+# --- G01 import --------------------------------------------------------------
+
+
+def test_import_g01_voice_bank_plan_needs_no_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    device = FakeDevice()
+    fake_connect(monkeypatch, device)
+    source = g01_image(tmp_path / "set.G01")
+
+    code = cli.main(
+        [
+            "--port",
+            "Fake",
+            "--allow-write",
+            "--yes",
+            "import",
+            str(source),
+            "--to",
+            "int1-voices",
+            "--source-bank",
+            "voice1",
+            "--plan",
+        ]
+    )
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "VO00Test" in out
+    assert "int1-voices 000" in out
+    assert device.writes == []
+
+
+def test_import_g01_voice_bank_writes_the_whole_bank(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    device = FakeDevice()
+    fake_connect(monkeypatch, device)
+    source = g01_image(tmp_path / "set.G01")
+
+    code = cli.main(
+        [
+            "--port",
+            "Fake",
+            "--allow-write",
+            "--yes",
+            "import",
+            str(source),
+            "--to",
+            "int1-voices",
+            "--source-bank",
+            "voice1",
+            "--safety",
+            str(tmp_path / "safety"),
+        ]
+    )
+
+    assert code == 0
+    assert len(device.writes) == 63
+    assert {record.fmt for record in device.writes} == {dumps.FMT_VOICE}
+    assert [record.mn for record in device.writes] == list(range(63))
+
+
+def test_import_g01_append_uses_free_slots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    device = FakeDevice()
+    fake_connect(monkeypatch, device)
+    source = g01_image(tmp_path / "set.G01")
+    destination = importplan.Destination.from_profile(
+        banks.TG500,
+        {"int1-voices": {0: record(dumps.FMT_VOICE, 0, 0, "Busy").data}},
+    )
+    monkeypatch.setattr(
+        cli,
+        "_destination_snapshot",
+        lambda _device, _profile: destination,
+    )
+
+    code = cli.main(
+        [
+            "--port",
+            "Fake",
+            "--allow-write",
+            "--yes",
+            "import",
+            str(source),
+            "--to",
+            "int1-voices",
+            "--source-bank",
+            "voice1",
+            "--append",
+            "--safety",
+            str(tmp_path / "safety"),
+        ]
+    )
+
+    assert code == 0
+    assert len(device.writes) == 62
+    assert [record.mn for record in device.writes] == list(range(1, 63))

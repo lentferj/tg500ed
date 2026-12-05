@@ -74,7 +74,25 @@ Supplied archives (filenames; kept outside this repository):
   time plus 50 ms for real connections. It also clears bit 4 in four per-part
   performance bytes (payload offsets 85, 128, 171, 214); the converter clears
   those bits so a write read-back compares equal.
-- `SY85WVAL` decoding remains.
+- **`.G01` is now an importer source**: `tg500.importer.read_import` recognises
+  `SY85ALL`/`SY85SYNALL`, converts each bank to TG500 payloads, and keeps the
+  source bank key and profile for dependency resolution. `tg500cli import FILE
+  --to BANK --source-bank voice1|perf1 [--select N,...] [--append] [--plan]`
+  writes a whole bank, selected records, or appends to free slots.
+- **Dependencies are resolved**: a performance pulls in its active layer
+  voices; a multi pulls in its active performances/voices. The planner
+  allocates or reuses destination slots, rewrites every internal pointer, and
+  writes voices before performances before multis. Preset/card references
+  that are not in the source are left alone (they may already exist on the
+  target); a missing internal dependency is an error.
+- **Duplicate masks are reference-aware**: performance fingerprints ignore
+  the four layer bank/voice-number pointers, and multi fingerprints ignore
+  the sixteen part pointers; switches and v/p select stay significant.
+  `tg500cli db-reindex` recomputes existing library digests after a mask
+  change. This is the option-1 model: the shared library stays template-level,
+  while the import planner is dependency-aware.
+- `.G01` sources provide voices and performances only (no multis, no songs).
+  `SY85WVAL` decoding remains.
 - Corpus check on `SY85_Sound_Disks.zip` (84 containers): 74 `SY85ALL`,
   3 `SY85SYNALL` (same offsets, 64 KB), 3 `SY85SEQ` (songs, out of scope),
   4 `SY85WVALL` (waves). Zero parse errors; full banks decode 64/64 names.

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tg500 import dumps, g01
+from tg500 import dumps, g01, importer
 from tg500ed import cli
 
 
@@ -208,3 +208,39 @@ def test_cli_g01_convert_writes_performance_frames(
     assert last.mn == 63
     assert last.name == "PE63Test"
     assert len(last.data) == g01.PERF_DATA_SIZE
+
+
+def test_importer_reads_a_g01_as_tg500_records(tmp_path: Path) -> None:
+    path = _image(tmp_path / "set.G01")
+    source = importer.read_import(str(path))
+    assert source.container == "g01"
+    counts: dict[tuple[str, str], int] = {}
+    for record in source.records:
+        key = (record.source_bank or "", record.kind)
+        counts[key] = counts.get(key, 0) + 1
+    assert counts == {
+        ("perf1", "performance"): 64,
+        ("perf2", "performance"): 64,
+        ("voice1", "voice"): 63,
+        ("voice2", "voice"): 63,
+        ("voice3", "voice"): 63,
+        ("voice4", "voice"): 63,
+    }
+    first = source.records[0]
+    assert first.source_profile == "sy85"
+    assert first.fmt == dumps.FMT_PERF
+    assert first.name == "PE00Test"
+    assert len(first.raw) == g01.PERF_DATA_SIZE
+
+
+def test_importer_refuses_a_wave_g01(tmp_path: Path) -> None:
+    path = _image(tmp_path / "wave.G01", g01.WAVE_SIGNATURE)
+    with pytest.raises(importer.ImportFormatError, match="wave/sample"):
+        importer.read_import(str(path))
+
+
+def test_db_import_accepts_a_g01(tmp_path: Path) -> None:
+    source = _image(tmp_path / "set.G01")
+    database = tmp_path / "library.db"
+    assert cli.main(["db-import", str(source), "--db", str(database)]) == 0
+    assert database.is_file()
