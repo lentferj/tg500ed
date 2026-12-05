@@ -1405,3 +1405,14 @@ use the ladder, fix the test, or record the gap.
   `_set_status` is thread-safe. Commits `df1ef8a`, `d513029`, plus the startup
   offer and docs. Tests: 3 UI-state, 3 marker, 3 auto-load, 3 config, 2 db-fav,
   3 scan, 1 import cancel, 3 startup. Gate green.
+- 2026-12-05 — close-out verification. `make check`: 1496 passed, 1 skipped;
+  coverage 83% (cli 93%, app 77%). Hardware read suite
+  (`TG500ED_HARDWARE=1 make hardware-test`): 6/6 passed, after restoring one
+  drifted setup byte (voice receive channel 16 → 12) from the H02 reference
+  through the gated write path. Hardware write tools: `h05_gated_writes.py`
+  renamed and restored Int1 voice/performance/multi 000 and Setup 000 with
+  write and restore read-back `ok`; `h06_bulk_protect.py` renamed and restored
+  voice 000 with the bulk-protect round-trip. The TUI's own gate/store/undo and
+  edit/undo handlers were re-run against the unit: both reported read-back
+  verified and undo; slot `int1-voices 000` stayed byte-identical
+  (`da0b4043…`). Bulk protect is back `on`; no residue.

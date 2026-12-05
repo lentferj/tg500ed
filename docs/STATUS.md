@@ -9,8 +9,9 @@ effort, read-only and unverified.
 
 ## Where the project stands
 
-- Software cards T26b through T44 are complete and gated (`make check`
-  green, 1252 tests; 86% overall coverage).
+- Software cards T26b through T44 are complete, plus the autonomous TUI parity
+  run (A1–A26c), the gated-editing wave and the convenience wave. `make check`
+  is green at 1496 passed, 1 skipped; coverage 83% overall.
 - Hardware cards H01–H09 completed on the bench. H04 measured the full effect
   map: 91 types, 712 logical parameters, no empty slots. H07 exercised a
   PC-table write, one init record of each kind, and all 12 panel switches;
@@ -20,19 +21,30 @@ effort, read-only and unverified.
   hardware was used.
 - The opt-in read-only hardware suite (`tests/test_hardware.py`, 6 tests) passes
   with `TG500ED_HARDWARE=1 make hardware-test`; normal `make check` skips it.
+- Real-hardware write validation (2026-12-05): `tools/h05_gated_writes.py`
+  renamed and restored voice/perf/multi/setup through the gated path, and
+  `tools/h06_bulk_protect.py` round-tripped bulk protect; the TUI's own gate,
+  store, edit and undo handlers were also driven against the unit. Every
+  touched record read back byte-identical. A one-byte setup drift (voice
+  receive channel 16 → 12) found by the read suite was restored from the H02
+  reference before the final run.
 - The measured effect map is committed at `tg500/data/effects.json` with
   provenance (`measured_utc`, port, profile, device number, tool). It is one
   TG500's measurement; re-run H04 if another unit or firmware differs.
-- Autonomous TUI parity: Phase D (safety/persistence) complete through
-  A25 export/send/store UI (gated writes, shared `SessionGate`+`WriteSession`,
-  `make check` green, 1394 passed, 1 skipped); see
-  `docs/AUTONOMOUS-TUI-STATE.md`.
+- Autonomous TUI parity: all tasks A1–A26c complete (`RUN COMPLETE`); the
+  browser reaches selection, editors, import, library, backup/restore, undo,
+  init, remote, export/send/store and favourites/search. Follow-up waves made
+  every stored-record editor gated-editable (`+`/`-`, enter save, revert,
+  undo), added persisted UI state, printed-vs-live markers, opt-in auto-load,
+  `db-fav`, off-thread port scan with a first-run offer, and cancellable
+  imports with progress. See `docs/AUTONOMOUS-TUI-STATE.md` and
+  `docs/SIBLING-PARITY-MATRIX.md`.
 - Documentation card D01, full QA D02, the final run log D03 and the
   branch review are complete. Review fixes cover SY85 write refusal, the
   backup skipped-record manifest, the bridge real-time-byte frame split,
   voice-screen value decoding, missing db-record errors and broad CLI/TUI
   test coverage.
-- Final coverage: `tg500ed/cli.py` 93%, `tg500ed/app.py` 72%, overall 86%.
+- Coverage: `tg500ed/cli.py` 93%, `tg500ed/app.py` 77%, overall 83%.
   Remaining uncovered lines are defensive/UI branches, not known defects.
 ## Confirmed vs inferred vs unknown
 
