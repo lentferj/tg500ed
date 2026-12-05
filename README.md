@@ -96,6 +96,31 @@ demo data, never a real instrument.
 Regenerate with `tools/capture_screenshots.py`; `tg500ed --demo` is the screen
 source (no hardware, no port).
 
+## Preset banks and the printed catalog
+
+Preset banks are ROM: the unit has no memory type to read, so the only way to
+see their names is to select each program and read the edit buffer. The
+browser does that lazily when a preset bank is focused — it reports the
+progress and notes that **the unit's current program moves during the scan**;
+nothing is written.
+
+If you prefer instant names without touching the unit, download the TG500
+manual from Yamaha's downloads library
+(<https://usa.yamaha.com/audio/music-audio-production/downloads/>) and build
+the printed catalog from it:
+
+```sh
+python tools/catalog_from_manual.py /path/to/TG500E1.pdf
+```
+
+The script uses `pdftotext` (poppler-utils) or accepts an already extracted
+`.txt` file, reads the manual's voice and performance lists, and writes
+`tg500/data/catalog.json` (gitignored). Printed names appear immediately for
+preset banks; names read from the unit still win, and a disagreement is marked
+`≠` in the browser. Factory internal-bank names are skipped by default because
+your internal memory has probably changed; pass `--include-internal` to add
+them.
+
 ## Configuration
 
 `config.toml` is a local, gitignored settings cache. `tg500ed --scan` probes

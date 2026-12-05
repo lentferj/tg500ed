@@ -1466,3 +1466,19 @@ use the ladder, fix the test, or record the gap.
   bind `n` to rename the focused record (same field on voice, performance,
   multi and drum), saved through the normal gated WriteSession with read-back
   and undo. Help/KEY-MAP updated; new test covers rename + save + undo.
+- 2026-12-05 — preset bank content, in the requested priority order.
+  (1) Direct read: ROM/card banks now start with numbered placeholder slots
+  and, when focused, a worker selects each program (CC0/CC32 + PC, read-only)
+  and reads the edit buffer to fill the names. The status reports progress and
+  says the unit's current program moved; nothing is written. On the real unit
+  pre1-voices read 63/63 names (AP Grand … FI Kalim) and the selection was
+  restored to int1 voice 000 afterwards. (2) Manual catalog:
+  `tools/catalog_from_manual.py` parses the printed Voice/Performance lists
+  from a downloaded PDF (via `pdftotext`) or extracted text and writes
+  `tg500/data/catalog.json`; printed names show immediately, live names win,
+  disagreements keep the `≠` marker, and a voice bank's slot 63 is mapped to
+  the sibling drum bank. The user's own TG500E1.pdf produced 384 names.
+  (2.1) README documents the Yamaha downloads URL and the script.
+  (2.2) The script is the user-facing catalog filler. Tests: manual parser on
+  a synthetic page, printed-overlay/`≠` on preset banks, placeholder and
+  lazy-read behaviour; gate green.

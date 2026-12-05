@@ -178,6 +178,8 @@ class _Bank:
     kind: str
     key: str = ""
     slots: list[_Slot] = field(default_factory=list)
+    #: True once the slot names are known (directly read or filled lazily).
+    loaded: bool = False
 
 
 def _demo_banks() -> list[_Bank]:
@@ -236,13 +238,29 @@ def load_banks(profile: banks.Profile, device: object) -> list[_Bank]:
         if not bank.present:
             continue
         slots: list[_Slot] = []
-        if bank.direct_read and not bank.rom and bank.memory_type is not None:
+        directly_read = (
+            bank.direct_read and not bank.rom and bank.memory_type is not None
+        )
+        if directly_read:
             for index in range(bank.count):
                 record = device.read_record(  # type: ignore[attr-defined]
                     bank.format, bank.memory_type, bank.first + index
                 )
                 slots.append(_Slot(name=record.name))
-        loaded.append(_Bank(name=bank.label, kind=bank.kind, key=bank.key, slots=slots))
+        else:
+            # ROM/card banks need a bank select before the edit-buffer dump.
+            # Show their slots immediately with placeholder names; the app
+            # fills the real names lazily when the bank is focused.
+            slots = [_Slot(name=f"{index:03d}") for index in range(bank.count)]
+        loaded.append(
+            _Bank(
+                name=bank.label,
+                kind=bank.kind,
+                key=bank.key,
+                slots=slots,
+                loaded=directly_read,
+            )
+        )
     return loaded
 
 
@@ -258,11 +276,24 @@ def cached_banks(profile: banks.Profile) -> list[_Bank]:
         if not bank.present:
             continue
         slots: list[_Slot] = []
-        if bank.direct_read and not bank.rom and bank.memory_type is not None:
+        directly_read = (
+            bank.direct_read and not bank.rom and bank.memory_type is not None
+        )
+        if directly_read:
             for index in range(bank.count):
                 name = names.get(livenames.key(bank.key, index), f"{index:03d}")
                 slots.append(_Slot(name=name))
-        loaded.append(_Bank(name=bank.label, kind=bank.kind, key=bank.key, slots=slots))
+        else:
+            slots = [_Slot(name=f"{index:03d}") for index in range(bank.count)]
+        loaded.append(
+            _Bank(
+                name=bank.label,
+                kind=bank.kind,
+                key=bank.key,
+                slots=slots,
+                loaded=directly_read,
+            )
+        )
     return loaded
 
 
@@ -482,6 +513,7 @@ class Tg500edApp(App):
         self.banks: list[_Bank] = (
             _demo_banks() if self.demo or not port else cached_banks(self.profile_obj)
         )
+        self._apply_printed_names()
         self.current_bank_index = 0
         # True while the bank table is being rebuilt: the row-0 highlight a
         # clear() emits must not silently select bank 0.
@@ -515,6 +547,8 @@ class Tg500edApp(App):
         #: Background import state (progress line and Esc-cancel).
         self._import_running: bool = False
         self._import_cancelled: bool = False
+        #: Bank keys whose ROM/card names are being read by a worker.
+        self._bank_loads: set[str] = set()
         if favorites is not None:
             self.favourites = favorites
         elif favorites_path is not None:
@@ -606,11 +640,14 @@ class Tg500edApp(App):
     def _show_loaded_banks(self, loaded: list[_Bank], status: str) -> None:
         cache_bank_names(loaded)
         self.banks = loaded
+        self._apply_printed_names(loaded)
         self.current_bank_index = min(self.current_bank_index, len(loaded) - 1)
         self._populate_banks()
         self._populate_slots()
         self._update_detail()
         self._set_status(status)
+        if self.banks:
+            self._maybe_load_bank_names(self.banks[self.current_bank_index])
 
     def _set_status(self, text: str) -> None:
         ui_thread = getattr(self, "_ui_thread", None)
@@ -861,10 +898,31 @@ class Tg500edApp(App):
             self._populate_slots()
             self._update_detail()
             self._save_ui_state()
+            if self.banks:
+                self._maybe_load_bank_names(self.banks[self.current_bank_index])
         elif table.id == "slot-table":
             self._update_detail_for_cursor(event.cursor_row)
             self._save_ui_state()
             self._schedule_auto_load()
+
+    def _apply_printed_names(self, loaded: list[_Bank] | None = None) -> None:
+        """Overlay the printed catalog onto slot names.
+
+        Direct banks already carry live names; ROM/card banks start with
+        numeric placeholders, so a catalog made from the manual gives them
+        readable names before the (slower) select-and-read pass runs. The
+        printed name is kept separately for the difference marker.
+        """
+        banks_list = self.banks if loaded is None else loaded
+        for bank in banks_list:
+            bank_id = self._favourite_bank_id(bank)
+            for index, slot in enumerate(bank.slots):
+                printed = self._printed_name(bank_id, index, slot)
+                if not printed:
+                    continue
+                slot.printed = printed
+                if not bank.loaded and slot.name == f"{index:03d}":
+                    slot.name = printed
 
     def _save_ui_state(self) -> None:
         """Persist bank, slot, view and filters; best effort, never fatal."""
@@ -958,6 +1016,8 @@ class Tg500edApp(App):
                         break
         finally:
             self._restoring_ui = False
+        if self.banks:
+            self._maybe_load_bank_names(self.banks[self.current_bank_index])
 
     def _update_detail_for_cursor(self, row: int) -> None:
         if not self.banks:
@@ -1094,9 +1154,87 @@ class Tg500edApp(App):
         except Exception as exc:  # pragma: no cover - worker failure
             self._set_status(f"reconnect failed: {exc}")
 
+    def _maybe_load_bank_names(self, bank: _Bank) -> None:
+        """Read a ROM/card bank's names lazily by selecting each program.
+
+        Those banks have no memory type, so the only way to see their names is
+        a bank select + edit-buffer dump per slot. That changes the unit's
+        current program while it runs, so it happens on demand, in a worker,
+        and says so in the status line.
+        """
+        if self.demo or not self.port:
+            return
+        key = str(getattr(bank, "key", "") or "")
+        if not key or bank.loaded or key in self._bank_loads:
+            return
+        try:
+            profile_bank = banks.bank(self.profile_obj, key)
+        except KeyError:
+            return
+        if profile_bank.direct_read or not profile_bank.rom:
+            return
+        self._bank_loads.add(key)
+        self._set_status(
+            f"reading {bank.name} names ({profile_bank.count} selections) ..."
+        )
+        self._read_bank_names_worker(key)
+
+    @work(thread=True)
+    def _read_bank_names_worker(self, bank_key: str) -> None:
+        names: dict[int, str] = {}
+        total = 0
+        try:
+            profile_bank = banks.bank(self.profile_obj, bank_key)
+            total = profile_bank.count
+            device = self.device
+            if device is None:
+                return
+            for index in range(profile_bank.count):
+                try:
+                    selection = banks.selection(self.profile_obj, bank_key, index)
+                    for message in selection.messages(self.channel):
+                        device.send(bytes(message))
+                    record = device.read_record(profile_bank.format, 127, 0)
+                    names[index] = record.name
+                except Exception:
+                    continue
+                if index and index % 16 == 0:
+                    self.call_from_thread(
+                        self._bank_load_progress, bank_key, index, total
+                    )
+        finally:
+            self.call_from_thread(self._bank_names_loaded, bank_key, names, total)
+
+    def _bank_load_progress(self, bank_key: str, done: int, total: int) -> None:
+        if self.banks and self.banks[self.current_bank_index].key == bank_key:
+            self._set_status(f"reading {bank_key} names: {done}/{total} ...")
+
+    def _bank_names_loaded(
+        self, bank_key: str, names: dict[int, str], total: int
+    ) -> None:
+        self._bank_loads.discard(bank_key)
+        bank = next((b for b in self.banks if b.key == bank_key), None)
+        if bank is None:
+            return
+        for index, name in names.items():
+            if 0 <= index < len(bank.slots):
+                bank.slots[index].name = name
+        bank.loaded = True
+        if self.banks[self.current_bank_index] is bank:
+            self._populate_slots()
+            self._update_detail()
+        if names:
+            self._set_status(
+                f"read {len(names)}/{total} names from {bank.name}; "
+                "the unit's current program moved during the scan"
+            )
+        else:
+            self._set_status(f"could not read {bank.name} names")
+
     def action_reload(self) -> None:
         if self.demo or not self.port:
             self.banks = _demo_banks()
+            self._apply_printed_names()
             self._populate_banks()
             self._populate_slots()
             self._update_detail()
@@ -1105,7 +1243,9 @@ class Tg500edApp(App):
         self._set_status(f"reloading {self.port} ...")
         self._load_device()
 
-    def _stored_record_data(self, bank: Any, index: int) -> bytes | None:
+    def _stored_record_data(  # noqa: PLR0911
+        self, bank: Any, index: int
+    ) -> bytes | None:
         """The focused slot's record payload, from a live unit or demo device.
 
         The browser cache holds names only, so an editor page must read the
@@ -1127,7 +1267,16 @@ class Tg500edApp(App):
                 return None
             value = getattr(device, kind, None)
             return bytes(value) if isinstance(value, (bytes, bytearray)) else None
-        if profile_bank is None or profile_bank.memory_type is None:
+        if profile_bank is None:
+            return None
+        if profile_bank.memory_type is None:
+            # ROM/card banks answer only through the edit buffer after their
+            # program was selected (`enter`), so show that buffer read-only.
+            if profile_bank.rom:
+                try:
+                    return device.read_record(profile_bank.format, 127, 0).data
+                except Exception:
+                    return None
             return None
         try:
             record = device.read_record(

@@ -50,7 +50,7 @@ was restored byte-identically.
 | MIDI channel selection | `[`/`]`/`c` | `[`/`]`/`c` | `[`/`]`/`c`, persisted | none |
 | Device number / ID | CLI | CLI, `i` info | CLI `--device-number`, config | none |
 | Demo mode | yes | yes | yes | none |
-| Live-name cache | yes | yes, marks printed vs live | yes (sidecar); printed names used for search | **disagreement marker missing** |
+| Live-name cache | yes | yes, marks printed vs live | yes (sidecar); printed names from the manual catalog; `≠` marker | none |
 | Help screen | `?` | `?` | `?` | none |
 | Restores UI state (bank/slot/view/filters) | yes | yes | yes (`config.toml`) | none |
 
@@ -68,6 +68,7 @@ was restored byte-identically.
 | Ratings 0–5 / tags / notes | yes | yes | yes | none |
 | Favourite / rating / category filters | yes | rating only | view cycle + rating + category | none |
 | Catalog vs live marking | `src` column | `*` marker | `≠` marker (with `♥` for favourites) | none |
+| Preset (ROM) bank listing | catalog file | manual catalog | printed names from the manual catalog, live names read on focus | none |
 | Reread names / rebuild catalog | `R` documented but **unbound** | none by design | `r` reload (banks + live names) | none |
 
 ### 2.3 Editing
