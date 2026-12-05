@@ -11,7 +11,7 @@ effort, read-only and unverified.
 
 - Software cards T26b through T44 are complete, plus the autonomous TUI parity
   run (A1–A26c), the gated-editing wave and the convenience wave. `make check`
-  is green at 1496 passed, 1 skipped; coverage 83% overall.
+  is green at 1505 passed, 1 skipped; coverage 83% overall.
 - Hardware cards H01–H09 completed on the bench. H04 measured the full effect
   map: 91 types, 712 logical parameters, no empty slots. H07 exercised a
   PC-table write, one init record of each kind, and all 12 panel switches;
