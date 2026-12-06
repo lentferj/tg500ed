@@ -1572,3 +1572,28 @@ use the ladder, fix the test, or record the gap.
   recomputes existing digests. Tests cover reference decode/rewrite, closure,
   collision relocation, append/cut, full destinations, .G01 import and CLI
   plans. `SY85WVAL` decoding and a family-wide dependency schema remain.
+
+- 2026-12-06 — G01 dependency hardware verification and TUI plan path.
+  Planned `CO Dream` from `FACT_SET.G01` with an empty destination and wrote
+  its two voice dependencies (`AP Grand` Int1 008, `SP Space` Int2 001) plus
+  the performance (Int1 000) through the gated session. All three read back
+  with 0 differing bytes; the rewritten layer pointers decoded as
+  `int1-voices 008` / `int2-voices 001`. Restored the 212-record backup and
+  verified the three slots byte-identically; protect on. Moved the destination
+  snapshot into `importplan.snapshot`; the TUI import flow now prompts for a
+  `.G01` source bank and mode, builds the plan in a worker, confirms it, and
+  writes the ordered steps through `WriteSession`.
+
+- 2026-12-06 — SDS implementation and read-only hardware verification.
+  Added `tg500/sds.py`: header/packet codec, 7-bit word packing, file
+  parse/build, download/upload handshake, and request/ACK/WAIT/NAK/CANCEL
+  builders. All 48 captured `Samples/*.syx` files round-trip byte-for-byte.
+  Added `sample-info`, `sample-backup` and `sample-send` (`--wait-request`,
+  `--confirm`, pre-send backup, dump-back verify). Hardware probe found
+  samples 000/001 (16-bit, 36 kHz, 50,160 words) and 002 (16-bit, 44.1 kHz,
+  373,248 words); samples 003–063 empty. Backed all three up; a second dump of
+  sample 000 matched byte-for-byte. Measured the download handshake
+  (`ACK(p)+WAIT(p)` -> packet p). Upload verification is pending the user
+  reaching the panel-only Sample Receive confirmation; the remote switch table
+  has no numeric keypad and no LCD read, so full eosed/k2kremote-style driving
+  is not available.

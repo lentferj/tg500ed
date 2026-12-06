@@ -91,6 +91,18 @@ Supplied archives (filenames; kept outside this repository):
   `tg500cli db-reindex` recomputes existing library digests after a mask
   change. This is the option-1 model: the shared library stays template-level,
   while the import planner is dependency-aware.
+- **Hardware check of the dependency rewrite**: `FACT_SET.G01` performance
+  `CO Dream` was planned with an empty destination, then written through the
+  gated session. It pulled in `AP Grand` (Int1 voice 008) and `SP Space`
+  (Int2 voice 001), wrote the performance to Int1 performance 000, and all
+  three records read back with **0 differing bytes**. The performance's
+  pointers read back as `int1-voices 008` / `int2-voices 001`. The 212-record
+  backup was restored and the three slots verified byte-identically; protect
+  back on.
+- **The TUI uses the same planner**: pressing `i` on a `.G01` preview now
+  asks for the source bank and mode (`whole`/`append`/`single`), resolves the
+  plan in a worker, shows the dependency/root steps for confirmation, then
+  writes voices before performances/multis through the shared `WriteSession`.
 - `.G01` sources provide voices and performances only (no multis, no songs).
   `SY85WVAL` decoding remains.
 - Corpus check on `SY85_Sound_Disks.zip` (84 containers): 74 `SY85ALL`,
@@ -164,27 +176,46 @@ banks.
    - `SY85WVAL` decoding remains for sets that only ship the disk image (the
      Ambient/Techno sets also provide the same samples as SDS).
 1. **SDS core** (`tg500/sds.py`)
-   - Frame codec: dump request, header, data packets, ACK/NAK/WAIT/CANCEL,
-     XOR checksum, 7-bit packing.
-   - Unit tests against the captured `Samples/*.syx` files (no hardware).
+   - done: dump request, header, data packets, ACK/NAK/WAIT/CANCEL, XOR
+     checksum, 7-bit packing, 16-bit word coding.
+   - done: all 48 captured `Samples/*.syx` files parse and rebuild
+     byte-for-byte.
 2. **`sample-info`** (read-only)
-   - Dump-request each sample number, keep the header, cancel the data stream;
-     table of occupied slots, bits, rate, length, loop.
-   - Answer the `$1f` clamp question on hardware.
-   - TUI page later; CLI first.
+   - done: probes each sample number, keeps the header, cancels the stream;
+     table of number, bits, rate, frames, seconds, loop.
+   - Hardware: samples 000/001 are 16-bit 36.0 kHz, 50,160 words; sample 002
+     is 16-bit 44.1 kHz, 373,248 words. Numbers 003–063 were empty.
 3. **`sample-backup DIR`**
-   - Full SDS dump per sample to `.syx`, plus a manifest (number, header
-     fields, SHA-256). Read-only against the unit.
+   - done: full SDS dump per sample to `.syx` plus a manifest (number, header
+     fields, word count, SHA-256).
+   - Hardware: samples 000, 001 and 002 backed up; a second dump of sample 000
+     matched the first byte-for-byte.
+   - Download handshake measured: after the header the TG500 answers
+     `ACK(p)+WAIT(p)` with data packet `p`; one final ACK closes the dump.
 4. **`sample-send FILE…`**
-   - SDS send with ACK/WAIT/NAK and retransmit; refuse without an explicit
-     flag; require the unit to be in Sample Receive; take/point at a backup
-     first; dump back to verify.
+   - implemented: header + packets with ACK/WAIT/NAK, retransmit, pre-send
+     SDS backup, dump-back verification.
+   - `--wait-request` listens for the unit's Sample Receive dump request;
+     `--confirm` presses the documented `+1/YES` switch first.
+   - **Hardware upload verification is still pending**: the TG500's Sample
+     Receive mode is panel-only, so the user must reach the `Sure?` screen.
    - Never run automatically on connect.
-5. **Assignments and names**
+5. **Remote panel navigation** (idea, not implemented)
+   - The TG500 exposes only 12 switch-remote keys (`SW1`..`SW12`): mode
+     keys, cursor, PAGE, ENTER/EXIT, −1/NO and +1/YES. The numeric keypad is
+     not remote-controllable and there is no documented LCD read message, so
+     this cannot be a full eosed/k2kremote-style screen-driven flow.
+   - Explore a safe, deterministic panel state machine for the Wave Edit
+     path using cursor/PAGE/ENTER and the sample-dump request as the success
+     signal. `sample-send --confirm` already presses `+1/YES` after the user
+     reaches the Sample Receive confirmation; a later `sample-receive` could
+     guide the rest. Never send STORE/COPY, and never press ENTER on a screen
+     whose state is unknown.
+6. **Assignments and names**
    - Since MIDI cannot dump Wave Edit data, keep a local annotation sidecar
      (waveform names, sample key maps, notes) supplied by the user or parsed
      from a set’s allocation chart.
-6. **Library/set integration**
+7. **Library/set integration**
    - Import a sample set (SDS folder + metadata), show it in the library, and
      batch-send as one operation with a progress line and cancel.
 

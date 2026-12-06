@@ -28,7 +28,10 @@ the same bank map as the TUI, and closes the port in a ``finally``.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -49,6 +52,7 @@ from tg500 import (
     messages,
     model,
     params,
+    sds,
     syxdb,
 )
 from tg500.bridge import (
@@ -484,33 +488,6 @@ def _selected_slots(text: str | None) -> list[int] | None:
         ) from None
 
 
-def _destination_snapshot(
-    device: Bridge, profile: banks.Profile
-) -> importplan.Destination:
-    """Read the writable sound banks, so the planner knows what is free."""
-    records: dict[str, dict[int, bytes]] = {}
-    for bank in profile.banks:
-        if (
-            bank.rom
-            or not bank.present
-            or not bank.writable
-            or bank.memory_type is None
-            or bank.kind not in (dumps.VOICE, dumps.PERFORMANCE, dumps.MULTI)
-        ):
-            continue
-        slots: dict[int, bytes] = {}
-        for index in range(bank.count):
-            try:
-                record = device.read_record(
-                    bank.format, bank.memory_type, bank.first + index
-                )
-            except DeviceError as exc:
-                raise CliError(f"cannot read {bank.label}: {exc}", code=1) from exc
-            slots[bank.first + index] = record.data
-        records[bank.key] = slots
-    return importplan.Destination.from_profile(profile, records)
-
-
 def _cmd_import(  # noqa: C901, PLR0912 - the plan has several optional shapes
     device: Bridge | None, args: argparse.Namespace
 ) -> None:
@@ -560,7 +537,10 @@ def _cmd_import(  # noqa: C901, PLR0912 - the plan has several optional shapes
     _require_writable_bank(target, profile)
     if selected is not None and source_bank is None:
         raise CliError("--select needs --source-bank", code=2)
-    destination = _destination_snapshot(device, profile)
+    try:
+        destination = importplan.snapshot(device, profile)
+    except DeviceError as exc:
+        raise CliError(f"cannot read the destination: {exc}", code=1) from exc
     planner = importplan.Planner(source, destination, target_profile=profile)
     if source_bank is not None:
         if selected is not None:
@@ -1654,6 +1634,218 @@ def _cmd_protect(device: Bridge, args: argparse.Namespace) -> None:
     print(f"bulk protect {'off' if value == 0 else 'on'}")
 
 
+def _sds_client(device: Bridge, args: argparse.Namespace) -> sds.SdsClient:
+    return sds.SdsClient(
+        device.transport,
+        channel=getattr(args, "channel", None) or 0,
+        timeout=float(getattr(args, "timeout", 1.0)),
+    )
+
+
+def _sample_range(args: argparse.Namespace) -> range:
+    first = int(getattr(args, "first", 0))
+    last = int(getattr(args, "last", 63))
+    if not 0 <= first <= last <= 0x3FFF:
+        raise CliError("sample range must be 0..16383 with first <= last", code=2)
+    return range(first, last + 1)
+
+
+def _cmd_sample_info(device: Bridge | None, args: argparse.Namespace) -> None:
+    if device is None:
+        raise CliError("sample-info needs a unit", code=2)
+    client = _sds_client(device, args)
+    rows: list[list[str]] = []
+    found: list[dict[str, object]] = []
+    for number in _sample_range(args):
+        try:
+            header = client.probe(number)
+        except sds.SdsError as exc:
+            print(f"sample {number:03d}: {exc}", file=sys.stderr)
+            continue
+        if header is None or header.frames == 0:
+            continue
+        note = "" if header.number == number else f" (answered as {header.number})"
+        rows.append(
+            [
+                f"{number:03d}",
+                f"{header.number:03d}{note}",
+                str(header.bits),
+                f"{header.rate:.0f}",
+                str(header.frames),
+                f"{header.seconds:.3f}",
+                f"{header.loop_start}-{header.loop_end}",
+                {sds.LOOP_FORWARD: "fwd", sds.LOOP_ALTERNATE: "alt"}.get(
+                    header.loop_type, "off"
+                ),
+            ]
+        )
+        found.append(
+            {
+                "number": header.number,
+                "bits": header.bits,
+                "rate": round(header.rate, 3),
+                "frames": header.frames,
+                "seconds": round(header.seconds, 3),
+                "loop_start": header.loop_start,
+                "loop_end": header.loop_end,
+                "loop_type": header.loop_type,
+            }
+        )
+    if args.json:
+        print(json.dumps(found, indent=2))
+        return
+    if not rows:
+        print("no samples found")
+        return
+    print(
+        render.table(
+            ["#", "sample", "bits", "rate", "frames", "seconds", "loop", "type"],
+            rows,
+        )
+    )
+
+
+def _cmd_sample_backup(device: Bridge | None, args: argparse.Namespace) -> None:
+    if device is None:
+        raise CliError("sample-backup needs a unit", code=2)
+    destination = Path(args.dir)
+    if destination.exists() and any(destination.iterdir()) and not args.force:
+        raise CliError(f"{destination} is not empty; pass --force to add to it", code=2)
+    destination.mkdir(parents=True, exist_ok=True)
+    client = _sds_client(device, args)
+    manifest: list[dict[str, object]] = []
+    errors: list[str] = []
+    seen: set[int] = set()
+    for number in _sample_range(args):
+        try:
+            header = client.probe(number)
+            if header is None or header.frames == 0:
+                continue
+            if header.number in seen:
+                print(
+                    f"sample {number:03d} answered as {header.number:03d}; "
+                    "already captured"
+                )
+                continue
+            sample = client.download(header.number)
+        except sds.SdsError as exc:
+            errors.append(f"sample {number:03d}: {exc}")
+            continue
+        data = sds.build_file(sample)
+        path = destination / f"sample{sample.header.number:02d}.syx"
+        path.write_bytes(data)
+        seen.add(sample.header.number)
+        manifest.append(
+            {
+                "number": sample.header.number,
+                "bits": sample.header.bits,
+                "rate": round(sample.header.rate, 3),
+                "period_ns": sample.header.period_ns,
+                "frames": sample.header.frames,
+                "words": len(sample.words),
+                "loop_start": sample.header.loop_start,
+                "loop_end": sample.header.loop_end,
+                "loop_type": sample.header.loop_type,
+                "file": path.name,
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+        )
+        print(
+            f"sample {sample.header.number:03d}: {len(data)} bytes, "
+            f"{sample.header.frames} words at {sample.header.rate:.0f} Hz"
+        )
+    (destination / "manifest.json").write_text(
+        json.dumps(
+            {
+                "created_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+                "port": getattr(device.transport, "name", ""),
+                "samples": manifest,
+                "errors": errors,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    print(f"backed up {len(manifest)} sample(s) to {destination}")
+    if errors:
+        raise CliError("; ".join(errors), code=1)
+
+
+def _cmd_sample_send(  # noqa: C901, PLR0912 - backup, wait, upload and verify
+    device: Bridge | None, args: argparse.Namespace
+) -> None:
+    if device is None:
+        raise CliError("sample-send needs a unit", code=2)
+    if not (args.allow_write and args.yes):
+        raise CliError(
+            "sample-send overwrites wave RAM; pass --allow-write and --yes", code=2
+        )
+    client = _sds_client(device, args)
+    safety = (
+        Path(args.safety)
+        if args.safety
+        else Path(f"sample-pre-send-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}")
+    )
+    safety.mkdir(parents=True, exist_ok=True)
+    pairs = [
+        (filename, sds.parse_file(Path(filename).read_bytes()))
+        for filename in args.files
+    ]
+    if args.confirm:
+        print("pressing the panel's +1/YES ...")
+        device.send(messages.switch_remote(9, True))
+        time.sleep(0.05)
+        device.send(messages.switch_remote(9, False))
+    if args.wait_request:
+        print("waiting for the unit's Sample Receive request ...")
+        requested = client.wait_request(args.timeout)
+        print(f"unit requested sample {requested:03d}")
+        pairs = [pair for pair in pairs if pair[1].header.number == requested]
+        if not pairs:
+            raise CliError(
+                f"no file holds sample {requested:03d}; nothing sent", code=2
+            )
+    for filename, sample in pairs:
+        number = sample.header.number
+        print(f"{filename}: sample {number:03d}, {sample.header.frames} words")
+        if not args.wait_request:
+            # A probe cancels the unit's Sample Receive session, so it is
+            # only safe before the receive request has been answered.
+            try:
+                old_header = client.probe(number)
+                if old_header is not None and old_header.frames:
+                    old = client.download(old_header.number)
+                    old_path = safety / f"sample{old.header.number:02d}.syx"
+                    old_path.write_bytes(sds.build_file(old))
+                    print(f"  saved previous sample to {old_path}")
+            except sds.SdsError as exc:
+                print(
+                    f"  warning: could not back up the old sample: {exc}",
+                    file=sys.stderr,
+                )
+        try:
+            client.upload(sample)
+        except sds.SdsError as exc:
+            raise CliError(
+                f"{filename}: {exc}; is the unit in Wave Edit > Sample Dump > Receive?",
+                code=1,
+            ) from exc
+        if not args.no_verify:
+            header = client.probe(number)
+            if header is None:
+                raise CliError(
+                    f"{filename}: the unit did not dump the sample back", code=1
+                )
+            got = client.download(header.number)
+            if got.header.bits != sample.header.bits or got.words != sample.words:
+                raise CliError(
+                    f"{filename}: read-back differs from the sent sample", code=1
+                )
+            print(f"  verified sample {number:03d} by dumping it back")
+    print(f"sample send complete; previous content in {safety}")
+
+
 def _cmd_g01_info(_device: Bridge | None, args: argparse.Namespace) -> None:
     image = g01.read(args.file)
     payload = {
@@ -1826,6 +2018,9 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "db-import": _cmd_db_import,
     "db-list": _cmd_db_list,
     "db-fav": _cmd_db_fav,
+    "sample-info": _cmd_sample_info,
+    "sample-backup": _cmd_sample_backup,
+    "sample-send": _cmd_sample_send,
     "g01-info": _cmd_g01_info,
     "g01-convert": _cmd_g01_convert,
     "db-rate": _cmd_db_rate,
@@ -2310,6 +2505,35 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp.add_argument("id", type=int)
     sp.add_argument("note")
     sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+
+    sp = sub.add_parser("sample-info", help="probe the unit's SDS sample slots")
+    sp.add_argument("--first", type=int, default=0)
+    sp.add_argument("--last", type=int, default=63)
+    sp.add_argument("--timeout", type=float, default=1.0)
+    sp.add_argument("--json", action="store_true")
+
+    sp = sub.add_parser("sample-backup", help="dump every occupied SDS sample")
+    sp.add_argument("dir")
+    sp.add_argument("--first", type=int, default=0)
+    sp.add_argument("--last", type=int, default=63)
+    sp.add_argument("--timeout", type=float, default=2.0)
+    sp.add_argument("--force", action="store_true")
+
+    sp = sub.add_parser("sample-send", help="send SDS samples to wave RAM")
+    sp.add_argument("files", nargs="+")
+    sp.add_argument("--safety", default=None, metavar="DIR")
+    sp.add_argument("--timeout", type=float, default=2.0)
+    sp.add_argument("--no-verify", action="store_true")
+    sp.add_argument(
+        "--wait-request",
+        action="store_true",
+        help="wait for the unit's Sample Receive dump request first",
+    )
+    sp.add_argument(
+        "--confirm",
+        action="store_true",
+        help="press the panel's +1/YES before waiting (Sample Receive Sure?)",
+    )
 
     sp = sub.add_parser(
         "g01-info",
