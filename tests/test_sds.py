@@ -182,3 +182,14 @@ def test_matches_checks_the_header() -> None:
         words=original.words,
     )
     assert not other.matches(original)
+
+
+def test_open_loop_sends_header_then_packets_without_handshake() -> None:
+    original = sample(frames=45)
+    transport = FakeSdsTransport(original)
+    client = sds.SdsClient(transport, gap=0)
+    client.upload_open_loop(original, gap=0)
+    assert len(transport.sent) == 1 + 2  # header + two packets for 45 words
+    assert len(transport.sent[0]) == sds.HEADER_LEN
+    assert all(len(frame) == sds.DATA_PACKET_LEN for frame in transport.sent[1:])
+    assert all(frame[3] != sds.SDS_ACK for frame in transport.sent)

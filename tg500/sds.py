@@ -521,8 +521,25 @@ class SdsClient:
         words = _decode_words(bytes(payload), header.bits, len(payload) // width)
         return SdsSample(header=header, words=tuple(words))
 
+    def upload_open_loop(self, sample: SdsSample, *, gap: float = 0.05) -> None:
+        """Send one sample without waiting for SDS handshakes.
+
+        The TG500 accepts an unsolicited sample dump and appends it to the
+        next free slot; Sector101's tutorial sends samples this way with C6.
+        The caller is responsible for pacing and for having taken a backup.
+        """
+        self.drain()
+        for frame in messages.split_sysex(build_file(sample)):
+            self.transport.send(frame)
+            if gap:
+                time.sleep(gap)
+
     def upload(self, sample: SdsSample) -> None:
-        """Send one sample.  The unit must be in Sample Receive mode."""
+        """Send one sample with the SDS handshake.
+
+        This is for a unit that is already in Sample Receive and has sent a
+        dump request.  An unsolicited dump uses :meth:`upload_open_loop`.
+        """
         self.drain()
         header = sample.header
         self._send(build_header(header))

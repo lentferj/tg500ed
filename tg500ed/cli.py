@@ -1772,6 +1772,82 @@ def _cmd_sample_backup(device: Bridge | None, args: argparse.Namespace) -> None:
         raise CliError("; ".join(errors), code=1)
 
 
+def _require_sds_writable(device: Bridge) -> None:
+    """Sample Receive is blocked by bulk protect; name it before sending."""
+    try:
+        record = device.read_record(dumps.FMT_SETUP, 0, 0)
+    except DeviceError:
+        return
+    if _SETUP_BINDINGS.get(record.data, "bulk_protect_switch"):
+        raise CliError(
+            "bulk protect is on; the TG500 blocks sample receive. "
+            "Run 'tg500cli --allow-write --yes protect off' first.",
+            code=2,
+        )
+
+
+def _cmd_sample_bank_send(device: Bridge | None, args: argparse.Namespace) -> None:
+    if device is None:
+        raise CliError("sample-bank-send needs a unit", code=2)
+    if not (args.allow_write and args.yes):
+        raise CliError(
+            "sample-bank-send writes wave RAM; pass --allow-write and --yes", code=2
+        )
+    directory = Path(args.dir)
+    files = sorted(directory.glob("sample*.syx"))
+    if not files:
+        raise CliError(f"no sample*.syx files in {directory}", code=2)
+    samples = [sds.parse_file(path.read_bytes()) for path in files]
+    samples = [
+        sample
+        for sample in samples
+        if int(args.first) <= sample.header.number <= int(args.last)
+    ]
+    if not samples:
+        raise CliError("no samples in the requested number range", code=2)
+    _require_sds_writable(device)
+    client = _sds_client(device, args)
+    total = len(samples)
+    ordered = sorted(samples, key=lambda item: item.header.number)
+    # A dump request during the receive interrupts the TG500's write, so the
+    # whole batch is sent first and only then verified.
+    time.sleep(float(args.initial_settle))
+    for position, sample in enumerate(ordered, 1):
+        number = sample.header.number
+        print(
+            f"[{position}/{total}] sample {number:03d}: "
+            f"{sample.header.frames} words at {sample.header.rate:.0f} Hz",
+            flush=True,
+        )
+        client.upload_open_loop(sample, gap=float(args.gap))
+        time.sleep(float(args.settle))
+    if args.no_verify:
+        print("sample bank send complete (verification skipped)")
+        return
+    time.sleep(float(args.verify_delay))
+    verified = 0
+    missing = 0
+    for sample in ordered:
+        number = sample.header.number
+        header = client.probe(number)
+        if header is None or header.frames == 0:
+            print(
+                f"sample {number:03d}: not dumpable at its number "
+                "(may be above the SDS $1f limit or not stored)"
+            )
+            missing += 1
+            continue
+        got = client.download(number)
+        if got.matches(sample):
+            verified += 1
+        else:
+            print(f"sample {number:03d}: WARNING: read-back differs")
+    print(
+        f"sample bank send complete: {verified} verified, "
+        f"{missing} not dumpable, {total} sent"
+    )
+
+
 def _cmd_sample_send(  # noqa: C901, PLR0912 - backup, wait, upload and verify
     device: Bridge | None, args: argparse.Namespace
 ) -> None:
@@ -2021,6 +2097,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "sample-info": _cmd_sample_info,
     "sample-backup": _cmd_sample_backup,
     "sample-send": _cmd_sample_send,
+    "sample-bank-send": _cmd_sample_bank_send,
     "g01-info": _cmd_g01_info,
     "g01-convert": _cmd_g01_convert,
     "db-rate": _cmd_db_rate,
@@ -2518,6 +2595,18 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp.add_argument("--last", type=int, default=63)
     sp.add_argument("--timeout", type=float, default=2.0)
     sp.add_argument("--force", action="store_true")
+
+    sp = sub.add_parser(
+        "sample-bank-send", help="send a directory of SDS samples in number order"
+    )
+    sp.add_argument("dir")
+    sp.add_argument("--gap", type=float, default=0.05)
+    sp.add_argument("--settle", type=float, default=0.5)
+    sp.add_argument("--initial-settle", type=float, default=1.0)
+    sp.add_argument("--verify-delay", type=float, default=2.0)
+    sp.add_argument("--first", type=int, default=0)
+    sp.add_argument("--last", type=int, default=99)
+    sp.add_argument("--no-verify", action="store_true")
 
     sp = sub.add_parser("sample-send", help="send SDS samples to wave RAM")
     sp.add_argument("files", nargs="+")

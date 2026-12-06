@@ -1606,3 +1606,11 @@ use the ladder, fix the test, or record the gap.
   frames only. Samples 000–002 stayed intact (sample 000 re-dumped to the
   same SHA-256), and the TG500 appended sample 003 rather than overwriting.
   Upload verification was the LCD flash; no existing sample was lost.
+
+- 2026-12-06 — full SDS sample bank verified. After Wave Initialize, the
+  Ambient/Techno 48-file SDS set was streamed open-loop in number order.
+  With 0.05 s between packets all 48 samples landed at 000–047 and all 48
+  read back exactly, including 032–047; the $1f limit does not block dumping
+  stored samples. A 0.01 s gap corrupted long-sample tails, and probing
+  between sends interrupted the write. `sample-bank-send` now sends first,
+  waits, then verifies, and defaults to 0.05.

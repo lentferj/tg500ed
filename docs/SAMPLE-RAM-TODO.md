@@ -202,10 +202,24 @@ banks.
      final SDS packet carries 20 words of fill beyond `frames`, so the
      verifier compares only the declared frames. Samples 000–002 remained
      intact and sample 000 still matched its backup byte-for-byte.
+   - **Open-loop SDS is accepted**: an unsolicited header + packets with no
+     handshake is received automatically, with no Sample Receive screen and
+     no panel confirmation. This is how the Sector101 C6 tutorial sends
+     samples. `sample-bank-send` streams a directory in number order and
+     appends each sample to the next free slot.
+   - **Verify after the batch, not between samples**: a dump request while
+     the unit is still writing interrupts the receive. The first batch lost
+     sample 000 and aborted on a handshake frame because it probed after each
+     send. The batch sender now sends everything, waits, then verifies.
+   - **Pacing matters**: `0.01` between packets corrupted the tails of long
+     samples; `0.05` transferred a 14,160-word sample exactly. The default is
+     now `0.05`.
+   - **Full set verified**: after Wave Initialize, all 48 Ambient/Techno
+     samples were sent and all 48 read back exactly, including 032–047. The
+     `$1f` limit does not block dumping samples that already exist.
    - The TG500 **appends** a received sample rather than overwriting the
-     requested number; sample 003 is now a small test sample. There is no
-     per-sample delete in the documented MIDI set, so removing it means a
-     panel Wave Initialize and re-uploading the backups.
+     requested number. After Wave Initialize, sending 0,1,2,… makes the slots
+     line up with the sample numbers.
    - Never run automatically on connect.
 5. **Remote panel navigation** (idea, not implemented)
    - The TG500 exposes only 12 switch-remote keys (`SW1`..`SW12`): mode
@@ -234,6 +248,35 @@ banks.
 - Keep the original `.syx` files untouched; write only new backups.
 - Wave assignments cannot be restored by MIDI, so a sample backup without the
   annotation sidecar is incomplete by design; say so in the UI.
+
+## TG500 waveform constraints (Sector101 tutorial)
+
+- 64 sample slots and 64 user waveforms; every user waveform belongs to
+  **Engine B**.
+- A sample can belong to only **one** waveform.
+- Samples assigned to one waveform must be **consecutively numbered**.
+- Waveform enable/name, sample key range (OrgKey/LoKey/HiKey), volume, pitch
+  and loop are Wave Edit data. There is no documented bulk dump for them, so
+  they must be entered on the panel.
+- There is **no single-sample delete**; the only erase is Wave Initialize
+  (all memory, or the specified type/sample if the panel offers it).
+- The SY99 sample bulk dump does not replace the TG500's Wave Edit mapping;
+  the TG500's seven bulk types contain no waveform dump.
+
+## G01 set-capacity plan
+
+A full SY85 `SY85ALL` is 4×64 voices + 2×64 performances; the TG500 is
+2×63 voices + 1×64 performances. A set planner should:
+
+- show source banks, target capacity, free/overwritten slots and sample
+  dependencies before writing;
+- let the user choose a voice pair (`1–2` or `3–4`) and one performance bank;
+- import only the voices actually referenced by the selected performances,
+  not all four voice banks;
+- offer `--fit` to select the largest playable subset, and name every
+  overwritten slot and every missing/external wave;
+- save a manifest/plan so the user can switch between halves;
+- generate a Wave Edit worksheet from the allocation chart.
 
 ## Open questions
 
