@@ -94,16 +94,17 @@ was restored byte-identically.
 | Feature | ensqsqed | nanosyned | tg500ed | tg500ed gap |
 |---|---|---|---|---|
 | Import whole bank | yes | yes | yes | none |
+| Import file chooser | modal folder browser | modal folder browser | modal folder browser (`I`) | none |
 | Import single/mapped sounds | yes | yes | yes (old→new mapping) | none |
 | Import backup / undo | **no auto backup; not undoable** | yes | yes: fresh full backup, read-back, undo | none (tg500ed leads) |
 | Restore presets / memory | yes, pre-snapshot | `R` | `R`, two confirmations, safety backup, undo | none |
 | Export | backup only | `E` favourites | `e` slot / `E` bank | none |
 | Send file / store buffer | yes | yes | `s` / `o` | none |
 | Sysex library browse | `L` | `L` | `L` (vinsynlib) | none |
-| Library import / capture | yes | yes | yes | none |
+| Library import / capture | yes | yes | yes; capture copies the slot's favourite/rating/tags/note | none |
 | Preview / audition | yes | yes | yes (`l`, plus auto-preview) | none |
-| Dedupe report / discard | yes | yes, per-duplicate policy | yes, keep-best/merge/discard | none |
-| Library annotations | yes | yes | yes | none |
+| Dedupe report / discard | yes | yes, per-duplicate policy | yes, keep-best/merge/discard; favourite-aware survivor + `fav` column | none |
+| Library annotations | yes | yes | yes; capture carries them into new rows | none |
 | `db-fav` CLI | yes | yes | `db-fav ID` (offline toggle) | none |
 | Cancel long import | yes, partial report | yes | Esc between records, `n/m` progress | none |
 
@@ -150,7 +151,7 @@ dumps are protected by a setup switch.
 | Favourites | `f`, `v`, `*`, `t`, `n` | `f`, `F`, `*`, `t`, `n` | `f`, `v`/`F`, `*`, `t`, `n` |
 | Filters | rating, category | rating | `V` rating, `C` category |
 | Editors | `m`, `x` (editable) | `e`, `x`, `g`, `p` (editable) | `e`/`p`, `x`, `g`; six families, **gated edit** (`+`/`-`, enter save) |
-| Import | `I` bank/single/restore | `I` whole/append/single | `I` mapped write |
+| Import | `I` bank/single/restore | `I` whole/append/single | `I` file browser → mapped write |
 | Library | `L` full | `L` full | `L` full |
 | Backup/restore | `b`, CLI | `B`, `R` | `b`, `R` |
 | Undo | `z`/`Z` | `z`/`Z` | `u`/`U` |

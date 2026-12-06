@@ -42,7 +42,7 @@ async def test_library_has_import_and_capture_sources(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_library_import_key_opens_prompt(tmp_path: Path) -> None:
+async def test_library_import_key_opens_file_picker(tmp_path: Path) -> None:
     app = _make_app(tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -50,9 +50,65 @@ async def test_library_import_key_opens_prompt(tmp_path: Path) -> None:
         await pilot.pause()
         await pilot.press("I")
         await pilot.pause()
-        from vinsynlib.ui.prompt import PromptScreen
+        from tg500ed.screens.file_picker import FilePickerScreen
 
-        assert isinstance(app.screen, PromptScreen)
+        assert isinstance(app.screen, FilePickerScreen)
+
+
+@pytest.mark.asyncio
+async def test_library_import_picker_choice_reaches_stage_import(
+    tmp_path: Path,
+) -> None:
+    data = bytearray(206)
+    from tg500 import dumps
+
+    data[dumps.NAME_SLICE] = dumps.encode_name("Gamma")
+    path = tmp_path / "rec.bin"
+    path.write_bytes(bytes(data))
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._open_library()
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, LibraryScreen)
+        staged: list[tuple[object, object]] = []
+        screen.stage_import = lambda rows=None, *, error=None: staged.append(  # type: ignore[method-assign]
+            (rows, error)
+        )
+        app._import_folder = str(tmp_path)
+        await pilot.press("I")
+        await pilot.pause()
+        from tg500ed.screens.file_picker import FilePickerScreen
+
+        assert isinstance(app.screen, FilePickerScreen)
+        await pilot.press("down")  # `..` -> `rec.bin`
+        await pilot.press("enter")
+        await pilot.pause()
+        rows, error = staged[0]
+        assert error is None
+        assert rows
+        assert rows[0].record  # type: ignore[index]
+        # Provenance travels with the row so the detail line can say where
+        # a duplicate came from: container, bank inside it, and file path.
+        assert rows[0].source_kind == "raw"  # type: ignore[index]
+        assert rows[0].source_path == str(path)  # type: ignore[index]
+
+
+@pytest.mark.asyncio
+async def test_library_screen_gets_ui_state_and_digest_note(tmp_path: Path) -> None:
+    from tg500ed.syxdblib import row_note
+
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._open_library()
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, LibraryScreen)
+        assert screen._ui_state_path == app._config_path
+        assert screen._ui_state_settings is not None
+        assert screen._row_note is row_note
 
 
 @pytest.mark.asyncio
@@ -86,3 +142,22 @@ async def test_capture_source_uses_the_visible_slot(tmp_path: Path) -> None:
         assert items[0].name == "Demo Voice 3"
         assert items[0].kind == "voice"
         assert len(items[0].record) == 206
+
+
+@pytest.mark.asyncio
+async def test_capture_carries_the_slot_favourite(tmp_path: Path) -> None:
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        bank_id = app._favourite_bank_id(app.banks[0])
+        app.favourites.set_rating(bank_id, 2, 4)
+        app.favourites.set_tags(bank_id, 2, "bright")
+        app._open_library()
+        await pilot.pause()
+        source = app.screen._capture_source  # type: ignore[attr-defined]
+        app.query_one("#slot-table").move_cursor(row=2)  # type: ignore[attr-defined]
+        await pilot.pause()
+        item = source.items()[0]
+        assert item.favourite is True
+        assert item.rating == 4
+        assert item.tags == "bright"

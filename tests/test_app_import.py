@@ -5,20 +5,57 @@ from textual.widgets import Static
 
 from tg500ed.app import EditorScreen, Tg500edApp
 from tg500ed.demo import DemoDevice
+from tg500ed.screens.editor import ImportPreviewScreen
+from tg500ed.screens.file_picker import FilePickerScreen
 from tg500ed.screens.library_import import LibraryImportScreen
 
 
 @pytest.mark.asyncio
-async def test_import_binding_opens_prompt(tmp_path) -> None:
+async def test_import_binding_opens_file_picker(tmp_path) -> None:
     app = Tg500edApp(device=DemoDevice(), demo=True)
     async with app.run_test() as pilot:
         await pilot.pause()
         await pilot.press("I")
         await pilot.pause()
-        # A prompt modal is pushed.
-        from vinsynlib.ui.prompt import PromptScreen
+        # A file browser is pushed.
+        assert isinstance(app.screen, FilePickerScreen)
 
-        assert isinstance(app.screen, PromptScreen)
+
+@pytest.mark.asyncio
+async def test_import_picker_choice_shows_the_preview(tmp_path) -> None:
+    data = bytearray(206)
+    from tg500 import dumps
+
+    data[dumps.NAME_SLICE] = dumps.encode_name("Gamma")
+    path = tmp_path / "rec.bin"
+    path.write_bytes(bytes(data))
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_folder = str(tmp_path)
+        await pilot.press("I")
+        await pilot.pause()
+        assert isinstance(app.screen, FilePickerScreen)
+        await pilot.press("down")  # `..` -> `rec.bin`
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, ImportPreviewScreen)
+        assert app._import_folder == str(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_import_picker_cancel_leaves_the_app_alone(tmp_path) -> None:
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_folder = str(tmp_path)
+        await pilot.press("I")
+        await pilot.pause()
+        assert isinstance(app.screen, FilePickerScreen)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, FilePickerScreen)
+        assert app._import_folder == str(tmp_path)
 
 
 @pytest.mark.asyncio

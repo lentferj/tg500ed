@@ -32,7 +32,7 @@ A26c closes the run with the full gate and review ledger.
 | A10 Multi editor | done | opencode-go/beam-contributor | ffc18d7 | common/part navigation; 4 tests |
 | A11 Drum editor | done | opencode-go/beam-contributor | 815c7bf | common/key navigation; 4 tests |
 | A12 Setup editor | done | opencode-go/beam-contributor | a1154fe | wired setup via `_setup_screen_data`; device.setup data; one record; 2 tests |
-| A13 Import file picker/preview | done | opencode-go/beam-contributor | dee05fb | I binding, prompt, preview via importer.read_import; 3 tests |
+| A13 Import file picker/preview | done | opencode-go/beam-contributor | dee05fb | I binding, modal folder browser, preview via importer.read_import; 3 tests |
 | A14 Import target mapping/write | done | opencode-go/beam-contributor | 273491f | map source records to bank/slot, gated WriteSession with backup/read-back/undo; 2 tests |
 | A15 Library browser | done | opencode-go/beam-contributor | aaeca7e | L opens vinsynlib LibraryScreen; 1 test |
 | A16 Library import/capture | done | opencode-go/beam-contributor | 9cf18ec | import_source + capture_source wired; 3 tests |
@@ -49,6 +49,7 @@ A26c closes the run with the full gate and review ledger.
 | A26b1 Keymap regression tests | done | not-disclosed | f68bfa38fbe84e111fb84459f9526d96f3c065fa | New `tests/test_app_keymap.py`: one key-driven `pilot.press` test per A17–A25 binding (`L`, `I`, `b`, `R`, `w`, `u`/`U`, `ctrl+o`, `e`/`E`/`s`/`o`, `f`/`*`/`t`/`n`, `v`/`V`, `g`) asserting the key reaches the intended handler with fake devices; no rewrites of existing test files; 21 tests; `make check` green (1445 passed, 1 skipped); note `g` has no binding — verified no-op; `D`→`action_dedupe` (A17) + `N`→`action_init` (A23) also key-tested |
 | A26b2 UX minors pass | done | not-disclosed | d3c594a | help/legend wording, editor title/backspace, export hints, detail gate state; shared Legend; `SkipAction` modal key dispatch; `_Slot` identity; status accuracy; focused tests; `make check` green |
 | A26c Final gate and close-out | done | orchestrator | 11adadc | Full `make check` green at 1456 collected, 1 skipped (re-verified at `11adadc`); review ledger clean; `RUN COMPLETE` in state; `/tmp/opencode/tui-parity-all-done` created |
+| A27 Sysex-db parity fixes | done | opencode-go/deepseek-v4.1-flash-free + orchestrator | uncommitted | library `I` file browser (A13 pattern) with remembered folder/cursor and row provenance; shared screen now built by `tg500ed/syxdbui.py` with `ui_state_path`/`ui_state_settings` (so `a`/`p` persist), `row_note` digest prefixes, and `Tg500CaptureSource`; capture copies favourite/rating/tags/note from the favourites DB so duplicate detection's favourite-aware survivor choice sees them; `DedupeModal` shows a `fav` column; tests `test_file_picker.py`, `test_syxdbui.py`, `test_syxdblib.py`, `test_library_keys.py`; full gate 1649 passed, 1 skipped |
 
 ## Model ledger
 
@@ -81,6 +82,7 @@ A26c closes the run with the full gate and review ledger.
 | A25 | not-disclosed | done |
 | A26a | not-disclosed | done |
 | A26b1 | not-disclosed | done |
+| A27 | opencode-go/deepseek-v4.1-flash-free + orchestrator | done |
 
 ## Known constraints
 

@@ -50,7 +50,7 @@ this file mirrors the application shell, not every modal.
 | r | reload | Reload banks / live names |
 | Ctrl+S | scan | Scan MIDI ports and reconnect |
 | / | focus_search | Search |
-| I | import | Import |
+| I | import | File browser |
 | L | library | Library |
 | D | dedupe | Dedupe |
 | x | effects | Effects editor |

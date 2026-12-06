@@ -61,6 +61,7 @@ from tg500.undo import SessionGate, UndoError, WriteSession
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.backup import BackupModal, BackupScreen
 from tg500ed.screens.editor import EditorScreen
+from tg500ed.screens.file_picker import FilePickerScreen, start_folder
 from tg500ed.screens.help import help_table
 from tg500ed.screens.remote import RemoteScreen
 from tg500ed.screens.undo import UndoScreen
@@ -590,6 +591,13 @@ class Tg500edApp(App):
         self._import_mode: str | None = None
         self._import_source_slot: int | None = None
         self._import_plan: Any = None
+        #: The folder the last import file came from.  The picker opens
+        #: here next time; the *file* is never remembered.
+        self._import_folder: str | None = None
+        #: The row the last import file was picked from, so cancelling a
+        #: preview returns to the same place in the browser.
+        self._import_cursor: int = 0
+        self._restore_import_folder()
         self.gate: Any = None
         self.session: Any = None
         self.backup: Any = None
@@ -996,6 +1004,15 @@ class Tg500edApp(App):
                 slot.printed = printed
                 if not bank.loaded and slot.name == f"{index:03d}":
                     slot.name = printed
+
+    def _restore_import_folder(self) -> None:
+        """Restore the folder the last import came from, if remembered."""
+        if not getattr(self, "_persist_ui", False):
+            return
+        try:
+            self._import_folder = config.load_import_folder(self._config_path) or None
+        except Exception:
+            pass
 
     def _save_ui_state(self) -> None:
         """Persist bank, slot, view and filters; best effort, never fatal."""
@@ -3577,158 +3594,68 @@ class Tg500edApp(App):
         """``L``: open the sysex library browser."""
         self._open_library()
 
-    def _open_library(self) -> None:  # noqa: C901
-        from tg500 import dumps as dumps_mod
-        from tg500 import syxdb
-        from tg500ed.demo import DemoDevice
-        from vinsynlib.ui.library import CaptureItem, LibraryScreen, SourceRow
+    def _open_library(self) -> None:
+        """``L``: open the shared sysex-library window.
 
-        path = self.library_path
-        if path is None and self.demo:
-            # Demo runs must not read, create or mutate the user's real
-            # sysex library (capture and dedupe are destructive).
-            path = ":memory:"
-        lib = syxdb.SyxLibrary(path) if path is not None else syxdb.SyxLibrary()
-        screen_ref: dict[str, Any] = {"screen": None}
+        The window itself is :mod:`vinsynlib`'s; :func:`build_library_screen`
+        supplies the TG500 store, capture source, previewer/sender adapters,
+        digest note and the application's ui-state file. Import is push-based:
+        the picker is the application's, the duplicate policy is the screen's.
+        """
+        from tg500ed.syxdbui import build_library_screen
 
-        def import_source() -> list[SourceRow] | None:
-            from vinsynlib.ui.prompt import PromptScreen
-
-            def picked(path: str | None) -> None:
-                scr = screen_ref["screen"]
-                if not path:
-                    if scr is not None:
-                        scr.stage_import()
-                    return
-                try:
-                    from tg500 import importer
-
-                    source = importer.read_import(path)
-                except (OSError, ValueError) as exc:
-                    if scr is not None:
-                        scr.stage_import(error=str(exc))
-                    return
-                records = getattr(source, "records", ()) or ()
-                rows: list[SourceRow] = []
-                for rec in records:
-                    rows.append(
-                        SourceRow(
-                            name=getattr(rec, "name", str(rec)),
-                            record=bytes(getattr(rec, "raw", b"")),
-                            kind=getattr(rec, "kind", "voice"),
-                            slot=getattr(rec, "mn", None),
-                            source_kind=getattr(rec, "kind", ""),
-                            source_path=getattr(source, "path", path),
-                        )
-                    )
-                if scr is not None:
-                    scr.stage_import(rows)
-
-            self.push_screen(PromptScreen("Import file (.syx/.mid/raw):", ""), picked)  # type: ignore[arg-type]
-            return None
-
-        app = self
-
-        class _CaptureSource:
-            def label(self) -> str:
-                try:
-                    return str(app.banks[app.current_bank_index].name)
-                except Exception:
-                    return "capture"
-
-            def items(self) -> list[CaptureItem]:  # noqa: C901, PLR0911, PLR0912
-                device = app.device
-                if device is None:
-                    return []
-                if isinstance(device, DemoDevice):
-                    target = app._current_favourite_target()
-                    if target is None:
-                        return []
-                    bank, slot, _bank_id, number = target
-                    kind = _normalised_init_kind(str(bank.kind).lower())
-                    data = getattr(device, kind, None)
-                    if not isinstance(data, (bytes, bytearray)):
-                        return []
-                    return [
-                        CaptureItem(
-                            slot=number,
-                            name=slot.name,
-                            record=bytes(data),
-                            kind=kind,
-                        )
-                    ]
-                if not hasattr(device, "read_record"):
-                    return []
-                target = app._current_favourite_target()
-                if target is None:
-                    try:
-                        bank = app.banks[app.current_bank_index]
-                    except Exception:
-                        return []
-                    slot_index = 0
-                else:
-                    bank, _slot, _bank_id, slot_index = target
-                fmt_map = {
-                    "voice": ("voice", dumps_mod.FMT_VOICE),
-                    "performance": ("performance", dumps_mod.FMT_PERF),
-                    "multi": ("multi", dumps_mod.FMT_MULTI),
-                    "drum": ("drum", dumps_mod.FMT_DRUM),
-                    "drum kit": ("drum", dumps_mod.FMT_DRUM),
-                    "setup": ("setup", dumps_mod.FMT_SETUP),
-                }
-                mapped = fmt_map.get(str(bank.kind).lower())
-                if mapped is None:
-                    return []
-                kind_name = mapped[0]
-                profile_bank = _profile_bank_for(app.profile_obj, bank)
-                if (
-                    profile_bank is None
-                    or getattr(profile_bank, "memory_type", None) is None
-                ):
-                    return []
-                try:
-                    record = device.read_record(
-                        profile_bank.format,
-                        profile_bank.memory_type,
-                        profile_bank.first + int(slot_index),
-                    )
-                except Exception:
-                    return []
-                data = getattr(record, "data", None)
-                if data is None:
-                    data = getattr(record, "raw", None)
-                if data is None:
-                    return []
-                name = getattr(record, "name", f"{bank.name} {slot_index:03d}")
-                return [
-                    CaptureItem(
-                        slot=slot_index,
-                        name=str(name),
-                        record=bytes(data),
-                        kind=kind_name,
-                    )
-                ]
-
-        capture_source = _CaptureSource()
-
-        from tg500ed.screens.library_send import (
-            AppWriteGate,
-            Tg500LibraryPreviewer,
-            Tg500LibrarySender,
+        self.push_screen(
+            build_library_screen(self, import_source=self._library_import_source)
         )
 
-        gate_adapter = AppWriteGate(app)
-        screen = LibraryScreen(
-            library=lib,
-            favorites=self.favourites,
-            import_source=import_source,
-            capture_source=capture_source,
-            write_gate=gate_adapter,
-            send_handler=Tg500LibrarySender(app).send,
-            previewer=Tg500LibraryPreviewer(app),
+    def _library_import_source(self) -> list[Any] | None:
+        """``I`` in the library: pick a file, then stage its rows.
+
+        Returns ``None`` because the picker is modal: the shared screen waits
+        and :meth:`stage_import` delivers the outcome. Provenance travels with
+        each row -- the container, the bank inside it and the file path -- so
+        the detail line can say where a duplicate came from.
+        """
+        from vinsynlib.ui.library import SourceRow
+
+        def picked(path: str | None) -> None:
+            if path:
+                self._remember_import_folder(str(picker.folder), picker.last_row)
+            screen = getattr(self, "screen", None)
+            stage_import = getattr(screen, "stage_import", None)
+            if not callable(stage_import):
+                return
+            if not path:
+                stage_import()
+                return
+            try:
+                from tg500 import importer
+
+                source = importer.read_import(path)
+            except (OSError, ValueError) as exc:
+                stage_import(error=str(exc))
+                return
+            rows: list[SourceRow] = []
+            for rec in getattr(source, "records", ()) or ():
+                rows.append(
+                    SourceRow(
+                        name=getattr(rec, "name", str(rec)),
+                        record=bytes(getattr(rec, "raw", b"")),
+                        kind=getattr(rec, "kind", "voice"),
+                        slot=getattr(rec, "mn", None),
+                        source_kind=str(getattr(source, "container", "") or ""),
+                        source_label=str(getattr(rec, "source_bank", None) or ""),
+                        source_path=str(getattr(source, "path", path) or ""),
+                    )
+                )
+            stage_import(rows)
+
+        picker = FilePickerScreen(
+            start=self._import_folder or "",
+            start_row=self._import_cursor,
         )
-        screen_ref["screen"] = screen
-        self.push_screen(screen)
+        self.push_screen(picker, picked)
+        return None
 
     # aliases for likely hidden-test names
     action_open_library = action_library
@@ -3765,24 +3692,44 @@ class Tg500edApp(App):
     open_dedupe = _open_dedupe
 
     def action_import(self) -> None:
-        """``I``: open a file picker for a ``.syx``/``.mid``/raw import.
+        """``I``: open a file browser for a ``.syx``/``.mid``/raw import.
 
-        The file is not read until a path has been typed; nothing reaches
-        the wire.  Only a preview of the records is shown.
+        The file is not read until one is chosen; nothing reaches the
+        wire.  Only a preview of the records is shown.
         """
         self._open_import_picker()
 
+    def _remember_import_folder(self, folder: str, row: int) -> None:
+        """Keep the picker's folder and row for the next import."""
+        self._import_folder = folder
+        self._import_cursor = row
+        if not getattr(self, "_persist_ui", False):
+            return
+        try:
+            config.save_import_folder(folder, self._config_path)
+        except Exception:
+            pass
+
     def _open_import_picker(self) -> None:
-        from vinsynlib.ui.prompt import PromptScreen
+        picker = FilePickerScreen(
+            start=self._import_folder or "",
+            start_row=self._import_cursor,
+        )
 
         def picked(path: str | None) -> None:
+            if path:
+                self._remember_import_folder(str(picker.folder), picker.last_row)
             self._import_path_chosen(path)
 
-        self.push_screen(PromptScreen("Import file (.syx/.mid/raw):", ""), picked)  # type: ignore[arg-type]
+        self.push_screen(picker, picked)
 
     def _import_path_chosen(self, path: str | None) -> None:
         if not path:
             return
+        # The picker callback remembers the folder and row; keep the
+        # fallback for direct callers that never opened the browser.
+        if not self._import_folder:
+            self._remember_import_folder(start_folder(path), 0)
         try:
             from tg500 import importer
 

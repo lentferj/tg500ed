@@ -299,7 +299,16 @@ class DedupeModal(ModalScreen[None]):
     def on_mount(self) -> None:
         table = self.query_one("#dedupe-table", DataTable)
         try:
-            for col in ("group", "id", "kind", "name", "role", "tier", "rating"):
+            for col in (
+                "group",
+                "id",
+                "kind",
+                "name",
+                "role",
+                "tier",
+                "fav",
+                "rating",
+            ):
                 table.add_column(col)
         except Exception:
             pass
@@ -364,6 +373,7 @@ class DedupeModal(ModalScreen[None]):
                 _literal(getattr(rec, "name", rec)),
                 "best" if row.is_best else "dup",
                 _literal(row.tier),
+                "♥" if getattr(rec, "favourite", False) else "",
                 str(getattr(rec, "rating", 0)),
             )
 

@@ -26,9 +26,11 @@ __all__ = [
     "Settings",
     "device_number",
     "load_channel",
+    "load_import_folder",
     "load_ui_state",
     "port",
     "save_channel",
+    "save_import_folder",
     "save_ui_state",
     "settings",
 ]
@@ -71,6 +73,19 @@ def channel(path: str | None = None) -> int:
     """The persisted MIDI channel as a 1-based number, defaulting to 1."""
     value = load_channel(path)
     return 1 if value is None else value + 1
+
+
+def load_import_folder(path: str | None = None) -> str:
+    """The last folder used by the import file picker, or ``""``."""
+    value = _settings.load_ui_str("import.folder", path, default="")
+    return value if isinstance(value, str) else ""
+
+
+def save_import_folder(value: str, path: str | None = None) -> None:
+    """Remember the last folder used by the import file picker."""
+    if not isinstance(value, str):
+        raise TypeError(f"import folder must be str, not {type(value).__name__}")
+    _settings.save_ui_state("import.folder", value, path)
 
 
 def load_ui_state(path: str | None = None) -> dict[str, Any]:

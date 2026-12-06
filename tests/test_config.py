@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from tg500 import config
 
 
@@ -83,3 +85,18 @@ def test_ui_state_rejects_bad_values(tmp_path: Path):
         encoding="utf-8",
     )
     assert config.load_ui_state(str(path)) == {}
+
+
+def test_import_folder_round_trip(tmp_path: Path):
+    path = str(tmp_path / "config.toml")
+    assert config.load_import_folder(path) == ""
+    config.save_import_folder("/music/syx", path)
+    assert config.load_import_folder(path) == "/music/syx"
+
+
+def test_import_folder_rejects_non_strings(tmp_path: Path):
+    path = tmp_path / "config.toml"
+    path.write_text('"import.folder" = 7\n', encoding="utf-8")
+    assert config.load_import_folder(str(path)) == ""
+    with pytest.raises(TypeError):
+        config.save_import_folder(7, str(path))  # type: ignore[arg-type]

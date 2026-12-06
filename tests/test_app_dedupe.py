@@ -131,6 +131,45 @@ async def test_dedupe_key_opens_modal(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_dedupe_keeps_the_favourited_duplicate_as_survivor() -> None:
+    """The duplicate connection is favourite-aware: equal ratings, fav wins."""
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        with tempfile.TemporaryDirectory() as td:
+            lib = syxdb.SyxLibrary(str(Path(td) / "lib.db"))
+            try:
+                base = _voice("Alpha")
+                lib.insert_record(
+                    base,
+                    kind=dumps.VOICE,
+                    name="Alpha",
+                    rating=3,
+                    favourite=True,
+                )
+                renamed = (
+                    base[: dumps.NAME_OFFSET]
+                    + dumps.encode_name("Beta")
+                    + base[dumps.NAME_OFFSET + dumps.NAME_LENGTH :]
+                )
+                lib.insert_record(renamed, kind=dumps.VOICE, name="Beta", rating=3)
+                group = lib.duplicate_groups()[0]
+                assert group.best.favourite is True
+                assert group.best.name == "Alpha"
+
+                app._open_dedupe(library=lib)
+                await pilot.pause()
+                screen = app.screen
+                assert isinstance(screen, DedupeModal)
+                best_row = next(row for row in screen._rows if row.is_best)
+                assert best_row.record.favourite is True
+                table = screen.query_one("#dedupe-table", DataTable)
+                assert "♥" in str(table.get_row_at(0))
+            finally:
+                lib.close()
+
+
+@pytest.mark.asyncio
 async def test_keep_best_action_discards_with_confirmation() -> None:
     app = Tg500edApp(device=DemoDevice(), demo=True)
     async with app.run_test() as pilot:
