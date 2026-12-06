@@ -9,8 +9,9 @@ import pytest
 from fake_midi import FakeTransport
 from textual.widgets import Input, Static
 
-from tg500 import backup, banks, dumps, importer, messages
+from tg500 import backup, banks, bundle, dumps, importer, importplan, messages, model
 from tg500.bridge import Bridge
+from tg500.importer import ImportSource, SourceRecord
 from tg500.undo import SessionGate
 from tg500ed.app import Tg500edApp
 from tg500ed.demo import DemoDevice
@@ -308,3 +309,79 @@ async def test_import_can_be_cancelled_between_records(tmp_path: Path) -> None:
         writes = len(_writes(mem)) - before
         assert 0 < writes < 4
         assert "cancelled after" in str(app.query_one("#status").render())
+
+
+def _g01_source() -> ImportSource:
+    voice_data = bytearray(206)
+    voice_data[dumps.NAME_SLICE] = dumps.encode_name("Dep")
+    voice = SourceRecord(
+        index=3,
+        kind=dumps.VOICE,
+        name="Dep",
+        raw=bytes(voice_data),
+        fmt=dumps.FMT_VOICE,
+        mt=None,
+        mn=3,
+        device=None,
+        source_bank="voice1",
+        source_profile="sy85",
+    )
+    perf_data = bytearray(256)
+    bindings = model.PERF_BINDINGS[1]
+    bindings.binding("layer_memory_bank").set(perf_data, 0)
+    bindings.binding("layer_memory").set(perf_data, 0)
+    bindings.binding("layer_voice_number").set(perf_data, 3)
+    bindings.binding("layer_switch").set(perf_data, 1)
+    performance = SourceRecord(
+        index=0,
+        kind=dumps.PERFORMANCE,
+        name="Root",
+        raw=bytes(perf_data),
+        fmt=dumps.FMT_PERF,
+        mt=None,
+        mn=0,
+        device=None,
+        source_bank="perf1",
+        source_profile="sy85",
+    )
+    return ImportSource(
+        path="synthetic.g01",
+        container="g01",
+        records=(voice, performance),
+        device=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_g01_plan_writes_dependencies_then_the_performance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    monkeypatch.setattr(
+        importplan,
+        "snapshot",
+        lambda _device, profile: importplan.Destination.from_profile(profile, {}),
+    )
+    app._import_source = _g01_source()
+    app._import_source_bank = "perf1"
+    app._import_mode = "single"
+    app._import_source_slot = 0
+    plan = app._build_g01_plan("int1-performances", 0)
+    assert [(step.kind, step.target.bank, step.target.slot) for step in plan.steps] == [
+        ("voice", "int1-voices", 3),
+        ("performance", "int1-performances", 0),
+    ]
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        mem.sent.clear()
+        assert app._import_plan_write(plan) is True
+        writes = _writes(mem)
+        assert [(record.fmt, record.mt, record.mn) for record in writes] == [
+            (dumps.FMT_VOICE, 0, 3),
+            (dumps.FMT_PERF, 0, 0),
+        ]
+        refs = bundle.performance_references(writes[-1].data)
+        assert (refs[0].bank, refs[0].number) == ("int1-voices", 3)

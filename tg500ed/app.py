@@ -42,6 +42,7 @@ from tg500 import (
     catalog,
     config,
     dumps,
+    importplan,
     initial,
     livenames,
     messages,
@@ -585,6 +586,10 @@ class Tg500edApp(App):
         self._import_source: Any = None
         self._import_target_bank: Any = None
         self._import_slot_start: int = 0
+        self._import_source_bank: str | None = None
+        self._import_mode: str | None = None
+        self._import_source_slot: int | None = None
+        self._import_plan: Any = None
         self.gate: Any = None
         self.session: Any = None
         self.backup: Any = None
@@ -3787,6 +3792,10 @@ class Tg500edApp(App):
             return
         records = getattr(source, "records", ()) or ()
         self._import_source = source
+        self._import_source_bank = None
+        self._import_mode = None
+        self._import_source_slot = None
+        self._import_plan = None
         from tg500ed.screens.editor import ImportPreviewScreen
         from tg500ed.screens.library_import import LibraryImportScreen
 
@@ -3802,10 +3811,17 @@ class Tg500edApp(App):
                 on_write=self._prompt_import_write,
             )
         )
-        self._set_status(
-            f"import: {getattr(source, 'container', '?')}, "
-            f"{len(list(records))} record(s) from {path}; press i to map/write"
-        )
+        if getattr(source, "container", "") == "g01":
+            available = self._g01_source_banks(source)
+            self._set_status(
+                f"G01 import: {len(list(records))} record(s) in "
+                f"{len(available)} banks; press i to choose a source bank"
+            )
+        else:
+            self._set_status(
+                f"import: {getattr(source, 'container', '?')}, "
+                f"{len(list(records))} record(s) from {path}; press i to map/write"
+            )
 
     def _default_import_target(self) -> tuple[str, int]:
         target = self._current_favourite_target()
@@ -3815,6 +3831,24 @@ class Tg500edApp(App):
         key = str(getattr(bank, "key", "") or "")
         return key, number
 
+    def _g01_source_banks(self, source: Any) -> tuple[str, ...]:
+        """The source bank keys a `.G01` preview carries, in file order."""
+        return tuple(
+            dict.fromkeys(
+                record.source_bank
+                for record in getattr(source, "records", ())
+                if getattr(record, "source_bank", None)
+            )
+        )
+
+    def _g01_source_slots(self, source_bank: str) -> set[int]:
+        source = self._import_source
+        return {
+            int(record.mn if record.mn is not None else record.index)
+            for record in getattr(source, "records", ())
+            if getattr(record, "source_bank", None) == source_bank
+        }
+
     def _prompt_import_write(self) -> None:
         """``i`` in the import preview: choose a target, confirm, then write."""
         if self._import_source is None:
@@ -3822,12 +3856,72 @@ class Tg500edApp(App):
             return
         if self._armed_gate_for_write("import") is None:
             return
+        source = self._import_source
+        if getattr(source, "container", "") == "g01":
+            available = self._g01_source_banks(source)
+            if not available:
+                self._set_status("G01 import: the file holds no banks")
+                return
+            if self._import_source_bank is None:
+                self.push_screen(
+                    PromptScreen(
+                        "G01 source bank (voice1..4 / perf1..2):", available[0]
+                    ),
+                    self._g01_source_chosen,
+                )  # type: ignore[arg-type]
+                return
+            if self._import_mode is None:
+                self.push_screen(
+                    PromptScreen("G01 mode (whole/append/single):", "whole"),
+                    self._g01_mode_chosen,
+                )  # type: ignore[arg-type]
+                return
+            if self._import_mode == "single" and self._import_source_slot is None:
+                self.push_screen(
+                    PromptScreen("G01 source slot:", "0"),
+                    self._g01_single_slot_chosen,
+                )  # type: ignore[arg-type]
+                return
         default_key, default_slot = self._default_import_target()
         default = f"{default_key} {default_slot}".strip()
         self.push_screen(
             PromptScreen("Import target (bank-key slot):", default),
             self._import_target_chosen,
         )  # type: ignore[arg-type]
+
+    def _g01_source_chosen(self, text: str | None) -> None:
+        value = (text or "").strip()
+        available = self._g01_source_banks(self._import_source)
+        if value not in available:
+            self._set_status(f"G01 source bank must be one of: {', '.join(available)}")
+            return
+        self._import_source_bank = value
+        self._import_mode = None
+        self._import_source_slot = None
+        self._prompt_import_write()
+
+    def _g01_mode_chosen(self, text: str | None) -> None:
+        mode = (text or "").strip().lower()
+        if mode not in {"whole", "append", "single"}:
+            self._set_status("G01 mode must be whole, append or single")
+            return
+        self._import_mode = mode
+        self._import_source_slot = None
+        self._prompt_import_write()
+
+    def _g01_single_slot_chosen(self, text: str | None) -> None:
+        try:
+            slot = int((text or "").strip())
+        except ValueError:
+            self._set_status("G01 source slot must be a number")
+            return
+        if self._import_source_bank is None or slot not in self._g01_source_slots(
+            self._import_source_bank
+        ):
+            self._set_status(f"source slot {slot:03d} is not in that bank")
+            return
+        self._import_source_slot = slot
+        self._prompt_import_write()
 
     def _import_target_chosen(self, text: str | None) -> None:
         if not text or not text.strip():
@@ -3846,6 +3940,9 @@ class Tg500edApp(App):
             self._set_status(f"import refused: no bank {bank_key!r}")
             return
         source = self._import_source
+        if getattr(source, "container", "") == "g01":
+            self._start_g01_plan(bank_key, slot)
+            return
         records = list(getattr(source, "records", ()) or ())
         if not records:
             self._set_status("import: no records to write")
@@ -3903,6 +4000,154 @@ class Tg500edApp(App):
         finally:
             self._import_running = False
             self._import_cancelled = False
+
+    def _build_g01_plan(self, bank_key: str, slot: int) -> Any:
+        """Resolve the selected .G01 bank into an ordered write plan."""
+        if self.device is None:
+            raise ValueError("no unit")
+        if self._import_source_bank is None:
+            raise ValueError("no source bank chosen")
+        destination = importplan.snapshot(self.device, self.profile_obj)
+        planner = importplan.Planner(
+            self._import_source,
+            destination,
+            target_profile=self.profile_obj,
+        )
+        mode = self._import_mode or "whole"
+        if mode == "whole":
+            return planner.plan_bank(self._import_source_bank, bank_key)
+        if mode == "append":
+            return planner.plan_append(self._import_source_bank, bank_key)
+        if self._import_source_slot is None:
+            raise ValueError("no source slot chosen")
+        return planner.plan_single(
+            [(self._import_source_bank, self._import_source_slot)],
+            bank_key,
+            slots=[slot],
+        )
+
+    def _start_g01_plan(self, bank_key: str, slot: int) -> None:
+        if self._import_running:
+            self._set_status("import already running; press Esc to stop it")
+            return
+        self._import_running = True
+        self._set_status("import: resolving bank dependencies ...")
+        self._g01_plan_worker(bank_key, slot)
+
+    @work(thread=True)
+    def _g01_plan_worker(self, bank_key: str, slot: int) -> None:
+        try:
+            plan = self._build_g01_plan(bank_key, slot)
+        except Exception as exc:
+            self.call_from_thread(self._g01_plan_failed, str(exc))
+            return
+        self.call_from_thread(self._confirm_import_plan, plan)
+
+    def _g01_plan_failed(self, message: str) -> None:
+        self._import_running = False
+        self._set_status(f"import refused: {message}")
+
+    def _confirm_import_plan(self, plan: Any) -> None:
+        self._import_running = False
+        if not plan.steps:
+            self._set_status("import: the plan is empty")
+            return
+        roots = sum(1 for step in plan.steps if step.root)
+        dependencies = len(plan.steps) - roots
+        lines = [
+            f"{step.kind} -> {step.target.bank} {step.target.slot:03d} "
+            f"{step.source_name or '-'}"
+            for step in plan.steps[:10]
+        ]
+        if len(plan.steps) > 10:
+            lines.append(f"... and {len(plan.steps) - 10} more")
+        for warning in plan.warnings:
+            lines.append(f"warning: {warning}")
+        for skipped in plan.skipped:
+            lines.append(f"skipped: {skipped}")
+        text = (
+            f"Import {len(plan.steps)} record(s): {roots} selected, "
+            f"{dependencies} dependenc{'y' if dependencies == 1 else 'ies'}?\n"
+            + "\n".join(lines)
+            + "\n\nThis overwrites stored memory."
+        )
+        self.push_screen(
+            ConfirmScreen(text, confirm="Import", cancel="Cancel", danger=True),
+            lambda ok: self._start_import_plan(ok, plan),
+        )  # type: ignore[arg-type]
+
+    def _start_import_plan(self, answer: bool | None, plan: Any) -> None:
+        if not answer:
+            self._set_status("import cancelled")
+            return
+        if self._import_running:
+            return
+        self._import_cancelled = False
+        self._import_running = True
+        self._import_plan_worker(plan)
+
+    @work(thread=True)
+    def _import_plan_worker(self, plan: Any) -> None:
+        try:
+            self._import_plan_write(plan)
+        finally:
+            self._import_running = False
+            self._import_cancelled = False
+
+    def _import_plan_write(self, plan: Any) -> bool:  # noqa: PLR0911
+        """Write one resolved plan through the shared gate and session."""
+        device = self.device
+        demo = self.demo or not self.port
+        if demo or device is None or isinstance(device, DemoDevice):
+            self._set_status("demo mode (no MIDI port opened)")
+            return False
+        gate = self._armed_gate_for_write("import")
+        if gate is None:
+            return False
+        safety = self._fresh_safety(device, gate, "pre-import-", "import")
+        if safety is None:
+            return False
+        session = self._shared_session(device, gate)
+        total = len(plan.steps)
+        wrote = 0
+        for position, step in enumerate(plan.steps, start=1):
+            if self._import_cancelled:
+                self._set_status(
+                    f"import cancelled after {wrote} of {total} record(s); "
+                    "undo available for the writes already sent"
+                )
+                return False
+            bank = banks.bank(self.profile_obj, step.target.bank)
+            if bank.memory_type is None:
+                self._set_status(f"import: {bank.label} has no memory type")
+                return False
+            if total > 1:
+                self._set_status(
+                    f"importing {position}/{total}: {step.source_name or step.kind}"
+                )
+            record = dumps.parse_dump(
+                messages.bulk_dump(
+                    0,
+                    bank.format,
+                    bank.memory_type,
+                    step.target.slot,
+                    step.data,
+                )
+            )
+            try:
+                session.write(
+                    record,
+                    action=f"import {bank.label} {step.target.slot:03d}",
+                )
+            except Exception as exc:
+                self._set_status(f"import: write failed: {self._write_failure(exc)}")
+                return False
+            wrote += 1
+        self._import_plan = plan
+        self._set_status(
+            f"imported {wrote} record(s); safety backup at {safety.directory}"
+        )
+        return True
 
     def _import_write(  # noqa: PLR0915, PLR0912, PLR0911, C901, PLR0913, PLR0917
         self,

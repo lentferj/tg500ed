@@ -42,6 +42,7 @@ __all__ = [
     "Planner",
     "Step",
     "Target",
+    "snapshot",
 ]
 
 _VOICE = dumps.VOICE
@@ -167,6 +168,33 @@ class Destination:
 
     def set(self, bank: str, slot: int, payload: bytes) -> None:
         self.records.setdefault(bank, {})[slot] = payload
+
+
+def snapshot(device: object, profile: banks.Profile) -> Destination:
+    """Read the writable sound banks so a plan knows what is free.
+
+    A dependency that already exists is reused; a whole-bank import may
+    overwrite a named slot deliberately.  A read failure is not swallowed:
+    treating an unread bank as empty would let the planner overwrite it.
+    """
+    records: dict[str, dict[int, bytes]] = {}
+    for bank in profile.banks:
+        if (
+            bank.rom
+            or not bank.present
+            or not bank.writable
+            or bank.memory_type is None
+            or bank.kind not in (dumps.VOICE, dumps.PERFORMANCE, dumps.MULTI)
+        ):
+            continue
+        slots: dict[int, bytes] = {}
+        for index in range(bank.count):
+            record = device.read_record(  # type: ignore[attr-defined]
+                bank.format, bank.memory_type, bank.first + index
+            )
+            slots[bank.first + index] = record.data
+        records[bank.key] = slots
+    return Destination.from_profile(profile, records)
 
 
 class Planner:

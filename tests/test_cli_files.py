@@ -871,8 +871,8 @@ def test_import_g01_append_uses_free_slots(
         {"int1-voices": {0: record(dumps.FMT_VOICE, 0, 0, "Busy").data}},
     )
     monkeypatch.setattr(
-        cli,
-        "_destination_snapshot",
+        importplan,
+        "snapshot",
         lambda _device, _profile: destination,
     )
 
