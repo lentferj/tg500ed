@@ -154,9 +154,10 @@ Supplied archives (filenames; kept outside this repository):
    performances may need a different VCE bank.
 2. Load that SysEx with `tg500cli send` (bulk gate, fresh backup, read-back).
 3. Send the set's `Samples/*.syx` via SDS in the unit's Sample Receive mode.
-4. Generate the exact Wave Edit worksheet from the embedded WVALL:
-   `tg500cli g01-waves FILE --panel`. Neither SYTG nor the documented MIDI
-   dumps carry those Wave Edit settings, but the `.G01` does.
+4. Send the per-sample keymaps with `tg500cli g01-keymap-send FILE` (all 48
+   were verified on hardware). Assign the 26 waveform names and From/To
+   ranges on the panel using `tg500cli g01-waves FILE --panel`; the TG500
+   ignores the SY99-style `0040WV` waveform bulk.
 5. Back up: bulk backup + SDS sample dumps + the chart/notes.
 
 SYTG’s documentation also states explicitly that it does **not** convert
@@ -236,9 +237,12 @@ banks.
      guide the rest. Never send STORE/COPY, and never press ENTER on a screen
      whose state is unknown.
 6. **Assignments and names**
-   - Since MIDI cannot dump Wave Edit data, keep a local annotation sidecar
-     (waveform names, sample key maps, notes) supplied by the user or parsed
-     from a set’s allocation chart.
+   - done: `g01-keymap-send` writes the 48 per-sample Org/Low/High, pitch,
+     loop and volume from the WVALL via `0040SA`; all 48 verified on hardware.
+   - done: `g01-waves --panel` generates the 26 waveform names and From/To
+     ranges.
+   - remaining: the 26 waveform assignments are panel-only because the TG500
+     ignores `0040WV`.
 7. **Library/set integration**
    - Import a sample set (SDS folder + metadata), show it in the library, and
      batch-send as one operation with a progress line and cancel.
@@ -246,10 +250,13 @@ banks.
    - done: IC101 is the H8/532 mask-ROM boot image; the TG500 OS is the
      socketed IC114 27C040, which is not in the public archive.
    - done: the SY85 IC8 OS ROM has a `0040WV` waveform-bulk dispatcher; the
-     TG500 ignores `0040WV` dump requests.
-   - next: dump IC114 and search its format table for a mode-gated or
-     differently named waveform load. If found, implement the native write;
-     otherwise keep the generated panel worksheet.
+     TG500 ignores `0040WV` dump and write requests.
+   - done: the TG500 accepts the SY99 `0040SA` sample bulk; all 48 per-sample
+     keymaps were written and verified.
+   - next (optional): dump IC114 and search its format table for a mode-gated
+     or differently named waveform load. If found, the last 26 panel
+     assignments can be automated too; otherwise keep the generated
+     worksheet.
 
 ## Safety rules for the implementation
 
@@ -295,13 +302,38 @@ Ambient/Techno `.G01` it produces 26 waveforms and 48 samples and matches
 transcribed by hand. `--panel` prints the exact Wave Edit worksheet:
 waveform, sample range, and each sample's Org/Low/High note.
 
-The TG500's `0040SA` sample bulk is a 15-byte metadata payload (name plus
-format/loop fields), not PCM and not the waveform table. It is identical for
-all 48 samples except the rate/loop fields, so it carries no key data. The
-TG500's documented bulk types have no waveform dump (the SY99 has a separate
-waveform dump). Therefore **SDS/`0040SA` + voice bulk cannot carry the
-waveform assignment to the TG500**; the panel entry is a destination-protocol
-limitation, not missing source data.
+The TG500's `0040SA` receive path is the **SY99 Sample Bulk Dump**, and it
+does carry the editable per-sample fields. The TG500 dump response is 58
+bytes: SY99 Table 9-2 with the leading `$00` at offset 32 omitted. Payload
+offsets (0 = `SAMPLEnn`):
+
+```text
+ 0..7   sample name (ignored by the TG500)
+ 8..11  high key code, high byte MSB/low, low byte MSB/low
+12      original key, plain MIDI note
+13..16  pitch code (neutral stub: 00 14 00 28)
+17      loop mode (02 = forward loop, normal)
+18..19  volume (00 40 = 64)
+20..23  low key code, high byte MSB/low, low byte MSB/low
+```
+
+The key codes are `round((key - 1) * 256/3)`, split into two 7-bit
+MSB/low pairs. `G8` additionally carries the contextual `0x8000` top flag;
+read-back comparison must mask it. The name field is ignored. Bulk protect
+must be off; the panel parameter is `BulkPr` under `UTL MIDI Filter`
+(`3-2: Filter`).
+
+`tg500cli g01-keymap-send FILE [--dry-run] [--first N --last N]` builds and
+sends the 48 per-sample keymaps from the WVALL, then dumps each one back and
+compares the editable fields. Hardware run on 2026-12-06: **all 48 verified**.
+Sample 0 was also checked on the panel: Org C2, Low C#-2, High B3, exactly
+the chart.
+
+`0040WV` **writes** are also ignored by the TG500: waveform 0 stayed
+`InitWave` with `From --- To --`. The 26 waveform names and From/To ranges
+therefore still have to be entered on the panel; `g01-waves FILE --panel`
+generates the exact values. The per-sample keymap work, the larger part, is
+automated.
 
 ## Firmware analysis (2026-12-06)
 
@@ -327,7 +359,9 @@ Consequences:
 - The TG500 ignores `0040WV` dump requests. Tested read-only with device 0
   and 15, memory type 0, and memory numbers 0, 1, 2, 3, 4, 5, 15, 31, 47 and
   63; also tried `0065WV`, `0040WF`, `0040WA`, `0040WM`, `0040WX`, `0040W0`
-  and `0040W1`. No reply, while `0040SA` answers immediately.
+  and `0040W1`. No reply, while `0040SA` answers immediately. A real
+  `0040WV` **write** (waveform 0, name `Synth 1`, From 0, To 2) was also
+  ignored: the panel still showed `InitWave` with `From --- To --`.
 - To decide whether the TG500 OS has a mode-gated or differently named
   waveform handler, **dump IC114** (27C040, socketed) and search its format
   table for `0040WV`/related names. Until then, the panel route is the only
@@ -344,13 +378,13 @@ cross-reference for the TG500 IC114 dump once it is available.
   **Engine B**.
 - A sample can belong to only **one** waveform.
 - Samples assigned to one waveform must be **consecutively numbered**.
-- Waveform enable/name, sample key range (OrgKey/LoKey/HiKey), volume, pitch
-  and loop are Wave Edit data. There is no documented bulk dump for them, so
-  they must be entered on the panel.
+- Waveform enable/name and From/To remain panel-only: the TG500 ignores the
+  SY99-style `0040WV` bulk. The per-sample key range, volume, pitch and loop
+  are writable with `0040SA` (`g01-keymap-send`).
 - There is **no single-sample delete**; the only erase is Wave Initialize
   (all memory, or the specified type/sample if the panel offers it).
-- The SY99 sample bulk dump does not replace the TG500's Wave Edit mapping;
-  the TG500's seven bulk types contain no waveform dump.
+- The SY99 sample bulk dump carries the per-sample fields but not the
+  waveform From/To grouping.
 
 ## G01 set-capacity plan
 
@@ -369,14 +403,12 @@ A full SY85 `SY85ALL` is 4×64 voices + 2×64 performances; the TG500 is
 
 ## Open questions
 
-- Does TG500 clamp SDS sample numbers ≥ 32 to 31, or accept 0–47/0–63?
+- Does the TG500 clamp SDS sample numbers ≥ 32 to 31? Answered on 2026-12-06:
+  SDS accepted 0–47, and `0040SA` addressed samples 32 and 47 independently.
 - Which sample rates/bit depths does it accept and how does it resample?
-- What exactly is in a `.G01` beyond the 64 voice records, and does the wave
-  payload (if any) use the SY85 disk encoding or the shared AWM bulk encoding?
-- How closely does a 168-byte disk voice record map to the 206-byte TG500
-  bulk voice payload (SYTG's converter is the reference)?
-- Can the TG500's IC114 OS load waveform/keymap data via an undocumented
-  `0040WV`-style bulk? This needs the IC114 dump.
+- Can the TG500 load the waveform From/To grouping via a differently framed
+  `0040WV`? The 48 per-sample keymaps already work via `0040SA`; only the 26
+  waveform rows remain panel-only.
 - Memory accounting: 1 MB / 64 samples – how much does a `sampleNN.syx`
   actually consume after TG500 conversion?
 

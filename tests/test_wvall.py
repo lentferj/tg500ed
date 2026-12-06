@@ -148,3 +148,51 @@ def test_cli_g01_waves_panel(
     out = capsys.readouterr().out
     assert 'W00 "Test 1": assign samples 00-02' in out
     assert "Org C2 (48), Low C#-2 (1), High B3 (71)" in out
+
+
+def test_key_code_encoding() -> None:
+    assert wvall.key_code(1) == 0
+    assert wvall.key_code(71) == 0x1755
+    assert wvall.key_code(72) == 0x17AB
+    assert wvall.key_code(83) == 0x1B55
+    assert wvall.key_code(127) == 0x2A00
+
+
+def test_keymap_payload_round_trip() -> None:
+    image = wvall.parse(_image())
+    sample = image.waveforms[0].samples[0]
+    payload = wvall.keymap_payload(sample)
+    assert len(payload) == wvall.KEYMAP_PAYLOAD_LENGTH
+    assert payload[:8] == b"SAMPLE01"
+    decoded = wvall.parse_keymap_payload(payload)
+    assert decoded.high_code == 0x1755
+    assert decoded.original_key == 48
+    assert decoded.low_code == 0
+    assert decoded.loop_mode == wvall.LOOP_FORWARD
+    assert decoded.volume == 64
+    assert decoded.pitch == wvall.PITCH_NEUTRAL
+    second = wvall.parse_keymap_payload(
+        wvall.keymap_payload(image.waveforms[0].samples[1])
+    )
+    assert second.high_code == 0x1B55
+    assert second.original_key == 72
+    assert second.low_code == 0x17AB
+    third = wvall.parse_keymap_payload(
+        wvall.keymap_payload(image.waveforms[0].samples[2])
+    )
+    assert third.high_code == 0xAA00
+    assert third.original_key == 84
+    assert third.low_code == 0x1BAB
+    assert third.matches(wvall.Keymap(0x2A00, 84, wvall.PITCH_NEUTRAL, 2, 64, 0x1BAB))
+
+
+def test_cli_g01_keymap_send_dry_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "set.G01"
+    path.write_bytes(_image())
+    code = cli.main(["g01-keymap-send", str(path), "--dry-run"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "00 org C2 low C#-2 high B3" in out
+    assert "f0 43 00 7a 00 32" in out

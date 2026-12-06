@@ -46,8 +46,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 __all__ = [
+    "DEFAULT_VOLUME",
     "HIGHEST_KEY",
+    "KEYMAP_PAYLOAD_LENGTH",
+    "KEY_CODE_STEP",
+    "LOOP_FORWARD",
     "LOWEST_KEY",
+    "PITCH_NEUTRAL",
     "SAMPLE_FLAG_OFFSET",
     "SAMPLE_RECORD_LENGTH",
     "SAMPLE_TABLE_OFFSET",
@@ -56,13 +61,17 @@ __all__ = [
     "WAVE_TABLE_BIAS",
     "WAVE_TABLE_OFFSET",
     "WVALL_SIGNATURES",
+    "Keymap",
     "Sample",
     "WaveImage",
     "Waveform",
     "WvallError",
     "find",
+    "key_code",
+    "keymap_payload",
     "note_name",
     "parse",
+    "parse_keymap_payload",
 ]
 
 #: The signature is normally ``SY85WVALL``; the short form is accepted for
@@ -93,6 +102,19 @@ WAVE_TABLE_BIAS = 0xA904
 LOWEST_KEY = 1  # C#-2
 #: MIDI note used for the top of the last sample's range.
 HIGHEST_KEY = 127  # G8
+
+#: Key-code units per semitone in the 16-bit TG500/SY85 key fields.
+KEY_CODE_STEP = 256 / 3
+
+#: The neutral pitch code observed in the TG500's sample bulk dump.
+PITCH_NEUTRAL = bytes((0x00, 0x14, 0x00, 0x28))
+#: Forward loop, normal direction.
+LOOP_FORWARD = 0x02
+#: Default volume used for a sample's keymap payload.
+DEFAULT_VOLUME = 64
+#: Length of the TG500 0040SA keymap payload (SY99 Table 9-2 minus the
+#: leading zero byte).
+KEYMAP_PAYLOAD_LENGTH = 24
 
 _NOTE_NAMES = (
     "C",
@@ -179,6 +201,113 @@ def note_name(note: int) -> str:
     if not 0 <= note <= 127:
         raise ValueError(f"note {note} is outside 0..127")
     return f"{_NOTE_NAMES[note % 12]}{note // 12 - 2}"
+
+
+def key_code(key: int) -> int:
+    """Encode a MIDI key as the TG500/SY85 16-bit key code.
+
+    The code is a pitch-step value: ``C#-2`` is 0 and each semitone is
+    ``256/3`` units.  ``127`` (G8) therefore becomes ``0x2A00`` and
+    ``71`` (B3) becomes ``0x1755``.
+    """
+    if not 0 <= key <= HIGHEST_KEY:
+        raise ValueError(f"key {key} is outside 0..{HIGHEST_KEY}")
+    return round((key - 1) * KEY_CODE_STEP)
+
+
+def _code_bytes(code: int) -> bytes:
+    """Split a 16-bit code into two 7-bit MSB/low pairs.
+
+    The wire format gives each byte its own seven-bit MSB, so a low byte
+    such as ``0xAB`` becomes ``01 2B`` rather than being truncated.
+    """
+    if not 0 <= code <= 0xFFFF:
+        raise ValueError(f"key code {code} is outside 16 bits")
+    high = (code >> 8) & 0xFF
+    low = code & 0xFF
+    return bytes((high >> 7, high & 0x7F, low >> 7, low & 0x7F))
+
+
+def _code_from_bytes(raw: bytes) -> int:
+    high = (raw[0] << 7) | raw[1]
+    low = (raw[2] << 7) | raw[3]
+    return (high << 8) | low
+
+
+@dataclass(frozen=True)
+class Keymap:
+    """The editable per-sample fields in a TG500 ``0040SA`` payload."""
+
+    high_code: int
+    original_key: int
+    pitch: bytes
+    loop_mode: int
+    volume: int
+    low_code: int
+
+    def matches(self, other: Keymap) -> bool:
+        """Compare the editable values, ignoring the contextual top-key flag."""
+        return (
+            (self.high_code & 0x7FFF) == (other.high_code & 0x7FFF)
+            and self.original_key == other.original_key
+            and self.pitch == other.pitch
+            and self.loop_mode == other.loop_mode
+            and self.volume == other.volume
+            and (self.low_code & 0x7FFF) == (other.low_code & 0x7FFF)
+        )
+
+
+def keymap_payload(
+    sample: Sample,
+    *,
+    volume: int = DEFAULT_VOLUME,
+    loop_mode: int = LOOP_FORWARD,
+    pitch: bytes = PITCH_NEUTRAL,
+    name: bytes | None = None,
+) -> bytes:
+    """Build the 24-byte TG500 keymap payload for ``sample``.
+
+    The TG500 ignores the eight-byte name field in ``0040SA``, so the
+    generated ``SAMPLEnn`` name is only there to keep the frame well formed.
+    """
+    if not 0 <= volume <= 0x7F:
+        raise ValueError(f"volume {volume} is outside 0..127")
+    if not 0 <= loop_mode <= 0x7F:
+        raise ValueError(f"loop mode {loop_mode} is outside 0..127")
+    if len(pitch) != 4 or any(not 0 <= byte <= 0x7F for byte in pitch):
+        raise ValueError("pitch must be four 7-bit bytes")
+    raw_name = name if name is not None else f"SAMPLE{sample.index + 1:02d}".encode()
+    if len(raw_name) > 8:
+        raise ValueError("sample name must be at most eight bytes")
+    high = key_code(sample.high_key)
+    if sample.high_key == HIGHEST_KEY:
+        # The TG500/SY85 directory marks the top key (G8) with 0x8000.
+        high |= 0x8000
+    low = key_code(sample.low_key)
+    return bytes(
+        raw_name.ljust(8)
+        + _code_bytes(high)
+        + bytes((sample.original_key,))
+        + bytes(pitch)
+        + bytes((loop_mode, 0, volume))
+        + _code_bytes(low)
+    )
+
+
+def parse_keymap_payload(payload: bytes) -> Keymap:
+    """Decode the 24-byte TG500 ``0040SA`` keymap payload."""
+    if len(payload) < KEYMAP_PAYLOAD_LENGTH:
+        raise WvallError(
+            f"keymap payload is {len(payload)} bytes, need {KEYMAP_PAYLOAD_LENGTH}"
+        )
+    return Keymap(
+        high_code=_code_from_bytes(payload[8:12]),
+        original_key=payload[12],
+        pitch=bytes(payload[13:17]),
+        loop_mode=payload[17],
+        volume=((payload[18] & 0x7F) << 7) | (payload[19] & 0x7F),
+        low_code=_code_from_bytes(payload[20:24]),
+    )
 
 
 def find(data: bytes) -> int:

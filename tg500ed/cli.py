@@ -2039,6 +2039,77 @@ def _cmd_g01_waves(_device: Bridge | None, args: argparse.Namespace) -> None:
             )
 
 
+def _cmd_g01_keymap_send(  # noqa: C901 - dry-run, send and verify paths
+    device: Bridge | None, args: argparse.Namespace
+) -> None:
+    image = wvall.parse(Path(args.file).read_bytes())
+    samples = [
+        sample
+        for wave in image.waveforms
+        for sample in wave.samples
+        if int(args.first) <= sample.index <= int(args.last)
+    ]
+    if not samples:
+        raise CliError("no samples in the requested range", code=2)
+    if not 0 <= int(args.volume) <= 127:
+        raise CliError("--volume must be 0..127", code=2)
+    payloads = [
+        (sample, wvall.keymap_payload(sample, volume=int(args.volume)))
+        for sample in samples
+    ]
+    if getattr(args, "dry_run", False):
+        for sample, payload in payloads:
+            frame = messages.bulk_dump(
+                device.device_number if device is not None else 0,
+                "0040SA",
+                0,
+                sample.index,
+                payload,
+            )
+            print(
+                f"{sample.index:02d} org {wvall.note_name(sample.original_key)} "
+                f"low {wvall.note_name(sample.low_key)} "
+                f"high {wvall.note_name(sample.high_key)}  {frame.hex(' ')}"
+            )
+        return
+    if device is None:
+        raise CliError("g01-keymap-send needs a unit", code=2)
+    if not (args.allow_write and args.yes):
+        raise CliError(
+            "g01-keymap-send writes sample keymaps; pass --allow-write and --yes",
+            code=2,
+        )
+    device.timeout = float(args.timeout)
+    _require_sds_writable(device)
+    print(f"sending {len(payloads)} sample keymap(s) ...")
+    for sample, payload in payloads:
+        device.send(
+            messages.bulk_dump(device.device_number, "0040SA", 0, sample.index, payload)
+        )
+    if getattr(args, "no_verify", False):
+        print("sent; dump-back verification skipped")
+        return
+    failures: list[str] = []
+    for sample, payload in payloads:
+        try:
+            frame = device.read_bulk_frame("0040SA", 0, sample.index)
+        except DeviceError as exc:
+            failures.append(f"sample {sample.index:02d}: {exc}")
+            continue
+        got = wvall.parse_keymap_payload(frame[32:56])
+        want = wvall.parse_keymap_payload(payload)
+        if not got.matches(want):
+            failures.append(f"sample {sample.index:02d}: read back {got}, sent {want}")
+    if failures:
+        raise CliError("; ".join(failures), code=1)
+    print(f"verified {len(payloads)} sample keymap(s) by dumping them back")
+    print(
+        "note: the TG500 ignores the SY99-style 0040WV waveform bulk; "
+        "assign waveform names and From/To on the panel with "
+        f"'tg500cli g01-waves {args.file} --panel'"
+    )
+
+
 def _cmd_g01_convert(_device: Bridge | None, args: argparse.Namespace) -> None:
     image = g01.read(args.file)
     if image.is_wave_container:
@@ -2179,6 +2250,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "sample-bank-send": _cmd_sample_bank_send,
     "g01-info": _cmd_g01_info,
     "g01-waves": _cmd_g01_waves,
+    "g01-keymap-send": _cmd_g01_keymap_send,
     "g01-convert": _cmd_g01_convert,
     "db-rate": _cmd_db_rate,
     "db-tag": _cmd_db_tag,
@@ -2212,6 +2284,7 @@ _WRITE_COMMANDS = {
     "store",
     "db-capture",
     "db-send",
+    "g01-keymap-send",
     "set-fx",
     "set-pctable",
 }
@@ -2222,13 +2295,16 @@ _CONFIRM_COMMANDS = {"select", "switch"}
 
 def _is_offline(args: argparse.Namespace) -> bool:
     offline = False
+    keymap_dry_run = args.command == "g01-keymap-send" and getattr(
+        args, "dry_run", False
+    )
     if args.command == "import" and getattr(args, "to", None) is None:
         offline = True
     elif args.command == "export":
         offline = (
             getattr(args, "bank", None) is None and getattr(args, "db", None) is None
         )
-    elif args.command in {
+    elif keymap_dry_run or args.command in {
         "db-import",
         "db-list",
         "db-fav",
@@ -2723,6 +2799,20 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         action="store_true",
         help="print the exact Wave Edit panel worksheet",
     )
+
+    sp = sub.add_parser(
+        "g01-keymap-send",
+        help="send SY85WVALL per-sample keymaps to the TG500",
+    )
+    sp.add_argument("file", help="path to the .G01 or SY85WVALL image")
+    sp.add_argument(
+        "--dry-run", action="store_true", help="print the frames without sending"
+    )
+    sp.add_argument("--first", type=int, default=0, metavar="N")
+    sp.add_argument("--last", type=int, default=63, metavar="N")
+    sp.add_argument("--volume", type=int, default=wvall.DEFAULT_VOLUME)
+    sp.add_argument("--no-verify", action="store_true")
+    sp.add_argument("--timeout", type=float, default=2.0)
 
     sp = sub.add_parser(
         "g01-convert",

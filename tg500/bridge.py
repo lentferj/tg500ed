@@ -439,6 +439,41 @@ class Bridge:
         """Read an edit buffer (memory type 127) after a ROM bank select."""
         return self.read_record(fmt, mt, mn)
 
+    def read_bulk_frame(self, fmt: str, mt: int, mn: int) -> bytes:
+        """Request one raw bulk frame.
+
+        Some bulk types (notably ``0040SA``) do not use the 240/290-byte
+        record layout that :meth:`read_record` expects.  This returns the
+        complete frame after checking the header and checksum.
+        """
+        request = messages.dump_request(self.device_number, fmt, mt, mn)
+        expected = b"LM  " + fmt.encode("ascii")
+        last_error: DeviceError | None = None
+        for _attempt in range(2):
+            self._buffer.clear()
+            self.send(request)
+            frames = self._receive_frames(self.timeout)
+            if frames is None:
+                last_error = DeviceTimeout(f"no reply for {fmt} mt={mt} mn={mn}")
+                continue
+            for frame in frames:
+                if (
+                    len(frame) >= 34
+                    and frame[0] == messages.SYSEX_START
+                    and frame[1] == messages.YAMAHA
+                    and frame[3] == messages.BULK_ID
+                    and frame[6:16] == expected
+                    and frame[30] == mt
+                    and frame[31] == mn
+                ):
+                    if messages.checksum(frame[6:-2]) != frame[-2]:
+                        raise DeviceError(f"bad checksum for {fmt} mt={mt} mn={mn}")
+                    return frame
+            last_error = DeviceTimeout(f"no matching frame for {fmt} mt={mt} mn={mn}")
+        if last_error is None:  # pragma: no cover - both attempts set it
+            last_error = DeviceTimeout(f"no reply for {fmt} mt={mt} mn={mn}")
+        raise last_error
+
     # -- parameters ---------------------------------------------------------
 
     def send_param(self, group: int, subgroup: int, param: int, value: int) -> None:
