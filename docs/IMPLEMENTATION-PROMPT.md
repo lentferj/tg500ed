@@ -1597,3 +1597,12 @@ use the ladder, fix the test, or record the gap.
   reaching the panel-only Sample Receive confirmation; the remote switch table
   has no numeric keypad and no LCD read, so full eosed/k2kremote-style driving
   is not available.
+
+- 2026-12-06 — SDS upload hardware verification. With bulk protect off (it
+  does block Sample Receive, contrary to the earlier assumption), the TG500
+  requested sample 003 and accepted the 100-word test sample. The header and
+  all declared words read back exactly; the final packet's 20 fill words are
+  not preserved, so `SdsSample.matches` compares the header and declared
+  frames only. Samples 000–002 stayed intact (sample 000 re-dumped to the
+  same SHA-256), and the TG500 appended sample 003 rather than overwriting.
+  Upload verification was the LCD flash; no existing sample was lost.

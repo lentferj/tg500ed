@@ -130,6 +130,32 @@ class SdsSample:
     header: SampleHeader
     words: tuple[int, ...]
 
+    def matches(self, other: SdsSample) -> bool:
+        """Whether two dumps describe the same sample.
+
+        The final SDS packet may carry extra words after ``frames``; they are
+        packet fill, not sample data, and the TG500 does not preserve them.
+        Compare the header and the declared frames only.
+        """
+        a, b = self.header, other.header
+        if (
+            a.bits,
+            a.period_ns,
+            a.frames,
+            a.loop_start,
+            a.loop_end,
+            a.loop_type,
+        ) != (
+            b.bits,
+            b.period_ns,
+            b.frames,
+            b.loop_start,
+            b.loop_end,
+            b.loop_type,
+        ):
+            return False
+        return self.words[: a.frames] == other.words[: b.frames]
+
     @property
     def pcm16(self) -> bytes:
         """The words as little-endian signed 16-bit PCM, for WAV export."""

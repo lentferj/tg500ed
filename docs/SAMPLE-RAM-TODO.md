@@ -197,8 +197,15 @@ banks.
      SDS backup, dump-back verification.
    - `--wait-request` listens for the unit's Sample Receive dump request;
      `--confirm` presses the documented `+1/YES` switch first.
-   - **Hardware upload verification is still pending**: the TG500's Sample
-     Receive mode is panel-only, so the user must reach the `Sure?` screen.
+   - **Hardware upload verified**: sample 003 was received with the panel's
+     `+1/YES`; the header and all 100 declared words read back exactly. The
+     final SDS packet carries 20 words of fill beyond `frames`, so the
+     verifier compares only the declared frames. Samples 000–002 remained
+     intact and sample 000 still matched its backup byte-for-byte.
+   - The TG500 **appends** a received sample rather than overwriting the
+     requested number; sample 003 is now a small test sample. There is no
+     per-sample delete in the documented MIDI set, so removing it means a
+     panel Wave Initialize and re-uploading the backups.
    - Never run automatically on connect.
 5. **Remote panel navigation** (idea, not implemented)
    - The TG500 exposes only 12 switch-remote keys (`SW1`..`SW12`): mode

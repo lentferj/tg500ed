@@ -1838,7 +1838,7 @@ def _cmd_sample_send(  # noqa: C901, PLR0912 - backup, wait, upload and verify
                     f"{filename}: the unit did not dump the sample back", code=1
                 )
             got = client.download(header.number)
-            if got.header.bits != sample.header.bits or got.words != sample.words:
+            if not got.matches(sample):
                 raise CliError(
                     f"{filename}: read-back differs from the sent sample", code=1
                 )

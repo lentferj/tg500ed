@@ -149,3 +149,36 @@ def test_upload_sends_header_and_packets() -> None:
     client.upload(original)
     assert transport.uploaded
     assert transport.sent[0][3] == sds.SDS_DUMP_HEADER
+
+
+def test_matches_ignores_the_final_packet_fill() -> None:
+    original = sample(frames=45)
+    parsed = sds.parse_file(sds.build_file(original))
+    assert parsed.matches(original)
+    changed = sds.SdsSample(
+        header=parsed.header,
+        words=(
+            *parsed.words[:44],
+            parsed.words[44] + 1,
+            *parsed.words[45:],
+        ),
+    )
+    assert not changed.matches(original)
+
+
+def test_matches_checks_the_header() -> None:
+    original = sample(frames=45)
+    other = sds.SdsSample(
+        header=sds.SampleHeader(
+            channel=original.header.channel,
+            number=original.header.number,
+            bits=16,
+            period_ns=original.header.period_ns + 1,
+            frames=original.header.frames,
+            loop_start=original.header.loop_start,
+            loop_end=original.header.loop_end,
+            loop_type=original.header.loop_type,
+        ),
+        words=original.words,
+    )
+    assert not other.matches(original)
