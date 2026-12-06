@@ -1,0 +1,150 @@
+"""SY85WVALL waveform/keymap decoder and CLI."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tg500 import wvall
+from tg500ed import cli
+
+
+def _hml(value: int) -> bytes:
+    return bytes(((value >> 16) & 0x7F, (value >> 8) & 0xFF, value & 0xFF))
+
+
+def _mlh(value: int) -> bytes:
+    return bytes(((value >> 8) & 0xFF, value & 0xFF, (value >> 16) & 0x7F))
+
+
+def _record(
+    org: int,
+    *,
+    base: int,
+    loop_start: int,
+    loop_end: int,
+    frames: int,
+) -> bytes:
+    raw = bytearray(wvall.SAMPLE_RECORD_LENGTH)
+    raw[0] = 0x17
+    raw[1] = 0x55
+    raw[2] = org
+    raw[4] = 0x10
+    raw[5] = 0x28
+    raw[7:9] = base.to_bytes(2, "big")
+    raw[8:11] = _hml(base + loop_start - 1)
+    raw[11:14] = _mlh(base + loop_end)
+    raw[14:17] = _hml(base + frames - 1)
+    raw[17:30] = bytes.fromhex("0200013f000000283f3fff00")[:13]
+    return bytes(raw)
+
+
+def _image() -> bytes:
+    data = bytearray(0x2000)
+    data[:9] = b"SY85WVALL"
+    for index, name in enumerate((b"Test 1  ", b"Test 2  ")):
+        start = wvall.WAVE_NAME_OFFSET + index * wvall.WAVE_NAME_LENGTH
+        data[start : start + 8] = name
+    data[wvall.SAMPLE_FLAG_OFFSET : wvall.SAMPLE_FLAG_OFFSET + 4] = b"\x03" * 4
+    for index, runtime in enumerate(
+        (
+            wvall.WAVE_TABLE_BIAS + wvall.SAMPLE_TABLE_OFFSET,
+            wvall.WAVE_TABLE_BIAS + wvall.SAMPLE_TABLE_OFFSET + 3 * 30,
+        )
+    ):
+        start = wvall.WAVE_TABLE_OFFSET + index * 2
+        data[start : start + 2] = runtime.to_bytes(2, "big")
+    records = (
+        _record(48, base=0x0000, loop_start=9, loop_end=1359, frames=1500),
+        _record(72, base=0x0600, loop_start=229, loop_end=566, frames=660),
+        _record(84, base=0x0900, loop_start=185, loop_end=522, frames=540),
+        _record(60, base=0x0C00, loop_start=10, loop_end=100, frames=200),
+    )
+    for index, record in enumerate(records):
+        start = wvall.SAMPLE_TABLE_OFFSET + index * wvall.SAMPLE_RECORD_LENGTH
+        data[start : start + wvall.SAMPLE_RECORD_LENGTH] = record
+    return bytes(data)
+
+
+def test_note_names() -> None:
+    assert wvall.note_name(0) == "C-2"
+    assert wvall.note_name(1) == "C#-2"
+    assert wvall.note_name(48) == "C2"
+    assert wvall.note_name(71) == "B3"
+    assert wvall.note_name(72) == "C4"
+    assert wvall.note_name(84) == "C5"
+    assert wvall.note_name(127) == "G8"
+
+
+def test_parse_assigns_samples_and_key_ranges() -> None:
+    image = wvall.parse(_image())
+    assert image.offset == 0
+    assert image.used_sample_count == 4
+    assert [wave.index for wave in image.waveforms] == [0, 1]
+    first, second = image.waveforms
+    assert first.name == "Test 1"
+    assert first.sample_range == (0, 2)
+    assert [sample.index for sample in first.samples] == [0, 1, 2]
+    assert [
+        (sample.original_key, sample.low_key, sample.high_key)
+        for sample in first.samples
+    ] == [(48, 1, 71), (72, 72, 83), (84, 84, 127)]
+    assert second.name == "Test 2"
+    assert second.sample_range == (3, 3)
+    assert second.samples[0].original_key == 60
+    assert (second.samples[0].low_key, second.samples[0].high_key) == (1, 127)
+
+
+def test_sample_timing_fields_are_decoded() -> None:
+    image = wvall.parse(_image())
+    first = image.waveforms[0].samples[0]
+    assert first.base == 0
+    assert (first.loop_start, first.loop_end, first.frames) == (9, 1359, 1500)
+    assert first.timing_valid
+
+
+def test_find_and_parse_an_embedded_image() -> None:
+    outer = b"SY85ALL" + bytes(0x100) + _image()
+    offset = wvall.find(outer)
+    assert offset == 0x107
+    image = wvall.parse(outer)
+    assert image.offset == offset
+    assert image.waveforms[0].name == "Test 1"
+
+
+def test_bad_waveform_pointer_refuses() -> None:
+    data = bytearray(_image())
+    start = wvall.WAVE_TABLE_OFFSET + 2
+    data[start : start + 2] = (wvall.WAVE_TABLE_BIAS + 1).to_bytes(2, "big")
+    with pytest.raises(wvall.WvallError):
+        wvall.parse(bytes(data))
+
+
+def test_missing_signature_refuses() -> None:
+    with pytest.raises(wvall.WvallError):
+        wvall.parse(bytes(0x1000))
+
+
+def test_cli_g01_waves_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "set.G01"
+    path.write_bytes(_image())
+    code = cli.main(["g01-waves", str(path), "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["used_samples"] == 4
+    assert payload["waveforms"][0]["name"] == "Test 1"
+    assert payload["waveforms"][0]["samples"][0]["org_name"] == "C2"
+
+
+def test_cli_g01_waves_panel(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "set.G01"
+    path.write_bytes(_image())
+    code = cli.main(["g01-waves", str(path), "--panel"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert 'W00 "Test 1": assign samples 00-02' in out
+    assert "Org C2 (48), Low C#-2 (1), High B3 (71)" in out

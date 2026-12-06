@@ -154,9 +154,9 @@ Supplied archives (filenames; kept outside this repository):
    performances may need a different VCE bank.
 2. Load that SysEx with `tg500cli send` (bulk gate, fresh backup, read-back).
 3. Send the set's `Samples/*.syx` via SDS in the unit's Sample Receive mode.
-4. Assign samples to waveforms and key ranges using the set's allocation
-   chart. Neither SYTG nor the documented MIDI dumps carry those Wave Edit
-   settings.
+4. Generate the exact Wave Edit worksheet from the embedded WVALL:
+   `tg500cli g01-waves FILE --panel`. Neither SYTG nor the documented MIDI
+   dumps carry those Wave Edit settings, but the `.G01` does.
 5. Back up: bulk backup + SDS sample dumps + the chart/notes.
 
 SYTG’s documentation also states explicitly that it does **not** convert
@@ -173,6 +173,9 @@ banks.
      and on hardware; `g01-convert` writes loadable voice banks.
    - next: performance record → TG500 performance payloads (same approach,
      SYTG’s `ProcessDiskImagePerformances` is the reference).
+   - done: embedded `SY85WVALL` waveform/keymap decode
+     (`tg500.cli g01-waves`); the Ambient/Techno chart is reproduced exactly,
+     including sample ranges and Org/Low/High.
    - `SY85WVAL` decoding remains for sets that only ship the disk image (the
      Ambient/Techno sets also provide the same samples as SDS).
 1. **SDS core** (`tg500/sds.py`)
@@ -239,6 +242,14 @@ banks.
 7. **Library/set integration**
    - Import a sample set (SDS folder + metadata), show it in the library, and
      batch-send as one operation with a progress line and cancel.
+8. **Firmware / undocumented bulk**
+   - done: IC101 is the H8/532 mask-ROM boot image; the TG500 OS is the
+     socketed IC114 27C040, which is not in the public archive.
+   - done: the SY85 IC8 OS ROM has a `0040WV` waveform-bulk dispatcher; the
+     TG500 ignores `0040WV` dump requests.
+   - next: dump IC114 and search its format table for a mode-gated or
+     differently named waveform load. If found, implement the native write;
+     otherwise keep the generated panel worksheet.
 
 ## Safety rules for the implementation
 
@@ -248,6 +259,84 @@ banks.
 - Keep the original `.syx` files untouched; write only new backups.
 - Wave assignments cannot be restored by MIDI, so a sample backup without the
   annotation sidecar is incomplete by design; say so in the UI.
+
+## Embedded `SY85WVALL` in a `.G01`
+
+A `SY85ALL` `.G01` can embed a complete `SY85WVALL` wave-memory image at a
+variable offset (the Ambient/Techno set has one at `0x14000`, exactly 512 KB).
+The image contains:
+
+- 64 waveform names at `+0x20`, eight bytes each;
+- 64 sample-present flags at `+0x220`;
+- 64 big-endian waveform-table entries at `+0x260` (128 bytes);
+- 30-byte sample records at `+0x2E0`;
+- the sample PCM, confirmed as **16-bit signed big-endian**, starting at
+  `+0x2000` (sample 000 at `0x2000`, 001 at `0x2C00`, 030 at `0x12800`, …).
+
+The waveform table entries are *runtime* addresses. The sample directory's
+runtime address is `0xA904`, so the file offset is `value - 0xA904`; the next
+non-zero entry (or the end of the directory) gives the number of samples in
+that waveform. The sample record's byte 2 is the plain MIDI **original key**.
+The base/loop/end fields use the SY85 `HML`/`MLH` 24-bit order; samples 32 and
+later put a different address layout in those fields, but their original key
+and waveform grouping are still valid.
+
+The key ranges are implicit in the sample order, exactly as the allocation
+chart shows:
+
+- a multi-sample waveform starts its first sample at `C#-2`, starts each
+  later sample at its own original key, ends each sample one semitone below
+  the next sample's original key, and ends the last sample at `G8`;
+- a single-sample waveform covers the whole keyboard (`C#-2`..`G8`).
+
+`tg500cli g01-waves FILE [--json|--panel]` implements this decoder. On the
+Ambient/Techno `.G01` it produces 26 waveforms and 48 samples and matches
+**every** Org/Low/High row of the chart, so the chart no longer needs to be
+transcribed by hand. `--panel` prints the exact Wave Edit worksheet:
+waveform, sample range, and each sample's Org/Low/High note.
+
+The TG500's `0040SA` sample bulk is a 15-byte metadata payload (name plus
+format/loop fields), not PCM and not the waveform table. It is identical for
+all 48 samples except the rate/loop fields, so it carries no key data. The
+TG500's documented bulk types have no waveform dump (the SY99 has a separate
+waveform dump). Therefore **SDS/`0040SA` + voice bulk cannot carry the
+waveform assignment to the TG500**; the panel entry is a destination-protocol
+limitation, not missing source data.
+
+## Firmware analysis (2026-12-06)
+
+The TG500 has two relevant program devices:
+
+- **IC101, 32 KB**: the H8/532's internal mask ROM. Its reset vector at
+  `0x000000` points to `0x000180`; that stub sets `BR=0xFF`, writes ports
+  `0x88`/`0x89`, and `pjmp`s to `0x0F00E8`, which is outside the 32 KB image.
+  This is a boot/monitor image, not the main OS.
+- **IC114, 27C040 512 KB EPROM**: the actual TG500 OS, socketed. It is not in
+  the supplied firmware folder or the public DBWBP/Series Circuits archive,
+  which both list only the IC101 mask ROM.
+
+Consequences:
+
+- The public IC101 image cannot reveal the bulk-format table or a hidden
+  waveform handler; the code it jumps to is missing.
+- The SY85 `IC8` 512 KB OS ROM **does** contain a 10-byte bulk-format table at
+  `0x70474`: `0065VC`, `0065DR`, `0065PF`, `0065MU`, `0065SY`, `0065SS`,
+  `0065RY`, `0065SQ`, **`0040WV`**, `0040SA`, `NSEQ`, `NSEQ1`. A dispatcher at
+  `0x4660` compares a received name against this table. So the SY85 supports
+  an undocumented **waveform bulk (`0040WV`)**.
+- The TG500 ignores `0040WV` dump requests. Tested read-only with device 0
+  and 15, memory type 0, and memory numbers 0, 1, 2, 3, 4, 5, 15, 31, 47 and
+  63; also tried `0065WV`, `0040WF`, `0040WA`, `0040WM`, `0040WX`, `0040W0`
+  and `0040W1`. No reply, while `0040SA` answers immediately.
+- To decide whether the TG500 OS has a mode-gated or differently named
+  waveform handler, **dump IC114** (27C040, socketed) and search its format
+  table for `0040WV`/related names. Until then, the panel route is the only
+  confirmed way to enter the Wave Edit data.
+
+The SY85 `IC8` image is the OS ROM, not just wave data: it disassembles
+cleanly as H8/500 at `0x000000`, and its format table/dispatcher are code and
+data for the bulk parser. The 512 KB image can therefore be used as a
+cross-reference for the TG500 IC114 dump once it is available.
 
 ## TG500 waveform constraints (Sector101 tutorial)
 
@@ -286,8 +375,8 @@ A full SY85 `SY85ALL` is 4×64 voices + 2×64 performances; the TG500 is
   payload (if any) use the SY85 disk encoding or the shared AWM bulk encoding?
 - How closely does a 168-byte disk voice record map to the 206-byte TG500
   bulk voice payload (SYTG's converter is the reference)?
-- How do waveform names/assignments relate to sample numbers on the unit, and
-  can they be read by any undocumented message?
+- Can the TG500's IC114 OS load waveform/keymap data via an undocumented
+  `0040WV`-style bulk? This needs the IC114 dump.
 - Memory accounting: 1 MB / 64 samples – how much does a `sampleNN.syx`
   actually consume after TG500 conversion?
 

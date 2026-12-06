@@ -1,0 +1,348 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  tg500ed contributors
+#
+# This file is part of tg500ed.
+#
+# tg500ed is free software: you can redistribute it and/or modify it under the
+# terms of the GNU General Public License as published by the Free Software
+# Foundation, either version 2 of the License, or (at your option) any later
+# version.
+#
+# tg500ed is distributed in the hope that it will be useful, but WITHOUT ANY
+# WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+# details.
+
+"""Decode the ``SY85WVALL`` wave-memory image inside an SY85 ``.G01``.
+
+The image is a 512 KB snapshot of the SY85 wave RAM.  The interesting part
+for the TG500 is the waveform/keymap directory, which a ``.G01`` already
+contains:
+
+* 64 eight-character waveform names at ``+0x20``;
+* 64 one-byte sample-present flags at ``+0x220``;
+* a 128-byte waveform table at ``+0x260``.  Each non-zero 16-bit big-endian
+  entry is the *runtime* address of the first sample record of that
+  waveform.  The runtime address of the sample directory is ``0xA904``, so
+  the file offset is ``value - 0xA904``.  The next non-zero entry (or the end
+  of the directory) gives the number of samples in the waveform.
+* 30-byte sample records at ``+0x2E0``.  The original key is a plain MIDI
+  note at record offset 2.  The base, loop and end fields are the SY85
+  ``HML``/``MLH`` 24-bit values; they are decoded for completeness but are
+  not needed for the Wave Edit assignment.
+
+The key ranges are implicit in the order of the samples inside a waveform.
+For a multi-sample waveform the first sample starts at ``C#-2`` and each
+following sample starts at its own original key; each sample ends one
+semitone below the next sample's original key, and the last sample ends at
+``G8``.  A single-sample waveform covers the whole keyboard.  That is the
+rule the SY85/TG500 Wave Edit screen uses and it is exactly what the
+Ambient/Techno allocation chart shows, so the chart no longer has to be
+transcribed by hand.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+__all__ = [
+    "HIGHEST_KEY",
+    "LOWEST_KEY",
+    "SAMPLE_FLAG_OFFSET",
+    "SAMPLE_RECORD_LENGTH",
+    "SAMPLE_TABLE_OFFSET",
+    "WAVE_NAME_LENGTH",
+    "WAVE_NAME_OFFSET",
+    "WAVE_TABLE_BIAS",
+    "WAVE_TABLE_OFFSET",
+    "WVALL_SIGNATURES",
+    "Sample",
+    "WaveImage",
+    "Waveform",
+    "WvallError",
+    "find",
+    "note_name",
+    "parse",
+]
+
+#: The signature is normally ``SY85WVALL``; the short form is accepted for
+#: the older ``SY85WVAL`` container.
+WVALL_SIGNATURES: tuple[bytes, ...] = (b"SY85WVALL", b"SY85WVAL")
+
+#: 64 waveform names, eight bytes each.
+WAVE_NAME_OFFSET = 0x20
+WAVE_NAME_LENGTH = 8
+WAVE_COUNT = 64
+
+#: One present/absent byte per sample.
+SAMPLE_FLAG_OFFSET = 0x220
+SAMPLE_FLAG_COUNT = 64
+
+#: 64 big-endian runtime addresses, two bytes each.
+WAVE_TABLE_OFFSET = 0x260
+WAVE_TABLE_SIZE = WAVE_COUNT * 2
+
+#: The sample directory is contiguous 30-byte records.
+SAMPLE_TABLE_OFFSET = 0x2E0
+SAMPLE_RECORD_LENGTH = 30
+
+#: Runtime address of ``SAMPLE_TABLE_OFFSET`` in the SY85 wave memory.
+WAVE_TABLE_BIAS = 0xA904
+
+#: MIDI note used for the bottom of the first sample's range.
+LOWEST_KEY = 1  # C#-2
+#: MIDI note used for the top of the last sample's range.
+HIGHEST_KEY = 127  # G8
+
+_NOTE_NAMES = (
+    "C",
+    "C#",
+    "D",
+    "D#",
+    "E",
+    "F",
+    "F#",
+    "G",
+    "G#",
+    "A",
+    "A#",
+    "B",
+)
+
+
+class WvallError(ValueError):
+    """The buffer is not a readable ``SY85WVALL`` image."""
+
+
+@dataclass(frozen=True)
+class Sample:
+    """One sample record from the wave-memory directory."""
+
+    index: int
+    original_key: int
+    low_key: int
+    high_key: int
+    base: int
+    loop_start: int
+    loop_end: int
+    frames: int
+    raw: bytes
+
+    @property
+    def timing_valid(self) -> bool:
+        """Whether the decoded loop/end fields look like real sample data.
+
+        Samples 32 and later use a different address layout in the same
+        directory; their original key and waveform grouping are still valid,
+        but the loop fields are not meaningful here.  The 16-bit sample base
+        must be even, which cleanly separates the two layouts.
+        """
+        return (
+            self.base >= 0
+            and self.base % 2 == 0
+            and 0 < self.frames <= 0x80000
+            and 0 <= self.loop_start <= self.loop_end <= self.frames
+        )
+
+
+@dataclass(frozen=True)
+class Waveform:
+    """A named waveform and the samples assigned to it."""
+
+    index: int
+    name: str
+    samples: tuple[Sample, ...]
+
+    @property
+    def sample_range(self) -> tuple[int, int]:
+        """The first and last sample number in the assignment."""
+        indices = [sample.index for sample in self.samples]
+        return min(indices), max(indices)
+
+
+@dataclass(frozen=True)
+class WaveImage:
+    """A decoded ``SY85WVALL`` image."""
+
+    offset: int
+    names: tuple[str, ...]
+    sample_flags: bytes
+    waveforms: tuple[Waveform, ...]
+
+    @property
+    def used_sample_count(self) -> int:
+        return sum(1 for flag in self.sample_flags if flag)
+
+
+def note_name(note: int) -> str:
+    """The Yamaha note name for a MIDI note (``C-2`` is 0)."""
+    if not 0 <= note <= 127:
+        raise ValueError(f"note {note} is outside 0..127")
+    return f"{_NOTE_NAMES[note % 12]}{note // 12 - 2}"
+
+
+def find(data: bytes) -> int:
+    """Return the offset of the ``SY85WVALL`` signature in ``data``."""
+    for signature in WVALL_SIGNATURES:
+        offset = data.find(signature)
+        if offset >= 0:
+            return offset
+    raise WvallError("no SY85WVALL image found")
+
+
+def _decode_name(raw: bytes) -> str:
+    if not all(0x20 <= byte <= 0x7F for byte in raw):
+        return ""
+    return raw.decode("ascii").rstrip()
+
+
+def _hml(raw: bytes) -> int:
+    """Decode a high/mid/low 24-bit value."""
+    return (raw[0] << 16) | (raw[1] << 8) | raw[2]
+
+
+def _mlh(raw: bytes) -> int:
+    """Decode a mid/low/high 24-bit value (the SY85 loop-end order)."""
+    return (raw[2] << 16) | (raw[0] << 8) | raw[1]
+
+
+def _key_ranges(samples: list[tuple[int, int, bytes]]) -> list[tuple[int, int]]:
+    """Compute ``(low, high)`` for each sample in one waveform.
+
+    ``samples`` is a list of ``(record_index, original_key, raw)`` in the
+    order stored in the waveform table.
+    """
+    ordered = sorted(samples, key=lambda item: item[1])
+    keys = [item[1] for item in ordered]
+    ranges: list[tuple[int, int]] = []
+    for position, key in enumerate(keys):
+        low = LOWEST_KEY if position == 0 else key
+        high = (keys[position + 1] - 1) if position + 1 < len(keys) else HIGHEST_KEY
+        if not 0 <= low <= high <= 127:
+            raise WvallError(
+                f"sample {ordered[position][0]:02d} has an impossible key "
+                f"range {low}..{high} (original key {key})"
+            )
+        ranges.append((low, high))
+    return ranges
+
+
+def _parse_sample(index: int, raw: bytes, low: int, high: int) -> Sample:
+    if len(raw) < SAMPLE_RECORD_LENGTH:
+        raise WvallError(f"sample {index:02d} record is truncated")
+    base = int.from_bytes(raw[7:9], "big")
+    loop_start = _hml(raw[8:11]) - base + 1
+    loop_end = _mlh(raw[11:14]) - base
+    frames = _hml(raw[14:17]) - base + 1
+    return Sample(
+        index=index,
+        original_key=raw[2],
+        low_key=low,
+        high_key=high,
+        base=base,
+        loop_start=loop_start,
+        loop_end=loop_end,
+        frames=frames,
+        raw=raw,
+    )
+
+
+def parse(data: bytes, offset: int | None = None) -> WaveImage:
+    """Decode a WVALL image from ``data``.
+
+    ``data`` may be a bare ``SY85WVALL`` image or a whole ``.G01``; when
+    ``offset`` is omitted the signature is located automatically.
+    """
+    if offset is None:
+        offset = find(data)
+    if not any(data.startswith(sig, offset) for sig in WVALL_SIGNATURES):
+        raise WvallError(f"no SY85WVALL signature at offset {offset:#x}")
+    if len(data) < offset + SAMPLE_TABLE_OFFSET:
+        raise WvallError("WVALL image is too short for its directory")
+
+    names = tuple(
+        _decode_name(
+            data[
+                offset + WAVE_NAME_OFFSET + i * WAVE_NAME_LENGTH : offset
+                + WAVE_NAME_OFFSET
+                + (i + 1) * WAVE_NAME_LENGTH
+            ]
+        )
+        for i in range(WAVE_COUNT)
+    )
+    flag_start = offset + SAMPLE_FLAG_OFFSET
+    flags = bytes(data[flag_start : flag_start + SAMPLE_FLAG_COUNT])
+    present = sum(1 for flag in flags if flag)
+    record_count = present or SAMPLE_FLAG_COUNT
+    directory_end = SAMPLE_TABLE_OFFSET + record_count * SAMPLE_RECORD_LENGTH
+    if len(data) < offset + directory_end:
+        raise WvallError("WVALL image is too short for its sample records")
+
+    table = [
+        int.from_bytes(
+            data[
+                offset + WAVE_TABLE_OFFSET + i * 2 : offset
+                + WAVE_TABLE_OFFSET
+                + (i + 1) * 2
+            ],
+            "big",
+        )
+        for i in range(WAVE_COUNT)
+    ]
+    used = [(i, value) for i, value in enumerate(table) if value]
+    if not used:
+        return WaveImage(offset=offset, names=names, sample_flags=flags, waveforms=())
+
+    waveforms: list[Waveform] = []
+    for position, (wave_index, runtime) in enumerate(used):
+        next_runtime = (
+            used[position + 1][1]
+            if position + 1 < len(used)
+            else WAVE_TABLE_BIAS + directory_end
+        )
+        start = runtime - WAVE_TABLE_BIAS
+        end = next_runtime - WAVE_TABLE_BIAS
+        if (
+            start < SAMPLE_TABLE_OFFSET
+            or end > directory_end
+            or end <= start
+            or (start - SAMPLE_TABLE_OFFSET) % SAMPLE_RECORD_LENGTH
+            or (end - SAMPLE_TABLE_OFFSET) % SAMPLE_RECORD_LENGTH
+        ):
+            raise WvallError(
+                f"waveform {wave_index:02d} points outside the sample "
+                f"directory ({start:#x}..{end:#x})"
+            )
+        first = (start - SAMPLE_TABLE_OFFSET) // SAMPLE_RECORD_LENGTH
+        last = (end - SAMPLE_TABLE_OFFSET) // SAMPLE_RECORD_LENGTH
+        records = [
+            (
+                sample_index,
+                data[
+                    offset
+                    + SAMPLE_TABLE_OFFSET
+                    + sample_index * SAMPLE_RECORD_LENGTH : offset
+                    + SAMPLE_TABLE_OFFSET
+                    + (sample_index + 1) * SAMPLE_RECORD_LENGTH
+                ],
+            )
+            for sample_index in range(first, last)
+        ]
+        records.sort(key=lambda item: item[1][2])
+        ranges = _key_ranges(
+            [(sample_index, raw[2], raw) for sample_index, raw in records]
+        )
+        samples = tuple(
+            _parse_sample(sample_index, raw, low, high)
+            for (sample_index, raw), (low, high) in zip(records, ranges, strict=True)
+        )
+        waveforms.append(
+            Waveform(index=wave_index, name=names[wave_index], samples=samples)
+        )
+
+    return WaveImage(
+        offset=offset,
+        names=names,
+        sample_flags=flags,
+        waveforms=tuple(waveforms),
+    )

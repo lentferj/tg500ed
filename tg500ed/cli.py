@@ -54,6 +54,7 @@ from tg500 import (
     params,
     sds,
     syxdb,
+    wvall,
 )
 from tg500.bridge import (
     DEFAULT_BULK_GAP,
@@ -1960,6 +1961,84 @@ def _cmd_g01_info(_device: Bridge | None, args: argparse.Namespace) -> None:
         )
 
 
+def _cmd_g01_waves(_device: Bridge | None, args: argparse.Namespace) -> None:
+    image = wvall.parse(Path(args.file).read_bytes())
+    if getattr(args, "json", False):
+        import json
+
+        payload = {
+            "offset": image.offset,
+            "used_samples": image.used_sample_count,
+            "waveforms": [
+                {
+                    "index": wave.index,
+                    "name": wave.name,
+                    "samples": [
+                        {
+                            "index": sample.index,
+                            "org": sample.original_key,
+                            "org_name": wvall.note_name(sample.original_key),
+                            "low": sample.low_key,
+                            "low_name": wvall.note_name(sample.low_key),
+                            "high": sample.high_key,
+                            "high_name": wvall.note_name(sample.high_key),
+                            "timing_valid": sample.timing_valid,
+                            "base": sample.base,
+                            "loop_start": sample.loop_start,
+                            "loop_end": sample.loop_end,
+                            "frames": sample.frames,
+                        }
+                        for sample in wave.samples
+                    ],
+                }
+                for wave in image.waveforms
+            ],
+        }
+        print(json.dumps(payload, indent=2))
+        return
+    print(
+        f"{args.file}: SY85WVALL at 0x{image.offset:x}, "
+        f"{len(image.waveforms)} waveform(s), {image.used_sample_count} sample(s)"
+    )
+    if getattr(args, "panel", False):
+        print("Wave Edit worksheet (WAVE ASSIGN first, then SAMPLE EDIT > KEY MAP):")
+        for wave in image.waveforms:
+            first, last = wave.sample_range
+            print(
+                f'W{wave.index:02d} "{wave.name}": '
+                f"assign samples {first:02d}-{last:02d}"
+            )
+            for sample in wave.samples:
+                print(
+                    f"  S{sample.index:02d}: "
+                    f"Org {wvall.note_name(sample.original_key)} "
+                    f"({sample.original_key}), "
+                    f"Low {wvall.note_name(sample.low_key)} "
+                    f"({sample.low_key}), "
+                    f"High {wvall.note_name(sample.high_key)} "
+                    f"({sample.high_key})"
+                )
+        return
+    for wave in image.waveforms:
+        first, last = wave.sample_range
+        print(f"W{wave.index:02d} {wave.name:<8} samples {first:02d}-{last:02d}")
+        for sample in wave.samples:
+            timing = (
+                f" loop {sample.loop_start}..{sample.loop_end} frames {sample.frames}"
+                if sample.timing_valid
+                else ""
+            )
+            print(
+                f"  s{sample.index:02d} "
+                f"org {wvall.note_name(sample.original_key):<4} "
+                f"({sample.original_key:3d}) "
+                f"low {wvall.note_name(sample.low_key):<4} "
+                f"({sample.low_key:3d}) "
+                f"high {wvall.note_name(sample.high_key):<4} "
+                f"({sample.high_key:3d}){timing}"
+            )
+
+
 def _cmd_g01_convert(_device: Bridge | None, args: argparse.Namespace) -> None:
     image = g01.read(args.file)
     if image.is_wave_container:
@@ -2099,6 +2178,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "sample-send": _cmd_sample_send,
     "sample-bank-send": _cmd_sample_bank_send,
     "g01-info": _cmd_g01_info,
+    "g01-waves": _cmd_g01_waves,
     "g01-convert": _cmd_g01_convert,
     "db-rate": _cmd_db_rate,
     "db-tag": _cmd_db_tag,
@@ -2153,6 +2233,7 @@ def _is_offline(args: argparse.Namespace) -> bool:
         "db-list",
         "db-fav",
         "g01-info",
+        "g01-waves",
         "g01-convert",
         "db-rate",
         "db-tag",
@@ -2630,6 +2711,18 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     sp.add_argument("file", help="path to the .G01 file")
     sp.add_argument("--json", action="store_true", help="machine-readable output")
+
+    sp = sub.add_parser(
+        "g01-waves",
+        help="decode the SY85WVALL waveform/keymap directory",
+    )
+    sp.add_argument("file", help="path to the .G01 or SY85WVALL image")
+    sp.add_argument("--json", action="store_true", help="machine-readable output")
+    sp.add_argument(
+        "--panel",
+        action="store_true",
+        help="print the exact Wave Edit panel worksheet",
+    )
 
     sp = sub.add_parser(
         "g01-convert",
