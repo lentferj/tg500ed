@@ -169,7 +169,7 @@ def test_keymap_payload_round_trip() -> None:
     assert decoded.original_key == 48
     assert decoded.low_code == 0
     assert decoded.loop_mode == wvall.LOOP_FORWARD
-    assert decoded.volume == 64
+    assert decoded.volume == 63
     assert decoded.pitch == wvall.PITCH_NEUTRAL
     second = wvall.parse_keymap_payload(
         wvall.keymap_payload(image.waveforms[0].samples[1])
@@ -183,7 +183,7 @@ def test_keymap_payload_round_trip() -> None:
     assert third.high_code == 0xAA00
     assert third.original_key == 84
     assert third.low_code == 0x1BAB
-    assert third.matches(wvall.Keymap(0x2A00, 84, wvall.PITCH_NEUTRAL, 2, 64, 0x1BAB))
+    assert third.matches(wvall.Keymap(0x2A00, 84, wvall.PITCH_NEUTRAL, 2, 63, 0x1BAB))
 
 
 def test_cli_g01_keymap_send_dry_run(

@@ -2810,7 +2810,12 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     sp.add_argument("--first", type=int, default=0, metavar="N")
     sp.add_argument("--last", type=int, default=63, metavar="N")
-    sp.add_argument("--volume", type=int, default=wvall.DEFAULT_VOLUME)
+    sp.add_argument(
+        "--volume",
+        type=int,
+        default=wvall.DEFAULT_VOLUME,
+        help="wire attenuation 0..127 (0 = panel volume 127, 127 = silence)",
+    )
     sp.add_argument("--no-verify", action="store_true")
     sp.add_argument("--timeout", type=float, default=2.0)
 

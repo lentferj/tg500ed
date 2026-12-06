@@ -155,9 +155,11 @@ Supplied archives (filenames; kept outside this repository):
 2. Load that SysEx with `tg500cli send` (bulk gate, fresh backup, read-back).
 3. Send the set's `Samples/*.syx` via SDS in the unit's Sample Receive mode.
 4. Send the per-sample keymaps with `tg500cli g01-keymap-send FILE` (all 48
-   were verified on hardware). Assign the 26 waveform names and From/To
-   ranges on the panel using `tg500cli g01-waves FILE --panel`; the TG500
-   ignores the SY99-style `0040WV` waveform bulk.
+   were verified on hardware). The 26 `Enable`/`From`/`To` assignments were
+   done with the panel switch automation. The only remaining task is the
+   cosmetic waveform **names**: the TG500 ignores the SY99-style `0040WV`
+   names, so they need the panel `1-3: Name` sequence. The worksheet lists
+   the target names.
 5. Back up: bulk backup + SDS sample dumps + the chart/notes.
 
 SYTG’s documentation also states explicitly that it does **not** convert
@@ -241,8 +243,17 @@ banks.
      loop and volume from the WVALL via `0040SA`; all 48 verified on hardware.
    - done: `g01-waves --panel` generates the 26 waveform names and From/To
      ranges.
-   - remaining: the 26 waveform assignments are panel-only because the TG500
-     ignores `0040WV`.
+   - done: the panel switch automation assigned `Enable`/`From`/`To` for
+     W00-W25. The scripts and the exact key sequence are in
+     `/home/lentferj/Dokumente/SYNTHS/Yamaha TG500/Panel Automation/`.
+   - **todo: waveform names.** Current state: W01 is named "Synth 2"; W00 and
+     W02-W25 still display "InitWave". The TG500 ignores `0040WV` name
+     writes, so this is panel-only. Add a name-only sequencer on the
+     `1-3: Name` page: compute the shortest `+1`/`-1` path for each character
+     from the current name, test on W02 ("Synth 3"), then batch W00-W25.
+     The character entry is slow (roughly 10-20 minutes of switch taps) and
+     purely cosmetic; the sound is complete without it. Target names are in
+     the WVALL worksheet.
 7. **Library/set integration**
    - Import a sample set (SDS folder + metadata), show it in the library, and
      batch-send as one operation with a progress line and cancel.

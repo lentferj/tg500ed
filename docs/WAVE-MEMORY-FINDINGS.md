@@ -1,0 +1,319 @@
+# TG500 / SY85 wave-memory and SysEx findings
+
+Status: 2026-12-06. This is the working reference for the SY85 `.G01` wave
+memory, the TG500 sample/waveform bulk formats, and the hardware behaviours
+found while importing the Ambient/Techno set.
+
+Related: `docs/SAMPLE-RAM-TODO.md` (task list), `docs/reference/` (manual
+excerpts).
+
+## 1. Source material
+
+- Set: `SY85 - Ambient + Techno for 512KB Non-Volatile`
+  - `.G01`: `AMBTECNV.G01` (outer `SY85ALL`)
+  - Samples: `Samples/sample00.syx` … `sample47.syx` (SDS, 16-bit)
+  - Chart: `Sample_Allocation_Chart.gif` (human summary only)
+- The `.G01` embeds a complete **`SY85WVALL`** image at outer offset
+  `0x14000`, size `0x80000` (512 KB).
+- Extracted inner image: `/tmp/opencode/sds-test/AMBTECNV.wvall`.
+
+## 2. Outer `.G01` (`SY85ALL`)
+
+Fixed-stride records, 64 per bank. Performance record 168 bytes, voice
+record 162 bytes; the name is eight bytes at record offset `0x31`.
+
+| Bank | Offset |
+| --- | --- |
+| `perf1` | `0x014A` |
+| `perf2` | `0x814A` |
+| `voice1` | `0x2BEA` |
+| `voice2` | `0x55F0` |
+| `voice3` | `0xABEA` |
+| `voice4` | `0xD5F0` |
+
+The embedded WVALL starts at a variable offset (usually `0x14000` or
+`0x1A000`). `tg500/g01.py` reads the voice/performance banks;
+`tg500/wvall.py` reads the embedded wave image.
+
+## 3. `SY85WVALL` layout
+
+All offsets are from the `SY85WVALL` signature.
+
+| Offset | Contents |
+| --- | --- |
+| `+0x20` | 64 waveform names, 8 bytes each |
+| `+0x220` | 64 sample-present flags (one byte each) |
+| `+0x260` | 64 × 16-bit BE waveform-table offsets (128 bytes) |
+| `+0x2E0` | 48 × 30-byte sample records (contiguous) |
+| `+0x2000` | PCM, 16-bit signed **big-endian**, mono |
+
+The waveform-table value is a **runtime address**. The sample directory's
+runtime address is `0xA904`, so:
+
+```text
+sample_record_offset = table_value - 0xA904
+```
+
+The next non-zero table entry (or the end of the sample directory) gives the
+number of sample records assigned to that waveform. On the Ambient/Techno
+image this yields 26 used waveforms and 48 samples, exactly matching the
+chart.
+
+### 3.1 Sample record (30 bytes)
+
+Start: `+0x2E0 + 30 * sample_number`.
+
+| Offset | Meaning |
+| --- | --- |
+| 0 | `0x00` flag |
+| 1–2 | sample/rate identity (not needed for keymap) |
+| 3–4 | original-key code ×2 (not used by the TG500 sender) |
+| 5–6 | original-key/pitch code (source-dependent; see below) |
+| 7–8 | PCM base in frames, BE16 |
+| 8–10 | loop start, **HML** 24-bit, absolute (base-relative after subtract) |
+| 11–13 | loop end, **MLH** 24-bit |
+| 14–16 | sample end, **HML** 24-bit |
+| 17 | `0x00` |
+| 18 | `0x00` (loop/normal flag) |
+| 19 | `0x01` |
+| 20 | `0x3F` = 63 — likely **attenuation** (source volume 64) |
+| 21–23 | `0x00` |
+| 24 | `0x28` = 40 — fixed suffix field; not the TG500 pitch offset |
+| 25–26 | `0x3F 0x3F` |
+| 27 | `0xFF` |
+| 28–29 | per-sample trailer/checksum |
+
+Confirmed by PCM comparison: samples 0–30 decode cleanly with their base,
+loop and end. Samples 32+ use a different address layout in the same record;
+their original key and waveform grouping are still valid, but their loop/end
+fields are not used by the TG500 keymap sender.
+
+Uncertainties: bytes 20 and 24 are the best candidates for the source
+volume/attenuation and a fixed pitch/key field, but the 30-byte record is not
+documented. The TG500 sender uses the confirmed panel value, not the raw
+suffix.
+
+### 3.2 Key ranges
+
+The waveform table groups consecutive samples. The key ranges are implicit:
+
+- first sample of a multi-sample waveform: low = `C#-2` (MIDI 1);
+- each later sample: low = its own original key;
+- each sample's high = one semitone below the next sample's original key;
+- last sample: high = `G8` (MIDI 127);
+- a single-sample waveform covers `C#-2`..`G8`.
+
+This reproduces every row of the allocation chart. `tg500cli g01-waves
+FILE --panel` prints the exact values.
+
+## 4. TG500 SysEx
+
+### 4.1 Bulk frame
+
+```text
+F0 43 0n 7A cH cL "LM  " fmt 00*14 mt mn data... cs F7
+```
+
+- `cH cL`: 14-bit count of bytes from the `L` of `"LM  "` through the last
+  data byte.
+- `fmt`: six ASCII characters, e.g. `0040SA`, `0040WV`, `0065VC`.
+- `cs`: seven-bit two's complement checksum of the covered bytes.
+- Dump request: `F0 43 2n 7A "LM  " fmt 00*14 mt mn F7` (no count/data/cs).
+
+### 4.2 `0040SA` sample bulk — confirmed
+
+The TG500 dump response is 58 bytes: the SY99 Table 9-2 frame **without the
+leading `$00` at offset 32**. Payload offsets (0 = first byte after `mn`):
+
+| Offset | Field |
+| --- | --- |
+| 0–7 | sample name (ignored by the TG500) |
+| 8–11 | high key code: high byte MSB/low, low byte MSB/low |
+| 12 | original key, plain MIDI 0..127 |
+| 13–16 | pitch code: high/low bytes, each 7-bit MSB/low |
+| 17 | loop mode (`0x02` = forward loop normal) |
+| 18–19 | volume, as **attenuation**: `00 00` = panel 127, `00 7F` = panel 0 |
+| 20–23 | low key code, same split as the high key |
+
+Key code:
+
+```text
+code(key) = round((key - 1) * 256 / 3)
+```
+
+Stored as two bytes (`high = code >> 8`, `low = code & 0xFF`), each split into
+a 7-bit MSB and low 7 bits. Examples:
+
+```text
+C#-2 (1)  -> 0x0000 -> 00 00 00 00
+B3   (71) -> 0x1755 -> 00 17 00 55
+C4   (72) -> 0x17AB -> 00 17 01 2B
+G8   (127)-> 0xAA00 -> 01 2A 00 00   (0x8000 top flag)
+```
+
+The `0x8000` top-key flag is contextual: an assigned waveform may dump it as
+`0xAA00`, an unassigned one as `0x2A00`. Compare the low 15 bits.
+
+Pitch display: `panel_pitch = 8202 - wire_code` (`0x200A` = Pitch 0, the old
+stub `0x1428` = +3042).
+
+Volume display: `panel_volume = 127 - wire_attenuation`.
+
+Confirmed on hardware:
+
+- `ORIKEY` is writable; 48 → dump 48.
+- The name field is ignored.
+- All 48 keymaps written and dumped back exactly.
+- Sample 0 panel check: Org `C2`, Low `C#-2`, High `B3`.
+- Samples 32 and 47 are addressable; the `$1f` note does not block existing
+  samples.
+- Bulk protect must be off. The panel parameter is **`BulkPr`** under
+  `UTL MIDI Filter` (`3-2: Filter`), not a top-level "Bulk Protect".
+
+### 4.3 `0040WV` waveform bulk — ignored by the TG500
+
+The SY99 Table 9-1 payload is the eight-byte waveform name plus `WVFROM` and
+`WVTO`. The SY85 OS ROM contains the format name and a dispatcher, so an
+undocumented waveform bulk exists on the SY85.
+
+On the TG500, `0040WV` dump requests are ignored. Writes produce a generic
+"Bulk received" message but **do not** change the waveform name or From/To.
+Tested:
+
+- 10-byte SY99 payload;
+- 50-byte record with the name at offset 0;
+- 50-byte record with the name at offset 32;
+- memory types `00`, `01`, `02`, `03`, `04`, `7F`;
+- waveform 63 and the current edit buffer.
+
+No waveform changed. The 26 waveform `Enable`/`From`/`To` rows therefore need
+the panel (or a future TG500 OS handler).
+
+### 4.4 Voice and performance bulk
+
+- `0065VC` voice payload: 206 bytes. Observed fields:
+  - `117`: voice total level (0..127);
+  - `118`: effect send (0..127);
+  - `119`: wave memory bank (`0` pre1, `1` pre2, `2` card, `3` int/user RAM);
+  - `120–121`: wave number, 14-bit.
+- `0065PF` performance payload: 256 bytes. Observed layer blocks at
+  payload offsets `84`, `127`, `170`, `213`:
+  - `+0`: layer memory bank bits (0=Int1, 1=Int2, 2/3=card) and memory bit;
+  - `+2`: low bit = layer switch; high bit = voice-number high bit;
+  - `+3`: layer voice number (0..62);
+  - `+4`: layer volume (0..127);
+  - `+5`: detune/MC bits;
+  - `+6`: note shift (0x40 = 0);
+  - `+7`: pan (0x20 = centre);
+  - `+8`: send1..4/out1,2 bits (low nibble sends, high bits outputs);
+  - `+9`: effect send (0..127);
+  - `+12..15`: note/velocity limits.
+  The `params.py` table's printed bit positions differ from the observed
+  compact payload; the live performance report uses the observed layout.
+
+## 5. Panel, hardware and firmware quirks
+
+### 5.1 Hardware
+
+- **IC101, 32 KB**: H8/532 internal mask ROM. Reset vector `0x000180`; the
+  stub sets `BR=0xFF`, writes ports `0x88`/`0x89`, then `pjmp 0x0F00E8`,
+  outside the 32 KB image. This is a boot/monitor ROM.
+- **IC114, 27C040 512 KB**: the actual TG500 OS, socketed. It is not in the
+  public DBWBP/Series Circuits archive, which only lists the IC101 mask ROM.
+- **SY85 IC8 512 KB**: the SY85 OS ROM. It disassembles as H8/500 at `0x0`
+  and contains a 10-byte bulk-format table at `0x70474` including `0040WV`;
+  a dispatcher at `0x4660` compares the received name. The TG500's
+  corresponding OS is the missing IC114.
+- The TG500 service manual's MIDI section lists only the documented bulk
+  types; the test program has no wave-RAM/waveform write test. Tests 18–20
+  only read/write communication RAM and SRAM with fixed patterns.
+- The TG500 does **not** transmit Wave Edit edits. A MIDI capture during a
+  panel waveform assignment stayed empty.
+
+### 5.2 Panel switch remote
+
+Switch-remote parameter change:
+`F0 43 10 29 08 00 00 ss 00 vv F7`, `ss` = 0..11:
+
+| # | Label | # | Label |
+| --- | --- | --- | --- |
+| 0 | PLAY/MODE | 6 | PAGE |
+| 1 | EDIT/COMPARE | 7 | MEMORY |
+| 2 | STORE/COPY | 8 | -1/NO |
+| 3 | UTILITY/SELECT | 9 | +1/YES |
+| 4 | cursor left | 10 | ENTER |
+| 5 | cursor right | 11 | EXIT |
+
+A tap is press (`0x7F`), 60 ms, release (`0x00`), 120 ms.
+
+Wave Edit navigation used:
+
+```text
+exit:3                  -> UTL 5:Wave
+enter                   -> UTL WAVE
+plus                    -> next waveform
+edit                    -> Wave Edit
+enter                   -> subpage menu
+page plus enter         -> 1-2: Enable
+plus                    -> on
+page minus enter        -> 1-1: Assign
+right plus:N            -> To = From + N
+```
+
+The TG500 auto-selects `From` as the next free sample when a new waveform is
+enabled. Only `To` needs raising by `N = last_sample - first_sample` (2 for
+three-sample waves, 0 for one-sample waves). Scripts and notes:
+`/home/lentferj/Dokumente/SYNTHS/Yamaha TG500/Panel Automation/`.
+
+### 5.3 Waveform names
+
+The names remain `InitWave` except W01 (`Synth 2`). There is no MIDI name
+path: `0040WV` is ignored and `0040SA`'s name field is ignored. Automating
+the panel `1-3: Name` page would require thousands of `+1`/`-1` taps; it is
+cosmetic and left as a TODO.
+
+## 6. Hardware results / current state
+
+- Samples 000–047 loaded and verified byte-for-byte.
+- Waveforms W00–W25 enabled and assigned in order:
+  `W00 00-02`, `W01 03-05`, … `W09 27-29`, `W10 30` … `W18 38`,
+  `W19 39-41`, `W20 42` … `W25 47`.
+- All 48 per-sample keymaps written and verified via `0040SA` dump-back.
+- 105 voices and 64 performances imported from the source `perf2` bank.
+- The voice/performance dependency report is at
+  `/home/lentferj/Dokumente/SYNTHS/Yamaha TG500/Ambient-Techno-Dependencies.txt`:
+  44 RAM voices, 82 ROM voices; 9 RAM-only performances, 36 mixed, 19
+  ROM-only.
+- The source sample attenuation is 63 (panel Volume 64). Because TG500 sample
+  playback is quieter than the ROM waves, the working setup uses **panel
+  Volume 127** (wire attenuation 0) for parity. This is a deliberate
+  hardware compensation, not the source level.
+- Waveform names: W01 `Synth 2`; the rest `InitWave`.
+- Bulk protect was **off** during the writes. Turn `BulkPr` back **on** after
+  testing.
+
+## 7. Tooling
+
+- `tg500/wvall.py`: WVALL parser, keymap model, `0040SA` payload codec.
+- `tg500/bridge.py`: `read_bulk_frame()` for raw 58-byte `0040SA` replies.
+- `tg500ed/cli.py`:
+  - `g01-waves FILE [--json|--panel]` — waveform/keymap worksheet.
+  - `g01-keymap-send FILE [--first N --last N] [--volume N] [--dry-run]`
+    — send `0040SA` keymaps and verify by dump-back.
+- `--volume` is **wire attenuation**, not panel volume:
+  `0` = panel 127, `63` = panel 64 (source), `127` = panel 0.
+- Tests: `tests/test_wvall.py`.
+
+## 8. Open questions / next steps
+
+1. Waveform naming on the panel (all 26; cosmetic).
+2. IC114 dump or a 1.20 binary, to find the real `0040WV` handler/payload.
+3. Source field 20 (`0x3F`) and 24 (`0x28`) in the 30-byte record: volume and
+   pitch/key semantics are inferred, not fully documented.
+4. Sample 30's record field 5–6 (`0x200A`) differs from the original-key
+   pattern of the other samples; the TG500 sender uses the neutral `0x200A`
+   for all, which is in tune.
+5. Performance-layer volume/send routing can mask a sample-volume change;
+   BelStrng L2 is volume 74 / Send3 only, while its ROM layer is 127 / Send1.
+6. TG500 sample playback is quieter than the ROM waves; decide whether the
+   set should use the source attenuation 63 or the parity boost 0.

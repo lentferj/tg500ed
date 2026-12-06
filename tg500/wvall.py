@@ -106,12 +106,20 @@ HIGHEST_KEY = 127  # G8
 #: Key-code units per semitone in the 16-bit TG500/SY85 key fields.
 KEY_CODE_STEP = 256 / 3
 
-#: The neutral pitch code observed in the TG500's sample bulk dump.
-PITCH_NEUTRAL = bytes((0x00, 0x14, 0x00, 0x28))
+#: The neutral pitch code for the TG500 sample bulk.
+#:
+#: The panel displays ``Pitch = 8202 - wire_code``; ``0x200A`` is Pitch 0.
+#: The old stub ``00 14 00 28`` is ``0x1428`` and displays +3042.
+PITCH_NEUTRAL = bytes((0x00, 0x20, 0x00, 0x0A))
 #: Forward loop, normal direction.
 LOOP_FORWARD = 0x02
-#: Default volume used for a sample's keymap payload.
-DEFAULT_VOLUME = 64
+#: Default wire attenuation for a sample's keymap payload.
+#:
+#: The TG500 panel displays volume as ``127 - attenuation``; wire 0 is full
+#: volume and wire 127 is silence.  The WVALL sample record's byte 20 is the
+#: SY80-style attenuation field and is ``0x3F`` (63) for this set, so panel
+#: volume 64 is the authored level.
+DEFAULT_VOLUME = 63
 #: Length of the TG500 0040SA keymap payload (SY99 Table 9-2 minus the
 #: leading zero byte).
 KEYMAP_PAYLOAD_LENGTH = 24
