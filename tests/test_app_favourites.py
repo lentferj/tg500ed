@@ -150,7 +150,7 @@ async def test_view_cycle_and_rating_filter(tmp_path: Path) -> None:
         await pilot.press("v")
         await pilot.pause()
         await pilot.pause()
-        assert app.view_mode == "non-favs"
+        assert app.view_mode == "kind-favs"
         assert table.row_count == 2
 
         await pilot.press("v")
@@ -210,3 +210,29 @@ async def test_favouriting_keeps_the_slot_cursor() -> None:
         assert table.cursor_row == 2
         assert slot.favourite is True
         assert "♥" in str(table.get_row_at(2)[2])
+
+
+@pytest.mark.asyncio
+async def test_kind_view_collects_favourites_from_every_bank_of_the_kind(
+    tmp_path: Path,
+) -> None:
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.favourites.toggle("int1-voices", 0, name="one")
+        app.favourites.toggle("int1-voices", 1, name="two")
+        app.favourites.toggle("int2-voices", 0, name="other voice bank")
+        app.favourites.toggle("int1-performances", 0, name="not a voice")
+        table = app.query_one("#slot-table", DataTable)
+        await pilot.press("v")
+        await pilot.pause()
+        assert app.view_mode == "favs"
+        assert table.row_count == 2
+        await pilot.press("v")
+        await pilot.pause()
+        assert app.view_mode == "kind-favs"
+        assert app._view_label() == "favourites in all voice banks"
+        # Both voice banks, not the performance bank.
+        assert table.row_count == 3
+        ids = [str(table.get_row_at(row)[0]) for row in range(table.row_count)]
+        assert ids == ["I1-00", "I1-01", "I2-00"]

@@ -68,6 +68,11 @@ restores bank, slot, view, rating and category filters from
 column shows `♥` for a favourite and `≠` when the printed catalog name differs
 from the live name read from the unit (case and spacing are ignored).
 
+`v`/`F` cycles three views: all slots in the current bank → favourites in the
+current bank → favourites in every bank of the current kind (all voice banks,
+all performance banks, and so on). The `Slot` column (`I1-00`, `P1-04`, …)
+tells the banks apart in the combined view.
+
 Automatic safety copies (arming, import, init, send, store, restore, library
 send) are written under `backups/safety/`, not `/tmp`, so they survive a
 reboot. A whole-bank init (`Ctrl+N`) is not a single undo step: `z` restores

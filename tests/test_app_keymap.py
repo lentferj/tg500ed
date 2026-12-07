@@ -280,6 +280,18 @@ async def test_key_n_reaches_edit_note(
 
 
 @pytest.mark.asyncio
+async def test_key_F_reaches_cycle_favourites(
+    live_app: Tg500edApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _spy(monkeypatch, live_app, "action_cycle_favourites")
+    async with live_app.run_test() as pilot:
+        await _ready(live_app, pilot)
+        await pilot.press("F")
+        await pilot.pause()
+        assert calls
+
+
+@pytest.mark.asyncio
 async def test_key_v_reaches_cycle_favourites(
     live_app: Tg500edApp, monkeypatch: pytest.MonkeyPatch
 ) -> None:

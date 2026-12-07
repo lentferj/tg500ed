@@ -197,11 +197,14 @@ FAVOURITE_MARKER = "♥"
 
 VIEW_ALL = "all"
 VIEW_FAVS = "favs"
+VIEW_KIND_FAVS = "kind-favs"
+#: Legacy mode, kept so an older saved state still reads; it is not cycled.
 VIEW_NON_FAVS = "non-favs"
-VIEW_CYCLE: tuple[str, ...] = (VIEW_ALL, VIEW_FAVS, VIEW_NON_FAVS)
+VIEW_CYCLE: tuple[str, ...] = (VIEW_ALL, VIEW_FAVS, VIEW_KIND_FAVS)
 VIEW_LABELS: dict[str, str] = {
     VIEW_ALL: "all slots",
-    VIEW_FAVS: "favourites only",
+    VIEW_FAVS: "favourites in this bank",
+    VIEW_KIND_FAVS: "favourites, all banks of this kind",
     VIEW_NON_FAVS: "non-favourites only",
 }
 
@@ -981,6 +984,19 @@ class Tg500edApp(App):
         # A22: category (bank-kind) filter.
         if self.category_filter and bank.kind not in self.category_filter:
             return []
+        if self.view_mode == VIEW_KIND_FAVS:
+            # Every favourite of every present bank with the current bank's
+            # kind: all VCE banks together, all PERF banks together, ...
+            rows: list[_Slot] = []
+            for candidate in self.banks:
+                if candidate.kind != bank.kind:
+                    continue
+                if self.category_filter and candidate.kind not in self.category_filter:
+                    continue
+                slots = self._search_slots(candidate, list(candidate.slots))
+                slots = [slot for slot in slots if slot.favourite]
+                rows.extend(self._rating_slots(candidate, slots))
+            return rows
         slots = self._search_slots(bank, list(bank.slots))
         slots = self._view_slots(slots)
         return self._rating_slots(bank, slots)
@@ -1010,17 +1026,21 @@ class Tg500edApp(App):
         """
         table = self.query_one("#slot-table", DataTable)
         previous = table.cursor_row if isinstance(table.cursor_row, int) else 0
-        bank = self.banks[self.current_bank_index] if self.banks else None
         before = self._filtered_slots()
-        anchor = None
-        if bank is not None and 0 <= previous < len(before):
-            anchor = self._slot_number(bank, before[previous])
+        anchor_bank: _Bank | None = None
+        anchor_number: int | None = None
+        if 0 <= previous < len(before):
+            anchor_bank = self._slot_bank(before[previous])
+            if anchor_bank is not None:
+                anchor_number = self._slot_number(anchor_bank, before[previous])
         self._populate_slots()
         after = self._filtered_slots()
         row = min(previous, max(0, len(after) - 1))
-        if bank is not None and anchor is not None:
+        if anchor_bank is not None and anchor_number is not None:
             for candidate_row, slot in enumerate(after):
-                if self._slot_number(bank, slot) == anchor:
+                if self._slot_bank(slot) is anchor_bank and (
+                    self._slot_number(anchor_bank, slot) == anchor_number
+                ):
                     row = candidate_row
                     break
         if after:
@@ -1032,27 +1052,28 @@ class Tg500edApp(App):
         table.clear()
         self._apply_favourites()
         bank = self.banks[self.current_bank_index] if self.banks else None
-        bank_id = self._favourite_bank_id(bank) if bank is not None else ""
         for slot in self._filtered_slots():
             markers: list[str] = []
             if slot.favourite:
                 markers.append(FAVOURITE_MARKER)
-            number = self._slot_number(bank, slot) if bank is not None else 0
+            row_bank = self._slot_bank(slot) or bank
+            number = self._slot_number(row_bank, slot) if row_bank is not None else 0
             slot_id = ""
-            if bank is not None:
-                slot_id = _slot_id(bank, self._slot_memory_number(bank, number))
-                printed = self._printed_name(bank_id, number, slot)
+            if row_bank is not None:
+                row_bank_id = self._favourite_bank_id(row_bank)
+                slot_id = _slot_id(row_bank, self._slot_memory_number(row_bank, number))
+                printed = self._printed_name(row_bank_id, number, slot)
                 if printed and slot.name and self._names_disagree(printed, slot.name):
                     # nanosyned marks a slot whose printed and live names
                     # disagree; search already matches both.
                     markers.append("≠")
             marker = "".join(markers) or slot.marker
             program = lsb = msb = "-"
-            if bank is not None:
+            if row_bank is not None:
                 try:
                     selection = banks.selection(
                         self.profile_obj,
-                        str(getattr(bank, "key", "") or ""),
+                        str(getattr(row_bank, "key", "") or ""),
                         number,
                     )
                 except (KeyError, ValueError):
@@ -1084,14 +1105,18 @@ class Tg500edApp(App):
             cursor_row = 0
         if slots and isinstance(cursor_row, int) and 0 <= cursor_row < len(slots):
             index = cursor_row
-        name = slots[index].name if slots else ""
-        number = self._slot_number(bank, slots[index]) if slots else 0
+        target = self._row_target(index)
+        if target is not None:
+            row_bank, row_slot, number = target
+        else:
+            row_bank, row_slot, number = bank, None, 0
+        name = row_slot.name if row_slot is not None else ""
         detail = (
-            f"Bank: {_literal(bank.name)}  Kind: {_literal(bank.kind)}  "
+            f"Bank: {_literal(row_bank.name)}  Kind: {_literal(row_bank.kind)}  "
             f"Index: {number}  Name: {_literal(name)}  "
             f"Channel: {self.channel + 1}  Gate: {self._gate_label()}"
         )
-        detail += self._favourites_detail(bank, slots[index] if slots else None)
+        detail += self._favourites_detail(row_bank, row_slot)
         self.query_one("#detail", Static).update(detail)
 
     def _update_status(self) -> None:
@@ -1156,10 +1181,11 @@ class Tg500edApp(App):
             bank = self.banks[self.current_bank_index] if self.banks else None
             slot_number = None
             if bank is not None:
-                slots = self._filtered_slots()
                 row = self.query_one("#slot-table", DataTable).cursor_row
-                if isinstance(row, int) and 0 <= row < len(slots):
-                    slot_number = self._slot_number(bank, slots[row])
+                if isinstance(row, int):
+                    target = self._row_target(row)
+                    if target is not None and target[0] is bank:
+                        slot_number = target[2]
             flt = self.rating_filter
             config.save_ui_state(
                 bank=(
@@ -1244,11 +1270,9 @@ class Tg500edApp(App):
     def _update_detail_for_cursor(self, row: int) -> None:
         if not self.banks:
             return
-        bank = self.banks[self.current_bank_index]
-        slots = self._filtered_slots()
-        if 0 <= row < len(slots):
-            slot = slots[row]
-            number = self._slot_number(bank, slot)
+        target = self._row_target(row)
+        if target is not None:
+            bank, slot, number = target
             detail = (
                 f"Bank: {_literal(bank.name)}  Kind: {_literal(bank.kind)}  "
                 f"Index: {number}  Name: {_literal(slot.name)}  "
@@ -2037,13 +2061,14 @@ class Tg500edApp(App):
             return
         if not self.banks:
             return
-        bank = self.banks[self.current_bank_index]
-        filtered = self._filtered_slots()
         table = self.query_one("#slot-table", DataTable)
         row = table.cursor_row
-        if not isinstance(row, int) or not (0 <= row < len(filtered)):
+        if not isinstance(row, int):
             return
-        index = self._slot_number(bank, filtered[row])
+        target = self._row_target(row)
+        if target is None:
+            return
+        bank, _slot, index = target
         status = self._send_selection(bank, index)
         if status is not None:
             self._set_status(status)
@@ -2072,7 +2097,7 @@ class Tg500edApp(App):
             f"program {selection.program}) bytes {messages}"
         )
 
-    async def action_select(self) -> None:
+    async def action_select(self) -> None:  # noqa: PLR0911 - modal forwards first
         # In the dedupe modal, `enter` keeps the group's best rather than
         # selecting a slot; the app's priority `enter` would otherwise shadow
         # the modal's own binding.
@@ -2101,9 +2126,10 @@ class Tg500edApp(App):
         filtered = self._filtered_slots()
         if not filtered or not (0 <= row < len(filtered)):
             return
-        bank = self.banks[self.current_bank_index]
-        slot = filtered[row]
-        index = self._slot_number(bank, slot)
+        target = self._row_target(row)
+        if target is None:
+            return
+        bank, _slot, index = target
         self._update_detail_for_cursor(row)
         # Enter is the select action only (manual 2.2): send Bank Select
         # CC0/CC32 then Program Change.  Opening a page is `p`, so browsing
@@ -2127,8 +2153,11 @@ class Tg500edApp(App):
         if not filtered or not isinstance(row, int) or not (0 <= row < len(filtered)):
             self._set_status("editor: no slot selected")
             return
-        bank = self.banks[self.current_bank_index]
-        index = self._slot_number(bank, filtered[row])
+        target = self._row_target(row)
+        if target is None:
+            self._set_status("editor: no slot selected")
+            return
+        bank, _slot, index = target
         self.push_screen(self._editor_screen_for(bank, index))
 
     def action_device_info(self) -> None:
@@ -2197,6 +2226,36 @@ class Tg500edApp(App):
                 return number
         return 0
 
+    def _slot_bank(self, slot: _Slot) -> _Bank | None:
+        """The bank a slot row belongs to (kind view mixes several banks)."""
+        if not self.banks:
+            return None
+        current = self.banks[self.current_bank_index]
+        if any(candidate is slot for candidate in current.slots):
+            return current
+        for bank in self.banks:
+            if any(candidate is slot for candidate in bank.slots):
+                return bank
+        return None
+
+    def _row_target(self, row: int) -> tuple[_Bank, _Slot, int] | None:
+        """(bank, slot, real number) for a filtered slot-table row."""
+        filtered = self._filtered_slots()
+        if not (0 <= row < len(filtered)):
+            return None
+        slot = filtered[row]
+        bank = self._slot_bank(slot)
+        if bank is None:
+            return None
+        return bank, slot, self._slot_number(bank, slot)
+
+    def _view_label(self) -> str:
+        """The view line, with the kind name for the cross-bank favourites."""
+        if self.view_mode == VIEW_KIND_FAVS and self.banks:
+            kind = str(getattr(self.banks[self.current_bank_index], "kind", "") or "")
+            return f"favourites in all {kind} banks"
+        return VIEW_LABELS.get(self.view_mode, self.view_mode)
+
     def _slot_memory_number(self, bank: Any, number: int) -> int:
         """The unit's memory number for a slot-list index.
 
@@ -2252,7 +2311,7 @@ class Tg500edApp(App):
             note = str(getattr(fav, "note", "") or "")
             if note:
                 parts.append(f"  Note: {_literal(note)}")
-        view = VIEW_LABELS.get(self.view_mode, self.view_mode)
+        view = self._view_label()
         parts.append(f"  View: {view}")
         if self.rating_filter is not None and self.rating_filter.stars > 0:
             sign = "≥" if self.rating_filter.at_least else "="
@@ -2267,19 +2326,15 @@ class Tg500edApp(App):
 
     def _current_favourite_target(self) -> tuple[Any, _Slot, str, int] | None:
         """(bank, slot, bank_id, number) for the focused slot, or ``None``."""
-        try:
-            slots = self._filtered_slots()
-        except Exception:
-            return None
         table = self.query_one("#slot-table", DataTable)
         row = table.cursor_row
-        if row is None or not (0 <= row < len(slots)):
+        if not isinstance(row, int):
             return None
-        slot = slots[row]
-        bank = self.banks[self.current_bank_index]
-        bank_id = self._favourite_bank_id(bank)
-        number = self._slot_number(bank, slot)
-        return bank, slot, bank_id, number
+        target = self._row_target(row)
+        if target is None:
+            return None
+        bank, slot, number = target
+        return bank, slot, self._favourite_bank_id(bank), number
 
     def action_toggle_favourite(self) -> None:
         """``f``: toggle a slot's persistent favourite."""
@@ -2373,13 +2428,17 @@ class Tg500edApp(App):
         self.push_screen(PromptScreen(f"Note for {slot.name}:", current), apply)  # type: ignore[arg-type]
 
     def action_cycle_favourites(self) -> None:
-        """``v``/``F``: cycle all → favourites → non-favourites → all."""
+        """``v``/``F``: all → this bank's favourites → this kind's favourites."""
         index = VIEW_CYCLE.index(self.view_mode) if self.view_mode in VIEW_CYCLE else 0
         self.view_mode = VIEW_CYCLE[(index + 1) % len(VIEW_CYCLE)]
         self._populate_slots()
         self._update_detail()
         self._save_ui_state()
-        self._set_status(f"view: {VIEW_LABELS.get(self.view_mode, self.view_mode)}")
+        shown = len(self._filtered_slots())
+        if self.view_mode != VIEW_ALL and not shown:
+            self._set_status(f"view: {self._view_label()} — nothing favourited yet")
+        else:
+            self._set_status(f"view: {self._view_label()}")
 
     # sibling spellings
     action_cycle_view = action_cycle_favourites

@@ -49,7 +49,8 @@ HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("n", "note"),
             (
                 "v / F",
-                "view: all / favourites / non-favourites (restored on launch)",
+                "view: all → this bank's favourites → every favourite of this "
+                "kind (all VCE or all PERF banks), restored on launch",
             ),
             ("V", "rating filter"),
             ("C", "category filter (bank kind)"),

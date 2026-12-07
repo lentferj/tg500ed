@@ -66,6 +66,8 @@ A26c closes the run with the full gate and review ledger.
 | A41 Selective import: empty target marker and truthful overwrite warning | done | orchestrator | uncommitted | an unassigned target cell is `--` (two digits wide) instead of `---`; the planner warning now quotes the record name it read (`Int1 voices 00 holds 'Occupied'; it will be overwritten`) instead of the vague "is not free", and `Destination.name` is the shared reader; after a plan is built, the browser slot names are refreshed from the same destination snapshot before the plan screen opens, so the browser's `Init Vce` and the warning cannot disagree; an INIT-named explicit target is tested to produce no warning |
 | A42 Selective import: target-now column and visible post-import refresh | done | orchestrator | uncommitted | the mapping table gains a `target now` column showing the chosen target bank's current name at the source record's same lot (row ordinal fallback, `(empty)` for a blank name); after a write, the read-back names are applied to the bank view and the live-name cache, and the browser switches to the written bank and selects the first written slot when the pane on screen is a different bank, so the result is visible without a full bank re-read |
 | A43 Import flow: q/Esc steps back one screen | done | orchestrator | uncommitted | the import choosers use `ImportChoiceScreen`, which binds `q` like `escape`, and each cancel now reopens the previous step instead of dropping to the browser: mapping → target bank → mode → source bank/file picker; the choosers preselect the previous bank/mode, and a cancelled plan reopens the mapping with the same assignments; tests cover mapping→target→mode→file picker, the preserved assignment on plan cancel, and the new `q` binding |
+| A44 Settings save keeps dotted keys quoted; the browser no longer sticks on Pre4 | done | orchestrator | uncommitted | `save_ui_state` used `vinsynlib.Settings.update`, which wrote the quoted `"import.folder"` key back unquoted; TOML read that as a table, every later save was refused, and `ui_bank` stayed at its last successful value (Pre4). A local `_update_config`/`_write_config` now uses `_toml_key` for every key, heals one legacy table via `repair_config`, and the tests cover repeated saves and migration. |
+| A45 F/v cycle: all → this bank's favourites → this kind's favourites | done | orchestrator | uncommitted | `VIEW_KIND_FAVS` collects the favourites of every present bank with the current bank's kind (all VCE banks, all PERF banks, ...), shown in the slot pane with the `Slot` column naming each bank; row-aware `_slot_bank`/`_row_target` make detail, select, editor, auto-load, favourite/rating/tags/note, export, store and init use the row's bank. `VIEW_NON_FAVS` remains readable for old state but is no longer in the cycle. Tests cover cross-bank aggregation, the dynamic label and the `F` key. |
 
 ## Model ledger
 
@@ -115,6 +117,8 @@ A26c closes the run with the full gate and review ledger.
 | A41 | orchestrator | done |
 | A42 | orchestrator | done |
 | A43 | orchestrator | done |
+| A44 | orchestrator | done |
+| A45 | orchestrator | done |
 ## Known constraints
 
 - No hardware writes in this run; read-only smoke only.
