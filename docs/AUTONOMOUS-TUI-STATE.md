@@ -64,6 +64,7 @@ A26c closes the run with the full gate and review ledger.
 | A39 Persistent safety copies and a bank-init warning | done | orchestrator | uncommitted | TUI safety copies (arm, import, init, bank init, send, store, restore, library send) moved from `/tmp` to the gitignored `backups/safety/` through `tg500ed/safety.py`, so they survive a reboot; the `ctrl+n` confirmation names the exact bank backup directory and says undo is per record (`z` one, `Z` whole session), that the history is in memory, and to restore the backup with `R` or by importing its `.syx` files; cancelling/failing early removes the empty directory; tests cover the safety root, the confirmation text/path and the cleanup |
 | A40 Selective import: two-digit slots and Yamaha nouns | done | orchestrator | uncommitted | the single/multiple import screen, plan, progress and target chooser use two-digit memory numbers (`00`–`62` voices, `63` drums, `64` performances, `00`–`15` multis) instead of `NNN`; `plural_for_kind` in `tg500/terms.py` turns the source kind into `voices`/`performances`/`multis`/`drum kits`/`setups`, so the mode option and screen title say `Single / multiple voices` (or the matching term) rather than `programs`; tests cover the plural helper, the chooser label, the screen title and the two-digit target cell |
 | A41 Selective import: empty target marker and truthful overwrite warning | done | orchestrator | uncommitted | an unassigned target cell is `--` (two digits wide) instead of `---`; the planner warning now quotes the record name it read (`Int1 voices 00 holds 'Occupied'; it will be overwritten`) instead of the vague "is not free", and `Destination.name` is the shared reader; after a plan is built, the browser slot names are refreshed from the same destination snapshot before the plan screen opens, so the browser's `Init Vce` and the warning cannot disagree; an INIT-named explicit target is tested to produce no warning |
+| A42 Selective import: target-now column and visible post-import refresh | done | orchestrator | uncommitted | the mapping table gains a `target now` column showing the chosen target bank's current name at the source record's same lot (row ordinal fallback, `(empty)` for a blank name); after a write, the read-back names are applied to the bank view and the live-name cache, and the browser switches to the written bank and selects the first written slot when the pane on screen is a different bank, so the result is visible without a full bank re-read |
 
 ## Model ledger
 
@@ -111,6 +112,7 @@ A26c closes the run with the full gate and review ledger.
 | A39 | orchestrator | done |
 | A40 | orchestrator | done |
 | A41 | orchestrator | done |
+| A42 | orchestrator | done |
 ## Known constraints
 
 - No hardware writes in this run; read-only smoke only.

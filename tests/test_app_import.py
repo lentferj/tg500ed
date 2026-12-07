@@ -75,6 +75,8 @@ async def test_import_single_mapping_assigns_a_target(tmp_path) -> None:
         assert table.row_count == 1
         assert table.get_row_at(0)[1] == "Gamma"
         assert table.get_row_at(0)[2] == "--"
+        # The reference column shows the target bank at the same lot.
+        assert table.get_row_at(0)[4] == "Demo Voice 1"
         await pilot.press("space")
         await pilot.pause()
         target = str(table.get_row_at(0)[2])

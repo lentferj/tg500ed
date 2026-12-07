@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from fake_midi import FakeTransport
-from textual.widgets import Static
+from textual.widgets import DataTable, Static
 
 from tg500 import backup, banks, bundle, dumps, importer, importplan, messages, model
 from tg500.bridge import Bridge
@@ -622,6 +622,49 @@ async def test_plan_snapshot_refreshes_the_browser_names(tmp_path: Path) -> None
         app._apply_snapshot_names(destination)
         assert view.slots[0].name == "Real000"
         assert "refreshed" in str(app.query_one("#status", Static).render())
+
+
+@pytest.mark.asyncio
+async def test_import_focuses_the_written_bank_and_persists_the_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tg500 import livenames
+    from tg500.importer import read_import
+    from tg500ed.app import _Bank, _Slot
+
+    saved: dict[str, str] = {}
+    monkeypatch.setattr(livenames, "save", lambda names, path=None: saved.update(names))
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        voices = _Bank(
+            "Int1 voices",
+            "voice",
+            "int1-voices",
+            [_Slot(name="Init Vce") for _ in range(63)],
+        )
+        multi = _Bank(
+            "Multi", "multi", "multi", [_Slot(name="Init Multi") for _ in range(16)]
+        )
+        app.banks = [multi, voices]
+        app.current_bank_index = 0
+        app._populate_banks()
+        app._populate_slots()
+        path = _raw_file(tmp_path / "rec.bin", ("Alpha", "Beta"))
+        source = read_import(str(path))
+        app._import_source = source
+        app._import_target_bank = "int1-voices"
+        plan = app._build_single_plan([(source.records[0], 3), (source.records[1], 4)])
+        app.action_arm_write()
+        assert app._import_plan_write(plan) is True
+        # The import switched away from the Multi pane to the written bank.
+        assert app.banks[app.current_bank_index] is voices
+        assert voices.slots[3].name == "Alpha"
+        assert voices.slots[4].name == "Beta"
+        assert saved.get("int1-voices:003") == "Alpha"
+        table = app.query_one("#slot-table", DataTable)
+        assert table.get_row_at(3)[1] == "Alpha"
 
 
 class SlowMemoryDevice(MemoryDevice):

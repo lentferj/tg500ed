@@ -6,8 +6,10 @@
 """Single / multiple import mapping screen.
 
 One table, one row per source record in file order: ``#``, ``name``,
-``target`` and ``state``.  ``target`` is ``---`` until assigned; ``state``
-says whether the chosen destination slot is free or will be overwritten.
+``target``, ``state`` and ``target now``.  ``target`` is ``--`` until
+assigned; ``state`` says whether the chosen destination slot is free or will
+be overwritten; ``target now`` shows what the chosen target bank already
+holds at the same lot, so the user can judge a move before making it.
 The user maps with ``space``, typed digits (``enter`` commits), ``A``/``U``.
 ``ctrl+s`` answers with the map; the app builds the real plan, takes the
 safety backup and writes through the shared gate and session.
@@ -165,6 +167,23 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             return "free"
         return f"used: {name}"
 
+    def _target_now(self, index: int, record: Any) -> str:
+        """The chosen target bank's current content at the same lot.
+
+        The source number is used when it names a slot in the target bank;
+        a sparse source (or a different bank range) falls back to the row's
+        ordinal.  This is a read-only reference: ``target``/``state`` still
+        describe the slot the user actually assigned.
+        """
+        number = _record_number(record)
+        slot = self._first + number
+        if not (self._first <= slot < self._first + self._count):
+            slot = self._first + index
+        if not (self._first <= slot < self._first + self._count):
+            return "--"
+        name = self._slot_name(slot).strip()
+        return name or "(empty)"
+
     def _used_slots(self) -> set[int]:
         return set(self._assignments.values())
 
@@ -214,7 +233,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
 
     def on_mount(self) -> None:
         table = self.query_one("#single-import-table", DataTable)
-        for column in ("#", "name", "target", "state"):
+        for column in ("#", "name", "target", "state", "target now"):
             table.add_column(column)
         self._check_protect()
         self._fill()
@@ -248,6 +267,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
                 str(getattr(record, "name", record)),
                 target,
                 state,
+                self._target_now(index, record),
             )
         if isinstance(previous, int) and self._records:
             try:

@@ -4916,7 +4916,7 @@ class Tg500edApp(App):
         self._import_progress_status(progress, f"imported {wrote} record(s)")
         return True
 
-    def _refresh_imported_banks(  # noqa: C901 - one small lookup walk
+    def _refresh_imported_banks(
         self,
         verified: list[tuple[str, int, str]],
         safety_directory: str,
@@ -4937,42 +4937,75 @@ class Tg500edApp(App):
             except Exception:
                 pass
             return
-        updated = 0
-        touched = False
-        for bank_key, number, name in verified:
-            view = next((b for b in self.banks if b.key == bank_key), None)
-            if view is None:
-                continue
-            index = number
-            try:
-                profile_bank = banks.bank(self.profile_obj, bank_key)
-            except KeyError:
-                pass
-            else:
-                index = number - profile_bank.first
-            if not (0 <= index < len(view.slots)):
-                continue
-            view.slots[index].name = name
-            updated += 1
-            if self.banks and self.banks[self.current_bank_index] is view:
-                touched = True
-        if touched:
-            try:
-                row = self.query_one("#slot-table", DataTable).cursor_row
-            except Exception:
-                row = 0
-            self._populate_slots()
-            try:
-                self.query_one("#slot-table", DataTable).move_cursor(
-                    row=max(0, min(row, len(self._filtered_slots()) - 1))
-                )
-            except Exception:
-                pass
-            self._update_detail()
+        updated, imported_views, first_slots, touched = self._apply_verified_names(
+            verified
+        )
+        if not touched and imported_views:
+            # The imported bank is not the one on screen; show the result
+            # instead of leaving the user staring at an unchanged pane.
+            target = imported_views[-1]
+            self._focus_imported_bank(target, first_slots[id(target)])
+        elif touched:
+            self._repopulate_slots_keeping_cursor()
         self._set_status(
             f"{verb} {updated}/{total} record(s); read back and verified; "
             f"browser refreshed · safety backup at {safety_directory}"
         )
+
+    def _apply_verified_names(
+        self, verified: list[tuple[str, int, str]]
+    ) -> tuple[int, list[Any], dict[int, int], bool]:
+        """Put read-back names into the bank views and the live-name cache."""
+        updated = 0
+        touched = False
+        imported_views: list[Any] = []
+        first_slots: dict[int, int] = {}
+        names_to_save: dict[str, str] = {}
+        for bank_key, number, name in verified:
+            view = next((b for b in self.banks if b.key == bank_key), None)
+            if view is None:
+                continue
+            index = self._bank_slot_index(bank_key, number)
+            if not (0 <= index < len(view.slots)):
+                continue
+            view.slots[index].name = name
+            names_to_save[livenames.key(bank_key, index)] = name
+            updated += 1
+            if view not in imported_views:
+                imported_views.append(view)
+                first_slots[id(view)] = index
+            if self.banks and self.banks[self.current_bank_index] is view:
+                touched = True
+        if names_to_save:
+            try:
+                livenames.save(names_to_save)
+            except Exception:
+                pass
+        return updated, imported_views, first_slots, touched
+
+    def _bank_slot_index(self, bank_key: str, number: int) -> int:
+        try:
+            return number - banks.bank(self.profile_obj, bank_key).first
+        except KeyError:
+            return number
+
+    def _focus_imported_bank(self, view: Any, index: int) -> None:
+        """Switch the browser to an imported bank and select its first slot."""
+        for position, candidate in enumerate(self.banks):
+            if candidate is view:
+                self.current_bank_index = position
+                break
+        self._populate_banks()
+        self._populate_slots()
+        try:
+            anchor = view.slots[index]
+            for row, slot in enumerate(self._filtered_slots()):
+                if slot is anchor:
+                    self.query_one("#slot-table", DataTable).move_cursor(row=row)
+                    break
+        except Exception:
+            pass
+        self._update_detail()
 
     def _import_write(  # noqa: PLR0915, PLR0912, PLR0911, C901, PLR0913, PLR0917
         self,
