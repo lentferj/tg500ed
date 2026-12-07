@@ -74,6 +74,7 @@ A26c closes the run with the full gate and review ledger.
 | A49 Import source chooser is in the back chain | done | orchestrator | uncommitted | canceling the file picker (`q`/`Esc`) returned straight to the browser instead of the File/Sysex source choice; the picker callback now reopens `Import source`, so the chain is file picker → source choice → browser. Tests cover the `q` path from the file picker to the source chooser and then to the browser. |
 | A50 Selective import source rows: F favourite filter | done | orchestrator | uncommitted | `SourceRecord` carries the library row's favourite flag; the mapping table's `F` cycles all → favourites → non-favourites and keeps the map intact, `A` assigns only visible rows, and the source line names the view. File sources carry no favourites and `F` says so. Tests use a library with one favourite and one plain voice row. |
 | A51 Library performance/multi dependency report | report only | orchestrator | uncommitted | `docs/IMPORT-DEPENDENCIES.md` records that file sources resolve dependencies within the source, while library sources group by kind and therefore leave performance/multi pointers alone with a warning; plans a provenance index, dependency pull-in, ambiguity and missing-reference rules, an `i` warning, and the tests, without implementing it. |
+| A52 Library dependency-aware import | done | orchestrator | uncommitted | library performance/multi imports now build a provenance index from `source_label`/`source_slot`, interpret G01-sourced pointers with the SY85 encoding, pull the referenced rows in as hidden `SourceRecord` dependencies recursively, and let the existing planner allocate/reuse slots, order dependencies and rewrite pointers. Ambiguity is same-source-path then newest; missing references keep the planner warning and add a confirmation before the plan. The flat `i` send warns for G01 pointers and for missing internal references. `docs/IMPORT-DEPENDENCIES.md` is now the implemented contract; tests cover cross-bank G01 pull-in, pointer rewriting, the confirmation and the flat-send warning. |
 
 ## Model ledger
 
@@ -131,6 +132,7 @@ A26c closes the run with the full gate and review ledger.
 | A49 | orchestrator | done |
 | A50 | orchestrator | done |
 | A51 | orchestrator | report only |
+| A52 | orchestrator | done |
 ## Known constraints
 
 - No hardware writes in this run; read-only smoke only.

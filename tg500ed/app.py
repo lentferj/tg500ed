@@ -38,6 +38,7 @@ from textual.widgets import DataTable, Header, Input, Static
 from tg500 import (
     backup,
     banks,
+    bundle,
     catalog,
     config,
     dumps,
@@ -4326,35 +4327,12 @@ class Tg500edApp(App):
             kind = self._library_source_kinds[index]
         except (IndexError, TypeError):
             return
-        rows = self._library_source_rows.get(kind, [])
-        fmt = _LIBRARY_IMPORT_FORMATS[kind]
-        width = dumps.FORMATS[fmt][1]
-        from tg500.importer import ImportSource, SourceRecord
+        from tg500.importer import ImportSource
 
-        records: list[SourceRecord] = []
-        for ordinal, row in enumerate(rows):
-            raw = bytes(getattr(row, "record", b"") or b"")
-            if width is not None and len(raw) != width:
-                continue
-            name = str(getattr(row, "name", "") or "")
-            if not name:
-                continue
-            records.append(
-                SourceRecord(
-                    index=ordinal,
-                    kind=kind,
-                    name=name,
-                    raw=raw,
-                    fmt=fmt,
-                    mt=None,
-                    mn=None,
-                    device=None,
-                    source_bank=kind,
-                    source_profile="tg500",
-                    favourite=bool(getattr(row, "favourite", False)),
-                )
-            )
-        if not records:
+        roots, records = self._library_import_records(
+            kind, self._library_source_rows.get(kind, [])
+        )
+        if not roots:
             self._set_status(f"sysex library: no usable {kind} records", refused=True)
             return
         self._import_source = ImportSource(
@@ -4372,6 +4350,144 @@ class Tg500edApp(App):
         self._single_mapping_result = None
         self._import_from_library = True
         self._choose_import_mode()
+
+    def _library_import_records(  # noqa: C901, PLR0912 - one provenance walk
+        self, kind: str, rows: list[Any]
+    ) -> tuple[list[Any], list[Any]]:
+        """Build the roots and their library dependency rows for one kind."""
+        from tg500.importer import SourceRecord
+
+        fmt = _LIBRARY_IMPORT_FORMATS[kind]
+        width = dumps.FORMATS[fmt][1]
+        roots: list[Any] = []
+        root_rows: list[Any] = []
+        for ordinal, row in enumerate(rows):
+            raw = bytes(getattr(row, "record", b"") or b"")
+            if width is not None and len(raw) != width:
+                continue
+            name = str(getattr(row, "name", "") or "")
+            if not name:
+                continue
+            roots.append(
+                SourceRecord(
+                    index=ordinal,
+                    kind=kind,
+                    name=name,
+                    raw=raw,
+                    fmt=fmt,
+                    mt=None,
+                    mn=None,
+                    device=None,
+                    source_bank=kind,
+                    source_profile=self._library_row_profile(row),
+                    favourite=bool(getattr(row, "favourite", False)),
+                )
+            )
+            root_rows.append(row)
+        records = list(roots)
+        provenance = self._library_provenance_index()
+        seen = {
+            (record.source_bank, record.mn if record.mn is not None else record.index)
+            for record in roots
+        }
+        queue = [
+            (record, row)
+            for record, row in zip(roots, root_rows, strict=True)
+            if record.kind in (dumps.PERFORMANCE, dumps.MULTI)
+        ]
+        while queue:
+            parent, parent_row = queue.pop(0)
+            profile = parent.source_profile or "tg500"
+            try:
+                if parent.kind == dumps.PERFORMANCE:
+                    refs = bundle.performance_references(parent.raw, profile)
+                else:
+                    refs = bundle.multi_references(parent.raw, profile)
+            except Exception:
+                continue
+            for reference in refs:
+                if not reference.active:
+                    continue
+                candidates = provenance.get(
+                    (reference.bank, reference.number, reference.kind)
+                )
+                if not candidates:
+                    continue
+                key = (reference.bank, reference.number)
+                if key in seen:
+                    continue
+                chosen = self._choose_library_dependency(candidates, parent_row)
+                dep_fmt = _LIBRARY_IMPORT_FORMATS.get(reference.kind)
+                if dep_fmt is None:
+                    continue
+                raw = bytes(getattr(chosen, "record", b"") or b"")
+                dep_width = dumps.FORMATS[dep_fmt][1]
+                if dep_width is not None and len(raw) != dep_width:
+                    continue
+                dependency = SourceRecord(
+                    index=len(records),
+                    kind=reference.kind,
+                    name=str(getattr(chosen, "name", "") or reference.kind),
+                    raw=raw,
+                    fmt=dep_fmt,
+                    mt=None,
+                    mn=reference.number,
+                    device=None,
+                    source_bank=reference.bank,
+                    source_profile=self._library_row_profile(chosen),
+                    favourite=bool(getattr(chosen, "favourite", False)),
+                )
+                records.append(dependency)
+                seen.add(key)
+                if dependency.kind in (dumps.PERFORMANCE, dumps.MULTI):
+                    queue.append((dependency, chosen))
+        return roots, records
+
+    def _library_provenance_index(self) -> dict[tuple[str, int, str], list[Any]]:
+        """Index library rows by the bank/number they came from."""
+        index: dict[tuple[str, int, str], list[Any]] = {}
+        for kind, rows in self._library_source_rows.items():
+            for row in rows:
+                bank = self._library_bank_key(row)
+                slot = getattr(row, "source_slot", None)
+                if bank is None or isinstance(slot, bool) or not isinstance(slot, int):
+                    continue
+                index.setdefault((bank, slot, kind), []).append(row)
+        return index
+
+    def _library_bank_key(self, row: Any) -> str | None:
+        """Normalise a library row's provenance label to a bank key."""
+        label = str(getattr(row, "source_label", "") or "").strip()
+        if not label:
+            return None
+        folded = label.casefold()
+        if folded in {"voice1", "voice2", "voice3", "voice4", "perf1", "perf2"}:
+            return folded
+        for bank in self.profile_obj.banks:
+            if folded in (bank.key.casefold(), bank.label.casefold()):
+                return bank.key
+        return None
+
+    @staticmethod
+    def _library_row_profile(row: Any) -> str:
+        """The profile whose bank keys a library row's pointers use."""
+        kind = str(getattr(row, "source_kind", "") or "").lower()
+        path = str(getattr(row, "source_path", "") or "").lower()
+        if kind == "g01" or path.endswith((".g01", ".g02")):
+            return "sy85"
+        return "tg500"
+
+    @staticmethod
+    def _choose_library_dependency(candidates: list[Any], parent_row: Any) -> Any:
+        """Same source path first, then the newest library row."""
+        path = str(getattr(parent_row, "source_path", "") or "")
+        same = [
+            candidate
+            for candidate in candidates
+            if str(getattr(candidate, "source_path", "") or "") == path
+        ]
+        pool = same or candidates
+        return max(pool, key=lambda candidate: int(getattr(candidate, "id", 0) or 0))
 
     def _remember_import_folder(self, folder: str, row: int) -> None:
         """Keep the picker's folder and row for the next direct import."""
@@ -4943,7 +5059,36 @@ class Tg500edApp(App):
         # names so its "Init Vce" and the plan's "holds ..." cannot disagree.
         self._apply_snapshot_names(getattr(self, "_plan_destination", None))
         self._plan_destination = None
+        missing = [
+            warning
+            for warning in getattr(plan, "warnings", ())
+            if "not in the source" in warning
+        ]
+        if self._import_from_library and missing:
+            self.push_screen(
+                ConfirmScreen(
+                    "These performance/multi references are not in the "
+                    "library selection:\n"
+                    + "\n".join(missing)
+                    + "\nThey will be left pointing at the target's existing "
+                    "slots. Continue to the plan?",
+                    confirm="Show plan",
+                    cancel="Back",
+                    danger=True,
+                ),
+                lambda ok: self._library_plan_confirmed(ok, plan),
+            )  # type: ignore[arg-type]
+            return
         self._confirm_import_plan(plan)
+
+    def _library_plan_confirmed(self, ok: bool | None, plan: Any) -> None:
+        if ok:
+            self._confirm_import_plan(plan)
+            return
+        if self._import_mode == "single" and self._single_mapping_result:
+            self._reopen_single_mapping()
+        else:
+            self._choose_import_target_bank()
 
     def _apply_snapshot_names(self, destination: Any) -> None:
         """Refresh the browser's slot names from the plan's destination read."""

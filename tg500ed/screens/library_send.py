@@ -312,6 +312,83 @@ def _audition(
             pass
 
 
+def _library_row_profile(row: Any) -> str:
+    kind = str(getattr(row, "source_kind", "") or "").lower()
+    path = str(getattr(row, "source_path", "") or "").lower()
+    if kind == "g01" or path.endswith((".g01", ".g02")):
+        return "sy85"
+    return "tg500"
+
+
+def _library_source_bank(profile: Any, label: str) -> str | None:
+    folded = str(label or "").strip().casefold()
+    if not folded:
+        return None
+    if folded in {"voice1", "voice2", "voice3", "voice4", "perf1", "perf2"}:
+        return folded
+    for bank in getattr(profile, "banks", ()) or ():
+        if folded in (str(bank.key).casefold(), str(bank.label).casefold()):
+            return str(bank.key)
+    return None
+
+
+def _missing_library_references(  # noqa: C901 - one ref walk
+    app: Any, rows: list[Any]
+) -> list[str]:
+    """Name performance/multi references the flat send cannot rewrite.
+
+    A G01-sourced performance is always named: its SY85 pointers would need
+    the planner to rewrite them. A TG500 performance is named only for an
+    active internal reference whose provenance is not in the selected rows.
+    """
+    from tg500 import bundle, dumps
+
+    profile = getattr(app, "profile_obj", None)
+    known: set[tuple[str, int, str]] = set()
+    for row in rows:
+        label = _library_source_bank(
+            profile, str(getattr(row, "source_label", "") or "")
+        )
+        slot = getattr(row, "slot", None)
+        if label is not None and isinstance(slot, int) and not isinstance(slot, bool):
+            known.add((label, slot, str(getattr(row, "kind", ""))))
+    missing: list[str] = []
+    for row in rows:
+        kind = str(getattr(row, "kind", ""))
+        if kind not in (dumps.PERFORMANCE, dumps.MULTI):
+            continue
+        row_profile = _library_row_profile(row)
+        if row_profile == "sy85":
+            missing.append(
+                f"G01 {kind} {getattr(row, 'name', '?')}: pointers are not "
+                "rewritten by the flat send; use I for a dependency-aware import"
+            )
+            continue
+        try:
+            refs = (
+                bundle.performance_references(bytes(row.record), row_profile)
+                if kind == dumps.PERFORMANCE
+                else bundle.multi_references(bytes(row.record), row_profile)
+            )
+        except Exception:
+            continue
+        for reference in refs:
+            if not reference.active:
+                continue
+            if (reference.bank, reference.number, reference.kind) in known:
+                continue
+            missing.append(
+                f"{reference.bank} {reference.number:02d} "
+                f"({reference.kind}) is not in this selection"
+            )
+    # Keep the status one line: deduplicate and cap.
+    unique: list[str] = []
+    for item in missing:
+        if item not in unique:
+            unique.append(item)
+    return unique
+
+
 def _writable_target(app: Any, kind: str) -> Any:
     """First writable, present stored bank of ``kind`` in the profile, or None."""
     profile = getattr(getattr(app, "device", None), "profile", None)
@@ -646,10 +723,18 @@ class Tg500LibrarySender:
             )
 
         n = len(rows)
+        dependency_warning = ""
+        missing = _missing_library_references(app, rows)
+        if missing:
+            shown = "; ".join(missing[:2])
+            if len(missing) > 2:
+                shown += f"; +{len(missing) - 2} more"
+            dependency_warning = f" · dependency warning: {shown}"
         try:
             app._set_status(
                 f"sent {n} record(s) to stored slot(s); "
                 f"safety backup at {safety.directory}; undo available"
+                f"{dependency_warning}"
             )
         except Exception:
             pass

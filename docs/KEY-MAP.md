@@ -102,8 +102,9 @@ none). The import preview adds `i` to map and write the parsed records;
 mode → source bank/file picker → File/Sysex source) without redoing the earlier
 choices; a running import reports `n/m` progress and `Esc` stops it between
 records (writes already sent stay undoable). Library performance/multi imports
-do not yet copy or rewrite their referenced voices; see
-`docs/IMPORT-DEPENDENCIES.md` for the limitation and the planned fix.
+now pull their referenced voices from the library by provenance and rewrite
+the pointers; the flat `i` send does not rewrite them and warns instead. See
+`docs/IMPORT-DEPENDENCIES.md` for the rules and remaining limits.
 
 Stored-record editors (voice, performance, multi, drum, setup) are editable
 when the slot is a writable internal record: `+`/`-` change the focused

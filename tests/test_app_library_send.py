@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from fake_midi import FakeTransport
 
-from tg500 import backup, banks, dumps, messages
+from tg500 import backup, banks, dumps, messages, model
 from tg500.bridge import Bridge
 from tg500.undo import SessionGate
 from tg500ed.app import Tg500edApp
@@ -406,3 +406,35 @@ async def test_library_screen_wired_with_sender_and_previewer(tmp_path: Path) ->
         assert screen._previewer is not None
         assert isinstance(screen._previewer, Tg500LibraryPreviewer)
         assert isinstance(screen._write_gate, AppWriteGate)
+
+
+@pytest.mark.asyncio
+async def test_library_send_warns_about_missing_performance_dependencies(
+    tmp_path: Path,
+) -> None:
+    bridge, _mem = _memory_bridge()
+    app = _make_app(bridge, tmp_path)
+    data = bytearray(256)
+    data[dumps.NAME_SLICE] = dumps.encode_name("LonePerf")
+    bindings = model.PERF_BINDINGS[1]
+    bindings.binding("layer_memory_bank").set(data, 0)
+    bindings.binding("layer_memory").set(data, 0)
+    bindings.binding("layer_voice_number").set(data, 3)
+    bindings.binding("layer_switch").set(data, 1)
+    row = SourceRow(
+        name="LonePerf",
+        record=bytes(data),
+        kind="performance",
+        slot=0,
+        source_kind="raw",
+        source_path="perf.syx",
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("w")
+        await pilot.pause()
+        Tg500LibrarySender(app).send(_bank(row))
+        status = str(app.query_one("#status").render())
+        assert "dependency warning" in status
+        assert "int1-voices 03" in status
+        assert "not in this selection" in status

@@ -1,19 +1,16 @@
-# Import dependencies: current behaviour and plan
+# Import dependencies
 
-Status: **report only** for the library performance/multi gap. Nothing in the
-plan below is implemented yet.
+Status: implemented for library imports through `I`. The library's flat `i`
+send stays flat and warns instead of rewriting.
 
-## What is handled today
-
-### File sources
+## File sources
 
 `tg500.importplan.Planner` resolves dependencies **inside one source**:
 
 1. It reads each performance's four layer pointers
    (`bundle.performance_references`) and each multi's sixteen part pointers
    (`bundle.multi_references`), using the source's profile.
-2. It looks the referenced record up in the source by
-   `(source_bank, source_number)`.
+2. It looks the referenced record up by `(source_bank, source_number)`.
 3. When found, it allocates a target slot (reusing an identical record already
    in the destination by sound digest when possible), resolves nested
    dependencies, and rewrites the parent's pointers to the allocated targets.
@@ -21,92 +18,72 @@ plan below is implemented yet.
 5. A preset/card reference is left alone. A missing internal reference is a
    warning (`… is not in the source; left as is`), not a refusal.
 
-This works when the source container carries the referenced records with the
-bank keys those pointers use: a `.G01` bank with its voices and performances,
-or a raw/TG500 batch whose voices and performances are both present. A source
-that only carries performances gets the warning path and is written with its
-old pointers.
+This includes cross-bank references in a `.G01`: the reader keeps all four
+internal voice banks (`voice1`..`voice4`) and both performance banks
+(`perf1`/`perf2`) in one `ImportSource`, each record with its own
+`source_bank`. A `perf1` layer that points at `voice3` is found by
+`(voice3, number)` even though it is a different bank. The target mapping is
+`voice1`/`voice3` → `int1-voices`, `voice2`/`voice4` → `int2-voices`; slots are
+allocated and the layer pointer is rewritten. Preset (`pre…`) and card
+(`card…`) pointers are external and stay as they are.
 
-### Library sources (`I` → Sysex library)
+## Library sources (`I` → Sysex library)
 
 The library source groups rows by Yamaha kind and builds one `ImportSource`
-per kind. Rows get `source_bank = "voice" | "performance" | …`, not the bank
-key a performance pointer names (`int1-voices`, `pre1-voices`, `voice3`, …).
+per kind. It now pulls dependencies too:
 
-Consequences:
+1. **Provenance index.** Every importable library row that carries a
+   `source_label` and `source_slot` is indexed by
+   `(normalised bank key, source slot, kind)`.
+   - `voice1`..`voice4`, `perf1`/`perf2` stay as they are (SY85 provenance).
+   - TG500 bank names/keys (`Int1 voices`, `int1-voices`, …) are normalised
+     to the profile bank key.
+   - A row with no provenance is not indexed; its references fall back to the
+     missing-reference warning.
+2. **Root profile.** A row read from a `.G01`/`.G02` container is interpreted
+   with the SY85 pointer encoding; other rows use TG500. This decides which
+   bank keys the performance/multi pointers name.
+3. **Dependency pull-in.** For each selected performance/multi root, the
+   builder parses its active pointers and appends the matching library row as
+   a hidden `SourceRecord` with `source_bank` and number set to the
+   reference. Performance dependencies are followed recursively. The existing
+   planner then allocates/reuses target slots, writes dependencies first and
+   rewrites the parent pointers.
+4. **Tie-break.** If several library rows carry the same provenance, prefer a
+   row from the same `source_path` as the parent, then the newest row id.
+5. **Missing references.** The plan warning remains, and for a library import
+   a confirmation names the missing bank/number before the plan is shown.
+   Confirming shows the plan (pointers will point at the target's existing
+   slots); cancelling returns to the mapping or target chooser.
 
-- The planner cannot match a performance's pointer to a library row.
-- It therefore takes the **missing internal reference** path: a warning and
-  the performance is written with its existing pointers.
-- Referenced voices are **not** copied and pointers are **not** rewritten.
-- The same applies to multis and to whole/append/single library imports.
-- The library's `i` send (`Tg500LibrarySender`) also writes the selected
-  performance/multi as-is; it does not resolve dependencies.
+`SourceRecord.favourite` carries the library row's favourite flag, which the
+mapping table's `F` filter uses.
 
-The plan screen shows the warnings, but the import still succeeds. On a
-target whose referenced slots are empty or hold another voice, the imported
-performance will point at the wrong sound.
+## The library `i` send
 
-## Plan for dependency-aware library import (not implemented)
+`Tg500LibrarySender` remains a flat send: it writes the visible selection to
+the target slots and does **not** rewrite performance/multi pointers. It now
+appends a dependency warning when:
 
-### 1. Provenance index
+- a selected row is G01-sourced (its SY85 pointers need the planner), or
+- a TG500 performance/multi has an active internal reference whose
+  provenance is not in the selection.
 
-When a library kind is chosen, build an index of the selected library rows by
-the original bank/number they came from:
+Use `I` → Sysex library for pointer rewriting.
 
-- `SyxRecord.source_label` (bank key or bank name), `source_slot`, `kind`,
-  `source_path`, `source_kind`.
-- Normalize labels to profile bank keys (`Int1 voices` → `int1-voices`,
-  `voice3` → `voice3` for SY85 sources, etc.).
-- Key: `(source_bank, source_number, kind)`.
+## Remaining limits
 
-For rows captured live from the unit, `source_label`/`source_slot` already
-name the bank and slot. For rows imported from files, the provenance is the
-container bank and slot.
+- Rows without provenance (for example a raw `.syx` import into the library)
+  cannot be matched to a performance pointer; the missing-reference path is
+  used.
+- Ambiguous provenance is resolved deterministically (same path, newest), not
+  by prompting.
+- The flat `i` send warns but does not fix pointers.
 
-### 2. Pull referenced records into the import source
+## Tests
 
-When the user imports **performances** (and later **multis**):
-
-1. Parse each selected row's active pointers with the TG500 profile.
-2. Ignore references to preset/card banks that are not writable on the target
-   (leave them as-is, as today).
-3. For each internal reference, look it up in the provenance index.
-4. If found, add that row to the `ImportSource` with
-   `source_bank = reference.bank` and a number matching
-   `reference.number`, plus `source_profile = "tg500"`. Mark it as a
-   dependency in the plan, not a user-selected root.
-5. The existing planner then allocates/reuses target slots, rewrites the
-   parent pointers, and orders the dependency first.
-
-Ambiguity rule: prefer a row from the same `source_path`/container; then the
-most recent row; otherwise ask the user which one to use.
-
-### 3. Missing dependencies
-
-If an internal reference has no library row:
-
-- keep the current warning, and
-- add a confirmation that names the missing bank/number and says the
-  performance will point at whatever is already in that target slot, or
-- offer to cancel. Do not silently import it as a correct bundle.
-
-### 4. The library `i` send
-
-Keep it as the direct, flat send the user asked for. Because it has no
-planner, it should **warn** when a selected performance/multi has active
-internal references and no matching target digest, rather than pretending the
-bundle is complete. Users who need dependency rewriting use `I` → Sysex
-library.
-
-### 5. Tests to add with the implementation
-
-- Library with a performance plus the referenced voice: import the
-  performance; assert the voice is a dependency step, written first, and the
-  rewritten pointer names the allocated target.
-- Same performance, voice absent: assert the warning and the confirmation
-  path.
-- Two library rows with the same provenance: assert the tie-break rule.
-- Multi with voice and performance parts: same checks.
-- Library `i` send of a performance with a missing internal dependency:
-  assert the warning.
+- `tests/test_library_dependencies.py`: cross-bank G01 voice pull-in, plan
+  rewrite, missing-reference plan warning and confirmation.
+- `tests/test_app_library_send.py`: flat-send dependency warning.
+- `tests/test_app_import.py`: library source grouping and the source `F`
+  filter.
