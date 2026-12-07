@@ -178,6 +178,43 @@ def test_init_named_slots_count_as_free_for_append() -> None:
     assert plan.steps[0].target.slot == 0
 
 
+def test_destination_name_reads_the_payload_name() -> None:
+    destination = importplan.Destination.from_profile(
+        banks.TG500,
+        {
+            "int1-voices": {
+                0: voice("Init Vce", 0).raw,
+                1: voice("Occupied", 1).raw,
+            }
+        },
+    )
+    assert destination.name("int1-voices", 0) == "Init Vce"
+    assert destination.name("int1-voices", 1) == "Occupied"
+    assert destination.name("int1-voices", 2) == ""
+
+
+def test_an_explicit_target_warning_names_the_current_record() -> None:
+    image = source(voice("One", 0))
+    destination = importplan.Destination.from_profile(
+        banks.TG500, {"int1-voices": {0: voice("Occupied", 0).raw}}
+    )
+    plan = importplan.Planner(image, destination).plan_single(
+        [("voice1", 0)], "int1-voices", slots=[0]
+    )
+    assert plan.warnings == ("Int1 voices 00 holds 'Occupied'; it will be overwritten",)
+
+
+def test_an_init_named_explicit_target_is_free() -> None:
+    image = source(voice("One", 0))
+    destination = importplan.Destination.from_profile(
+        banks.TG500, {"int1-voices": {0: voice("Init Vce", 0).raw}}
+    )
+    plan = importplan.Planner(image, destination).plan_single(
+        [("voice1", 0)], "int1-voices", slots=[0]
+    )
+    assert plan.warnings == ()
+
+
 def test_a_full_destination_refuses_a_dependency() -> None:
     image = source(voice("Dep", 3), performance("Root", ((0, 0, 3, True),)))
     full = {}

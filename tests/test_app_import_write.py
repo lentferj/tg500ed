@@ -599,6 +599,31 @@ async def test_import_reuses_the_gate_backup_instead_of_a_second_dump(
         )
 
 
+@pytest.mark.asyncio
+async def test_plan_snapshot_refreshes_the_browser_names(tmp_path: Path) -> None:
+    from tg500 import importplan
+    from tg500ed.app import _Bank, _Slot
+
+    bridge, _mem = _memory_bridge("Real")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        view = _Bank(
+            "Int1 voices",
+            "voice",
+            "int1-voices",
+            [_Slot(name="Init Vce") for _ in range(63)],
+        )
+        app.banks = [view]
+        app.current_bank_index = 0
+        app._populate_banks()
+        app._populate_slots()
+        destination = importplan.snapshot(bridge, banks.TG500)
+        app._apply_snapshot_names(destination)
+        assert view.slots[0].name == "Real000"
+        assert "refreshed" in str(app.query_one("#status", Static).render())
+
+
 class SlowMemoryDevice(MemoryDevice):
     """MemoryDevice that spends time on each bulk dump, so a cancel can win."""
 

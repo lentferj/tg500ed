@@ -63,6 +63,7 @@ A26c closes the run with the full gate and review ledger.
 | A38 Slot column, per-record init backup, `ctrl+n` init bank | done | orchestrator | uncommitted | the browser's first slot column shows the panel-style address (`I1-00`, `P1-04`, `P1-63`, `I1P-00`, `M-00`, `S-00`) using the profile bank's first memory number; `backup.backup_targets`/`backup_target` read only the named records, so `N` writes a one-record `pre-init-` safety copy instead of dumping every bank, and `ctrl+n` confirms and initialises the whole focused bank in a worker with the shared progress meter, a bank-sized `pre-init-bank-` backup, per-record read-back, undo entries, Esc cancel and a browser refresh; tests cover slot ids, no full dump for single init, all 64 performance slots for bank init, `ctrl+n` dispatch and help/KEY-MAP entries |
 | A39 Persistent safety copies and a bank-init warning | done | orchestrator | uncommitted | TUI safety copies (arm, import, init, bank init, send, store, restore, library send) moved from `/tmp` to the gitignored `backups/safety/` through `tg500ed/safety.py`, so they survive a reboot; the `ctrl+n` confirmation names the exact bank backup directory and says undo is per record (`z` one, `Z` whole session), that the history is in memory, and to restore the backup with `R` or by importing its `.syx` files; cancelling/failing early removes the empty directory; tests cover the safety root, the confirmation text/path and the cleanup |
 | A40 Selective import: two-digit slots and Yamaha nouns | done | orchestrator | uncommitted | the single/multiple import screen, plan, progress and target chooser use two-digit memory numbers (`00`–`62` voices, `63` drums, `64` performances, `00`–`15` multis) instead of `NNN`; `plural_for_kind` in `tg500/terms.py` turns the source kind into `voices`/`performances`/`multis`/`drum kits`/`setups`, so the mode option and screen title say `Single / multiple voices` (or the matching term) rather than `programs`; tests cover the plural helper, the chooser label, the screen title and the two-digit target cell |
+| A41 Selective import: empty target marker and truthful overwrite warning | done | orchestrator | uncommitted | an unassigned target cell is `--` (two digits wide) instead of `---`; the planner warning now quotes the record name it read (`Int1 voices 00 holds 'Occupied'; it will be overwritten`) instead of the vague "is not free", and `Destination.name` is the shared reader; after a plan is built, the browser slot names are refreshed from the same destination snapshot before the plan screen opens, so the browser's `Init Vce` and the warning cannot disagree; an INIT-named explicit target is tested to produce no warning |
 
 ## Model ledger
 
@@ -109,7 +110,7 @@ A26c closes the run with the full gate and review ledger.
 | A38 | orchestrator | done |
 | A39 | orchestrator | done |
 | A40 | orchestrator | done |
-
+| A41 | orchestrator | done |
 ## Known constraints
 
 - No hardware writes in this run; read-only smoke only.

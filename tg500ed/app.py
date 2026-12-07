@@ -461,6 +461,14 @@ def _source_to_record(source_record: Any) -> Any:
     )
 
 
+def _snapshot_name(payload: Any) -> str:
+    """The readable name in one destination payload, or ``?``."""
+    try:
+        return dumps.decode_name(payload[dumps.NAME_SLICE]).strip()
+    except (ValueError, IndexError):
+        return dumps.UNKNOWN_NAME
+
+
 def _discard_empty_dir(path: Any) -> None:
     """Remove a just-created safety directory if no backup used it yet."""
     try:
@@ -674,6 +682,9 @@ class Tg500edApp(App):
         self._import_mode: str | None = None
         self._import_source_slot: int | None = None
         self._import_plan: Any = None
+        #: The destination snapshot the worker just read; the UI thread uses
+        #: its names to refresh the browser before the plan screen opens.
+        self._plan_destination: Any = None
         #: The folder the last import file came from.  The picker opens
         #: here next time; the *file* is never remembered.
         self._import_folder: str | None = None
@@ -4398,6 +4409,7 @@ class Tg500edApp(App):
         if source is None or target_key is None:
             raise ValueError("no source or target bank")
         destination = importplan.snapshot(self.device, self.profile_obj)
+        self._plan_destination = destination
         planner = importplan.Planner(
             source,
             destination,
@@ -4600,6 +4612,7 @@ class Tg500edApp(App):
         if self._import_source_bank is None:
             raise ValueError("no source bank chosen")
         destination = importplan.snapshot(self.device, self.profile_obj)
+        self._plan_destination = destination
         planner = importplan.Planner(
             self._import_source,
             destination,
@@ -4655,7 +4668,51 @@ class Tg500edApp(App):
 
     def _planning_ready(self, plan: Any) -> None:
         self._dismiss_planning()
+        # The plan read the destination banks; make the browser use the same
+        # names so its "Init Vce" and the plan's "holds ..." cannot disagree.
+        self._apply_snapshot_names(getattr(self, "_plan_destination", None))
+        self._plan_destination = None
         self._confirm_import_plan(plan)
+
+    def _apply_snapshot_names(self, destination: Any) -> None:
+        """Refresh the browser's slot names from the plan's destination read."""
+        records = getattr(destination, "records", None)
+        if not isinstance(records, dict):
+            return
+        updated = 0
+        touched = False
+        for view in self.banks:
+            changed, current = self._apply_bank_snapshot(view, records)
+            updated += changed
+            touched = touched or current
+        if touched:
+            self._repopulate_slots_keeping_cursor()
+        if updated:
+            self._set_status(f"refreshed {updated} slot name(s) from the unit")
+
+    def _apply_bank_snapshot(
+        self, view: Any, records: dict[Any, Any]
+    ) -> tuple[int, bool]:
+        """Apply one bank's snapshot names; return (changed, is-current)."""
+        key = str(getattr(view, "key", "") or "")
+        payloads = records.get(key)
+        if not isinstance(payloads, dict):
+            return 0, False
+        try:
+            profile_bank = banks.bank(self.profile_obj, key)
+        except KeyError:
+            return 0, False
+        updated = 0
+        for number, payload in payloads.items():
+            index = int(number) - profile_bank.first
+            if not (0 <= index < len(view.slots)):
+                continue
+            name = _snapshot_name(payload)
+            if view.slots[index].name != name:
+                view.slots[index].name = name
+                updated += 1
+        current = bool(self.banks and self.banks[self.current_bank_index] is view)
+        return updated, current
 
     def _g01_plan_failed(self, message: str) -> None:
         self._import_running = False

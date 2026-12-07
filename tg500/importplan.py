@@ -138,16 +138,23 @@ class Destination:
     def payload(self, bank: str, slot: int) -> bytes | None:
         return self.records.get(bank, {}).get(slot)
 
+    def name(self, bank: str, slot: int) -> str:
+        """The readable name a destination slot holds, or ``""``/``"?"``."""
+        payload = self.payload(bank, slot)
+        if payload is None:
+            return ""
+        try:
+            return dumps.decode_name(payload[dumps.NAME_SLICE]).strip()
+        except (ValueError, IndexError):
+            return dumps.UNKNOWN_NAME
+
     def is_free(self, bank: str, slot: int) -> bool:
         if not self.first_slot(bank) <= slot < self.first_slot(bank) + self.count(bank):
             return False
         payload = self.payload(bank, slot)
         if payload is None:
             return True
-        try:
-            name = dumps.decode_name(payload[dumps.NAME_SLICE]).strip()
-        except (ValueError, IndexError):
-            return False
+        name = self.name(bank, slot)
         # A factory init slot is free in the family's sense: the TG500 names
         # unused slots ``INIT VOICE``/``INIT PERF``/``INIT ...`` rather than
         # leaving the name blank, so append would otherwise never find room.
@@ -475,8 +482,9 @@ class Planner:
                     f"not a {bank.kind} for {bank.label}"
                 )
             if not self.destination.is_free(target.bank, target.slot):
+                current = self.destination.name(target.bank, target.slot)
                 self._warnings.append(
-                    f"{bank.label} {target.slot:03d} is not free; "
+                    f"{bank.label} {target.slot:02d} holds {current!r}; "
                     "it will be overwritten"
                 )
             roots.append((record, target))

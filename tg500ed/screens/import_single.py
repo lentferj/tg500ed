@@ -241,7 +241,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         table.clear()
         for index, record in enumerate(self._records):
             assigned = self._assignments.get(index)
-            target = "---" if assigned is None else f"{assigned:02d}"
+            target = "--" if assigned is None else f"{assigned:02d}"
             state = "-" if assigned is None else self._slot_text(assigned)
             table.add_row(
                 f"{_record_number(record):02d}",
