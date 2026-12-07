@@ -246,14 +246,16 @@ banks.
    - done: the panel switch automation assigned `Enable`/`From`/`To` for
      W00-W25. The scripts and the exact key sequence are in
      `/home/lentferj/Dokumente/SYNTHS/Yamaha TG500/Panel Automation/`.
-   - **todo: waveform names.** Current state: W01 is named "Synth 2"; W00 and
-     W02-W25 still display "InitWave". The TG500 ignores `0040WV` name
-     writes, so this is panel-only. Add a name-only sequencer on the
-     `1-3: Name` page: compute the shortest `+1`/`-1` path for each character
-     from the current name, test on W02 ("Synth 3"), then batch W00-W25.
-     The character entry is slow (roughly 10-20 minutes of switch taps) and
-     purely cosmetic; the sound is complete without it. Target names are in
-     the WVALL worksheet.
+     Re-run on 2026-12-07 after the firmware-check reset; W00 `00–02` and
+     W25 `47–47` confirmed.
+   - **todo: waveform names.** Current state: after the 2026-12-07 reset all
+     26 display "InitWave" (the earlier W01 "Synth 2" was lost). The TG500
+     does not answer `0040WV` reads on v1.10 or v1.20, so this is panel-only.
+     Add a name-only sequencer on the `1-3: Name` page: compute the shortest
+     `+1`/`-1` path for each character from the current name, test on W02
+     ("Synth 3"), then batch W00-W25. The character entry is slow (roughly
+     10-20 minutes of switch taps) and purely cosmetic; the sound is complete
+     without it. Target names are in the WVALL worksheet.
 7. **Library/set integration**
    - Import a sample set (SDS folder + metadata), show it in the library, and
      batch-send as one operation with a progress line and cancel.
@@ -266,9 +268,9 @@ banks.
      keymaps were written and verified.
    - done: the v1.20 IC114 dump was analyzed; it contains the `0040WV`
      template and a "Waveform Bulk received" message, but no confirmed
-     receive parser. The target v1.10 unit still ignores `0040WV`, so keep
-     the panel worksheet as the supported route and treat 1.20 as an
-     optional, unverified upgrade path.
+     receive parser. **This unit is v1.20**, and a clean dump probe still
+     gets no reply; most units in the wild may be v1.10. Keep the panel
+     worksheet as the supported route on both versions.
 
 ## Safety rules for the implementation
 
@@ -359,8 +361,8 @@ The TG500 has two relevant program devices:
   dump is now available (`V.1.20 - IC114 066A (XK845A00) 27C040 Eprom 4M.bin`,
   SHA-256 `ed3a1445…a770ac2f`). It maps at `0x080000`; the IC101 boot stub
   jumps through the far-jump table at `0x0F00E8` to the reset routine at
-  `0x080000`. The **v1.10** IC114 image is still missing, and v1.10 is the
-  version on this unit and most units in the wild.
+  `0x080000`. **This unit is v1.20**; most units in the wild may be v1.10.
+  The **v1.10** IC114 image is still missing.
 
 Consequences:
 
@@ -377,15 +379,27 @@ Consequences:
   and `0040W1`. No reply, while `0040SA` answers immediately. A real
   `0040WV` **write** (waveform 0, name `Synth 1`, From 0, To 2) was also
   ignored: the panel still showed `InitWave` with `From --- To --`.
+- On the **v1.20** unit (2026-12-07), a clean probe with the MIDI input
+  flushed, `mt` 0–4/`0x7f` and `mn` 0/1, also got **no `0040WV` reply**;
+  `0040SA` answered immediately. So the v1.20 MIDI path is not proven either.
 - To decide whether the TG500 OS has a mode-gated or differently named
   waveform handler, **the v1.20 IC114 was dumped and analyzed** (2026-12-07).
   It contains an `0040WV` entry in a 13-byte template table at `0x0FD440`
   (tail `7A 00 32`, a plausible 50-byte payload), and a
   `"Waveform Bulk received"` message (ID 46) used by the Waveform Assign
-  screen. No receive parser that reads the payload was identified, and the
-  v1.10 hardware test remains the authority: `0040WV` dump and write are
-  ignored. Treat it as v1.20-only and unverified; the panel route is still
-  the confirmed path for v1.10. See `docs/WAVE-MEMORY-FINDINGS.md` §5.4.
+  screen. No receive parser that reads the payload was identified, and a
+  clean hardware probe on v1.20 also got no dump reply. Treat `0040WV` as
+  absent/unverified on both versions; the panel route remains the confirmed
+  path. A write-only test on a sacrificial waveform is still open. See
+  `docs/WAVE-MEMORY-FINDINGS.md` §5.4.
+
+**2026-12-07 restoration:** the firmware-check/start procedure cleared the
+wave RAM on the v1.20 unit (samples, keymaps, waveform assignments and
+names) but **not** the voice/performance RAM. Recovered with
+`sample-bank-send` (48/48 verified), `g01-keymap-send --volume 0` (48/48
+verified), and the panel batch W00–W25 (W00 `00–02`, W25 `47–47` confirmed).
+Bulk protect was turned back on. Details in
+`docs/WAVE-MEMORY-FINDINGS.md` §6.1.
 
 The SY85 `IC8` image is the OS ROM, not just wave data: it disassembles
 cleanly as H8/500 at `0x000000`, and its format table/dispatcher are code and
@@ -398,11 +412,11 @@ cross-reference for the TG500 IC114 dump once it is available.
   **Engine B**.
 - A sample can belong to only **one** waveform.
 - Samples assigned to one waveform must be **consecutively numbered**.
-- Waveform enable/name and From/To remain panel-only on **v1.10** (the
-  common version): the TG500 ignores the SY99-style `0040WV` bulk. The
-  v1.20 image contains the format name and a success message but no verified
-  receive path. The per-sample key range, volume, pitch and loop are
-  writable with `0040SA` (`g01-keymap-send`).
+- Waveform enable/name and From/To remain panel-only on **both v1.10 and
+  v1.20**: neither answers a `0040WV` dump, and the v1.20 image contains the
+  format name and a success message but no verified receive path. The
+  per-sample key range, volume, pitch and loop are writable with `0040SA`
+  (`g01-keymap-send`).
 - There is **no single-sample delete**; the only erase is Wave Initialize
   (all memory, or the specified type/sample if the panel offers it).
 - The SY99 sample bulk dump carries the per-sample fields but not the
@@ -429,10 +443,11 @@ A full SY85 `SY85ALL` is 4×64 voices + 2×64 performances; the TG500 is
   SDS accepted 0–47, and `0040SA` addressed samples 32 and 47 independently.
 - Which sample rates/bit depths does it accept and how does it resample?
 - Can the TG500 load the waveform From/To grouping via a differently framed
-  `0040WV`? On v1.10: no (hardware test). v1.20: contains the format template
-  and a success message, but the receive path is unverified; a 50-byte
-  payload is the candidate. The 48 per-sample keymaps already work via
-  `0040SA`; only the 26 waveform rows remain panel-only on v1.10.
+  `0040WV`? On v1.10 and v1.20: no dump reply (hardware). The v1.20 image
+  contains the format template and a success message, but the receive path
+  is unverified; a 50-byte payload is the candidate. The 48 per-sample
+  keymaps already work via `0040SA`; only the 26 waveform rows remain
+  panel-only.
 - Memory accounting: 1 MB / 64 samples – how much does a `sampleNN.syx`
   actually consume after TG500 conversion?
 

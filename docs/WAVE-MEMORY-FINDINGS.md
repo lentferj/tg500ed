@@ -219,12 +219,13 @@ the panel (or a future TG500 OS handler).
   stub sets `BR=0xFF`, writes ports `0x88`/`0x89`, then `pjmp 0x0F00E8`,
   outside the 32 KB image. This is a boot/monitor ROM.
 - **IC114, 27C040 512 KB**: the actual TG500 OS, socketed. A **v1.20** image
-  is now available (`V.1.20 - IC114 066A (XK845A00) 27C040 Eprom 4M.bin`,
+  is available (`V.1.20 - IC114 066A (XK845A00) 27C040 Eprom 4M.bin`,
   SHA-256 `ed3a1445…a770ac2f`). It maps at `0x080000`; the IC101 boot stub
   jumps to the far-jump dispatch table at `0x0F00E8`, whose first entry
   returns to the reset routine at `0x080000`. See 5.4 for the `0040WV`
-  question. The **v1.10** IC114 image is still not available, and v1.10 is
-  the version on this unit and most units in the wild.
+  question. **This unit runs v1.20** (confirmed on the panel, 2026-12-07);
+  most units in the wild may be v1.10. The v1.10 IC114 image is still not
+  available.
 - **SY85 IC8 512 KB**: the SY85 OS ROM. It disassembles as H8/500 at `0x0`
   and contains a 10-byte bulk-format table at `0x70474` including `0040WV`;
   a dispatcher at `0x4660` compares the received name. The TG500's
@@ -304,15 +305,37 @@ disassembles correctly with the patched Ghidra processor
   screens are at `0x0DD57F`, `0x0DD676`, `0x0DD72A`.
 
 **Caveat:** the presence of the format name and the success message does not
-prove the v1.20 MIDI receive path is wired. No receive parser that reads the
-`0040WV` payload was identified, and the v1.10 hardware test (`0040WV` dump
-and write both ignored) remains the authority for the target version. Treat
-`0040WV` as **v1.20-only and unverified**; do not make a v1.10 TUI feature
-depend on it. If a v1.20 unit is available, test a 50-byte record
-(name + From + To) before trusting the table.
+prove the v1.20 MIDI receive path is wired. A clean hardware probe on the
+v1.20 unit (2026-12-07, input flushed, `mt` 0–4/`0x7f`, `mn` 0/1) got **no
+`0040WV` dump reply**, while `0040SA` answered immediately. No receive parser
+that reads the `0040WV` payload was identified in the disassembly either. The
+table and messages may be dead code inherited from the SY85 lineage. Treat
+`0040WV` as **absent/unverified even on v1.20**; do not make a TUI feature
+depend on it. A write test on a sacrificial waveform is still the only way to
+settle whether a write-only path exists.
 
 
 ## 6. Hardware results / current state
+
+### 6.1 2026-12-07: firmware-check reset and restoration
+
+The firmware-version/start procedure cleared the **wave RAM** (samples,
+keymaps, waveform assignments and names) but **not** the voice/performance
+RAM: Int1 voice 0 `AP Brite`, Int2 voice 0 `SC Hool` and Int1 performance 0
+`CO Aster` were still present. Recovery:
+
+- `sample-bank-send` from the archived Ambient/Techno `Samples/`: **48/48
+  verified**;
+- `g01-keymap-send ... --volume 0`: **48/48 verified**;
+- panel re-assignment W00–W25: W00 `From 00 To 02` and W25 `From 47 To 47`
+  confirmed, so the 48 samples are consumed in the worksheet order;
+- the reset also cleared the waveform names to `InitWave`; they remain
+  panel-only.
+
+Bulk protect was turned off for the writes and **turned back on** afterwards.
+The unit is v1.20; a clean `0040WV` dump probe still gets no reply (5.4).
+
+### 6.2 Long-term state
 
 - Samples 000–047 loaded and verified byte-for-byte.
 - Waveforms W00–W25 enabled and assigned in order:
@@ -328,7 +351,9 @@ depend on it. If a v1.20 unit is available, test a 50-byte record
   playback is quieter than the ROM waves, the working setup uses **panel
   Volume 127** (wire attenuation 0) for parity. This is a deliberate
   hardware compensation, not the source level.
-- Waveform names: W01 `Synth 2`; the rest `InitWave`.
+- Waveform names: after the 2026-12-07 reset all 26 read `InitWave`; the
+  panel `1-3: Name` page is still the only route. W01 was `Synth 2` before
+  the reset.
 - Bulk protect was **off** during the writes. Turn `BulkPr` back **on** after
   testing.
 
