@@ -233,6 +233,7 @@ def test_import_screen_target_mapping() -> None:
 
 @pytest.mark.asyncio
 async def test_import_single_mapping_writes_the_typed_target(tmp_path: Path) -> None:
+    from tg500ed.screens.import_plan import ImportPlanScreen
     from tg500ed.screens.import_single import ImportSingleScreen
     from vinsynlib.ui.confirm import ConfirmScreen
 
@@ -257,8 +258,18 @@ async def test_import_single_mapping_writes_the_typed_target(tmp_path: Path) -> 
         await pilot.pause()
         assert isinstance(app.screen, ImportSingleScreen)
         assert _writes(mem) == []
-        # armed: plan, confirm, write.
+        assert app.screen.query_one("#single-import-status", Static).has_class(
+            "refused"
+        )
+        assert app.screen.query_one("#single-import-gate", Static).has_class("locked")
+        # armed: plan, then the danger confirmation, then write.
         app.action_arm_write()
+        await pilot.press("ctrl+s")
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if isinstance(app.screen, ImportPlanScreen):
+                break
+        assert isinstance(app.screen, ImportPlanScreen)
         await pilot.press("ctrl+s")
         for _ in range(200):
             await asyncio.sleep(0.01)
@@ -273,6 +284,53 @@ async def test_import_single_mapping_writes_the_typed_target(tmp_path: Path) -> 
         stored = [w for w in _writes(mem) if w.fmt == dumps.FMT_VOICE and w.mn == 5]
         assert len(stored) == 1
         assert stored[0].name == "Gamma"
+
+
+@pytest.mark.asyncio
+async def test_whole_bank_plan_keeps_the_plan_when_the_gate_is_locked(
+    tmp_path: Path,
+) -> None:
+    from tg500ed.screens.import_plan import ImportPlanScreen
+    from vinsynlib.ui.confirm import ConfirmScreen
+
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    path = _raw_file(tmp_path / "rec.bin", ("Alpha", "Beta"))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_path_chosen(str(path))
+        await pilot.pause()
+        await pilot.press("enter")  # Whole bank
+        await pilot.pause()
+        await pilot.press("enter")  # first target bank
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            if isinstance(app.screen, ImportPlanScreen):
+                break
+        assert isinstance(app.screen, ImportPlanScreen)
+        mem.sent.clear()
+        # Locked gate refuses in place; the plan is not rebuilt.
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        assert isinstance(app.screen, ImportPlanScreen)
+        assert _writes(mem) == []
+        assert app.screen.query_one("#import-plan-status", Static).has_class("refused")
+        assert app.screen.query_one("#import-plan-gate", Static).has_class("locked")
+        # Arm in the same screen and confirm.
+        app.action_arm_write()
+        await pilot.press("ctrl+s")
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if isinstance(app.screen, ConfirmScreen):
+                break
+        assert isinstance(app.screen, ConfirmScreen)
+        await pilot.press("y")
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            if any(w.name in ("Alpha", "Beta") for w in _writes(mem)):
+                break
+        names = [w.name for w in _writes(mem) if w.name in ("Alpha", "Beta")]
+        assert names == ["Alpha", "Beta"]
 
 
 class SlowMemoryDevice(MemoryDevice):

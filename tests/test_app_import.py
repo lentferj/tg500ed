@@ -76,6 +76,18 @@ async def test_import_single_mapping_assigns_a_target(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_refused_status_has_the_alarm_class() -> None:
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._set_status("import refused: write gate is not armed", refused=True)
+        status = app.query_one("#status", Static)
+        assert status.has_class("refused")
+        app._set_status("ready")
+        assert not status.has_class("refused")
+
+
+@pytest.mark.asyncio
 async def test_import_picker_cancel_leaves_the_app_alone(tmp_path) -> None:
     app = Tg500edApp(device=DemoDevice(), demo=True)
     async with app.run_test() as pilot:

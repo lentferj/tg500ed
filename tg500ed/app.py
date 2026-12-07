@@ -423,6 +423,7 @@ class Tg500edApp(App):
     #detail { height: auto; padding: 0 1; border-top: solid $panel; }
     #search { dock: bottom; }
     #status { height: auto; content-align: center middle; padding: 0 1; }
+    #status.refused { background: $error; color: $text; text-style: bold; }
     """
 
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
@@ -696,19 +697,24 @@ class Tg500edApp(App):
         if self.banks:
             self._maybe_load_bank_names(self.banks[self.current_bank_index])
 
-    def _set_status(self, text: str) -> None:
+    def _set_status(self, text: str, *, refused: bool = False) -> None:
         ui_thread = getattr(self, "_ui_thread", None)
         if ui_thread is not None and threading.get_ident() != ui_thread:
             # A worker (import) must never touch widgets; post to the UI loop.
             try:
-                self.call_from_thread(self._set_status_direct, text)
+                self.call_from_thread(self._set_status_direct, text, refused)
             except Exception:
                 pass
             return
-        self._set_status_direct(text)
+        self._set_status_direct(text, refused)
 
-    def _set_status_direct(self, text: str) -> None:
-        self.query_one("#status", Static).update(_literal(text))
+    def _set_status_direct(self, text: str, refused: bool = False) -> None:
+        status = self.query_one("#status", Static)
+        status.update(_literal(text))
+        if refused:
+            status.add_class("refused")
+        else:
+            status.remove_class("refused")
 
     def _populate_banks(self) -> None:
         table = self.query_one("#bank-table", DataTable)
@@ -2504,12 +2510,15 @@ class Tg500edApp(App):
         names the action in the refusal message.
         """
         if not self._has_real_port():
-            self._set_status(f"{label} refused: no real MIDI port; nothing sent")
+            self._set_status(
+                f"{label} refused: no real MIDI port; nothing sent", refused=True
+            )
             return None
         gate = self.gate if isinstance(self.gate, SessionGate) else None
         if gate is None or not gate.armed:
             self._set_status(
-                f"{label} refused: write gate is not armed (press w first)"
+                f"{label} refused: write gate is not armed (press w first)",
+                refused=True,
             )
             return None
         return gate
@@ -2526,7 +2535,8 @@ class Tg500edApp(App):
         if not self.profile_obj.writes_allowed:
             self._set_status(
                 f"{label} refused: writes are disabled for profile "
-                f"{self.profile_obj.name}"
+                f"{self.profile_obj.name}",
+                refused=True,
             )
             return None
         return gate
@@ -4207,36 +4217,25 @@ class Tg500edApp(App):
 
     def _g01_plan_failed(self, message: str) -> None:
         self._import_running = False
-        self._set_status(f"import refused: {message}")
+        self._set_status(f"import refused: {message}", refused=True)
 
     def _confirm_import_plan(self, plan: Any) -> None:
         self._import_running = False
         if not plan.steps:
-            self._set_status("import: the plan is empty")
+            self._set_status("import: the plan is empty", refused=True)
             return
-        roots = sum(1 for step in plan.steps if step.root)
-        dependencies = len(plan.steps) - roots
-        lines = [
-            f"{step.kind} -> {step.target.bank} {step.target.slot:03d} "
-            f"{step.source_name or '-'}"
-            for step in plan.steps[:10]
-        ]
-        if len(plan.steps) > 10:
-            lines.append(f"... and {len(plan.steps) - 10} more")
-        for warning in plan.warnings:
-            lines.append(f"warning: {warning}")
-        for skipped in plan.skipped:
-            lines.append(f"skipped: {skipped}")
-        text = (
-            f"Import {len(plan.steps)} record(s): {roots} selected, "
-            f"{dependencies} dependenc{'y' if dependencies == 1 else 'ies'}?\n"
-            + "\n".join(lines)
-            + "\n\nThis overwrites stored memory."
-        )
+        from tg500ed.screens.import_plan import ImportPlanScreen
+
         self.push_screen(
-            ConfirmScreen(text, confirm="Import", cancel="Cancel", danger=True),
-            lambda ok: self._start_import_plan(ok, plan),
-        )  # type: ignore[arg-type]
+            ImportPlanScreen(plan, gate=self.gate),
+            self._import_plan_selected,
+        )
+
+    def _import_plan_selected(self, plan: Any) -> None:
+        if plan is None:
+            self._set_status("import cancelled")
+            return
+        self._start_import_plan(True, plan)
 
     def _start_import_plan(self, answer: bool | None, plan: Any) -> None:
         if not answer:
@@ -4261,7 +4260,7 @@ class Tg500edApp(App):
         device = self.device
         demo = self.demo or not self.port
         if demo or device is None or isinstance(device, DemoDevice):
-            self._set_status("demo mode (no MIDI port opened)")
+            self._set_status("demo mode (no MIDI port opened)", refused=True)
             return False
         gate = self._armed_gate_for_write("import")
         if gate is None:

@@ -68,8 +68,14 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
     #single-import-title { height: auto; text-style: bold; }
     #single-import-source { height: auto; color: $text-muted; }
     #single-import-gate { height: auto; text-style: bold; }
+    #single-import-gate.locked {
+        background: $error; color: $text; text-style: bold;
+    }
     #single-import-table { height: 1fr; }
     #single-import-status { height: auto; color: $warning; padding-top: 1; }
+    #single-import-status.refused {
+        background: $error; color: $text; text-style: bold;
+    }
     """
 
     def __init__(  # noqa: PLR0913 - the presentation seams are optional
@@ -240,12 +246,26 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             self.query_one("#single-import-gate", Static).update(
                 f"Write gate: {gate}{suffix}"
             )
+            gate_widget = self.query_one("#single-import-gate", Static)
+            if gate == "ARMED":
+                gate_widget.remove_class("locked")
+            else:
+                gate_widget.add_class("locked")
             self.query_one("#single-import-status", Static).update(self._notice)
         except Exception:
             pass
 
-    def _say(self, text: str) -> None:
+    def _say(self, text: str, *, refused: bool = False) -> None:
         self._notice = str(text)
+        try:
+            status = self.query_one("#single-import-status", Static)
+            status.update(self._notice)
+            if refused:
+                status.add_class("refused")
+            else:
+                status.remove_class("refused")
+        except Exception:
+            pass
         self._refresh()
 
     # --- mapping --------------------------------------------------------
@@ -351,7 +371,10 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
                 return
         armed = bool(getattr(self.gate, "armed", False))
         self._refresh()
-        self._say("write gate armed" if armed else "write gate locked")
+        self._say(
+            "write gate armed" if armed else "write gate locked",
+            refused=not armed,
+        )
 
     def action_confirm(self) -> None:
         if not self._assignments:
@@ -359,7 +382,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             return
         gate = self.gate
         if gate is None or not getattr(gate, "armed", False):
-            self._say("write gate is locked; press w to arm it")
+            self._say("write gate is locked; press w to arm it", refused=True)
             return
         self.dismiss(self.assignments)
 

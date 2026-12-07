@@ -53,6 +53,7 @@ A26c closes the run with the full gate and review ledger.
 | A28 Wave RAM window | done | orchestrator | uncommitted | `W` opens read-only `SampleRamScreen`: live 64-slot `0040SA` map (Org/Low/High/Pitch/Loop/Vol), one-per-tick SDS probes for frames/rate/bits/seconds, optional `.G01`/SY85WVALL worksheet via the file picker (wave names/From/To, labelled worksheet-only), summary with mapped/SDS/total time/bulk-protect and the `0040WV`/names limitation; no writes, MIDI stays on the UI thread; 8 tests |
 | A29 Import preview table | done | orchestrator | uncommitted | import preview no longer inherits the editor's `Parameter/Value` table; dedicated `#import-preview-table` shows `#`, source `bank:slot`, name, kind, target choice and action, with container/count/kinds/banks summary and fmt/mt/mn/bytes detail; `EditorScreen.on_mount` stands down when a subclass owns its layout; tests updated; the one-off preview is superseded in the live flow by A30 |
 | A30 Sibling import flow | done | orchestrator | uncommitted | `I` now runs file → source bank → Import chooser (`Whole bank` / `Append to free slots` / `Single / multiple programs`); whole/append feed `Planner.plan_bank`/`plan_append` and the existing confirmation/write path; single/multiple opens `ImportSingleScreen` (`#`, name, target, state; space, typed digits + enter, A/U, w, ctrl+s, l preview, esc); `INIT*` slots count as free for append; non-G01 whole/append plans all records; old one-off preview removed from the flow; import tests updated |
+| A31 Import gate retention and alarm styling | done | orchestrator | uncommitted | new `ImportPlanScreen` holds a resolved plan, shows every step and a red `locked` gate line, lets `w` arm the shared gate, and `ctrl+s` refuses in place (red status) instead of dismissing the plan; single-mapping gate refuses red in place; main `#status.refused` is a red alarm bar; tests cover both locked paths and the alarm class |
 
 ## Model ledger
 
@@ -89,6 +90,7 @@ A26c closes the run with the full gate and review ledger.
 | A28 | orchestrator | done |
 | A29 | orchestrator | done |
 | A30 | orchestrator | done |
+| A31 | orchestrator | done |
 
 ## Known constraints
 
