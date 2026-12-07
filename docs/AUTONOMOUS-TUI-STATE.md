@@ -77,6 +77,7 @@ A26c closes the run with the full gate and review ledger.
 | A52 Library dependency-aware import | done | orchestrator | uncommitted | library performance/multi imports now build a provenance index from `source_label`/`source_slot`, interpret G01-sourced pointers with the SY85 encoding, pull the referenced rows in as hidden `SourceRecord` dependencies recursively, and let the existing planner allocate/reuse slots, order dependencies and rewrite pointers. Ambiguity is same-source-path then newest; missing references keep the planner warning and add a confirmation before the plan. The flat `i` send warns for G01 pointers and for missing internal references. `docs/IMPORT-DEPENDENCIES.md` is now the implemented contract; tests cover cross-bank G01 pull-in, pointer rewriting, the confirmation and the flat-send warning. |
 | A53 Selective import: non-ROM voice count column | done | orchestrator | uncommitted | performance rows in the mapping table show `non-ROM`, the number of active layers addressing an internal (`int…`/`voice…`) or card voice bank; preset `pre…` layers are ROM and are not counted, non-performance rows show `-`. The count comes from `bundle.performance_references` using the row's source profile. Tests cover a performance with one RAM and one ROM layer and a voice row. |
 | A54 Selective performance pre-listen | done | orchestrator | uncommitted | the mapping table's `l` now resolves the performance's non-ROM dependencies with the planner, writes them to free or digest-identical target voice slots, rewrites the pointers in memory, loads the performance edit buffer with read-back verification and auditions it, then undoes the temporary voice writes. `L` is the overwrite option: when strict allocation has no free slot it borrows a writable slot (INIT first, then highest), writes, auditions and restores through the session undo log. Both require `w`; the status reports writes restored and slots borrowed. Tests cover strict failure, strict free-slot use and overwrite restore. |
+| A55 Sample-RAM import analysis and plan | report only | orchestrator | uncommitted | `docs/SAMPLE-IMPORT-PLAN.md` answers the three cases: record banks are dependency-aware; samples are a separate SDS domain with CLI automation but no TUI/one-transaction import; a whole `.G01` including samples is not automated because WVALL PCM extraction is missing and waveform names/Enable/From/To are panel-only (`0040WV` ignored, no target readback). A single voice names a waveform, not samples; a performance needs a third voice→waveform→sample level. The plan covers inventory/manifest, WVALL→SDS extraction, a sample dependency planner, two-phase execution with sample backup/verification, UI and hardware tests; no code implemented. |
 
 ## Model ledger
 
@@ -137,6 +138,7 @@ A26c closes the run with the full gate and review ledger.
 | A52 | orchestrator | done |
 | A53 | orchestrator | done |
 | A54 | orchestrator | done |
+| A55 | orchestrator | report only |
 ## Known constraints
 
 - No hardware writes in this run; read-only smoke only.
