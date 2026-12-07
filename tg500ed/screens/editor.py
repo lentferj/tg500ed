@@ -37,6 +37,7 @@ from typing import Any, ClassVar
 
 from textual.app import ComposeResult
 from textual.binding import Binding
+from textual.containers import Vertical
 from textual.coordinate import Coordinate
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
@@ -411,7 +412,13 @@ class EditorScreen(ModalScreen[None]):
         yield Legend(hints, cap=10)
 
     def on_mount(self) -> None:
-        table = self.query_one("#editor-table", DataTable)
+        try:
+            table = self.query_one("#editor-table", DataTable)
+        except Exception:
+            # A subclass with its own layout (the import preview) owns its
+            # table and columns; Textual calls both MRO handlers, so the
+            # generic one must stand down rather than query a missing node.
+            return
         try:
             table.add_column("Parameter")
             table.add_column("Value")
@@ -501,19 +508,40 @@ class EditorScreen(ModalScreen[None]):
 
 
 class ImportPreviewScreen(EditorScreen):
-    """Import preview with one extra action: write the parsed records.
+    """Import preview: the source records and the target hand-off.
 
-    The screen only invokes the app's callback.  The callback owns the target
-    prompt, the armed ``SessionGate``, the safety backup, the shared
-    ``WriteSession`` read-back and the undo inverse, so no protocol or write
-    logic lives in a screen.
+    This is deliberately not the generic editor table.  An import carries a
+    list of source records -- one per voice/performance/etc. -- and the useful
+    facts are the source slot/bank, the name, the kind and the target choice.
+    The app still owns the target prompt, the armed ``SessionGate``, the
+    safety backup, the shared ``WriteSession`` read-back and the undo inverse;
+    this screen only presents the source and calls the app's callback.
     """
 
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
-        *EditorScreen.BINDINGS,
+        Binding("escape", "close", "Close", show=True),
+        Binding("q", "close", "Close", show=True),
+        Binding("backspace", "close", "Back", show=True),
         Binding("w", "arm_write", "Arm write", show=True),
-        Binding("i", "write_import", "Write import", show=True),
+        Binding("i", "write_import", "Map / write", show=True),
     ]
+
+    CSS = """
+    ImportPreviewScreen { align: center middle; }
+    #import-preview {
+        width: 100; height: 85%; max-height: 92%;
+        padding: 1 2; border: round $panel;
+    }
+    #import-preview-title { height: auto; text-style: bold; }
+    #import-preview-summary {
+        height: auto; color: $text-muted; padding: 0 0 1 0;
+    }
+    #import-preview-table { height: 1fr; }
+    #import-preview-detail {
+        height: 3; padding: 0 1; border-top: solid $panel;
+    }
+    #import-preview-status { height: auto; color: $warning; }
+    """
 
     def __init__(
         self,
@@ -525,15 +553,164 @@ class ImportPreviewScreen(EditorScreen):
         super().__init__(screen, **kwargs)
         self._on_write = on_write
 
+    # --- layout ---------------------------------------------------------
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="import-preview"):
+            yield Static(self.title_text, id="import-preview-title")
+            yield Static("", id="import-preview-summary", markup=False)
+            yield DataTable(
+                id="import-preview-table",
+                cursor_type="row",
+                zebra_stripes=True,
+            )
+            yield Static("", id="import-preview-detail", markup=False)
+            yield Static("", id="import-preview-status", markup=False)
+            yield Legend(
+                ("↑↓ move", "i map/write", "w arm", "esc close"),
+                cap=10,
+            )
+
+    def on_mount(self) -> None:
+        table = self.query_one("#import-preview-table", DataTable)
+        for column in ("#", "Source", "Name", "Kind", "Target", "Action"):
+            table.add_column(column)
+        self._fill_preview()
+        try:
+            table.focus()
+        except Exception:
+            pass
+
+    # --- data -----------------------------------------------------------
+
+    def _records(self) -> list[Any]:
+        sd = self.screen_data
+        if sd is None:
+            return []
+        try:
+            return list(getattr(sd, "records", ()) or ())
+        except Exception:
+            return []
+
+    def _source(self) -> Any:
+        return getattr(self.screen_data, "source", None)
+
+    def _source_slot(self, record: Any, index: int) -> str:
+        bank = getattr(record, "source_bank", None)
+        number = getattr(record, "mn", None)
+        if bank:
+            if isinstance(number, int):
+                return f"{bank}:{number:03d}"
+            return str(bank)
+        slot = getattr(record, "index", index)
+        return f"{slot:03d}" if isinstance(slot, int) else str(slot)
+
+    def _summary_text(self) -> str:
+        source = self._source()
+        sd = self.screen_data
+        path = (
+            getattr(source, "path", None)
+            or getattr(sd, "file", None)
+            or getattr(sd, "path", None)
+            or "(no path)"
+        )
+        container = getattr(source, "container", "?")
+        records = self._records()
+        parts = [str(path), str(container), f"{len(records)} record(s)"]
+        try:
+            kinds = getattr(source, "kinds", None)
+            if callable(kinds):
+                kinds = kinds()
+            if kinds:
+                parts.append("kinds: " + ", ".join(str(kind) for kind in kinds))
+        except Exception:
+            pass
+        banks = sorted(
+            {
+                str(record.source_bank)
+                for record in records
+                if getattr(record, "source_bank", None)
+            }
+        )
+        if banks:
+            parts.append("source banks: " + ", ".join(banks))
+        return " · ".join(parts)
+
+    def _fill_preview(self) -> None:
+        try:
+            table = self.query_one("#import-preview-table", DataTable)
+        except Exception:
+            return
+        table.clear()
+        records = self._records()
+        source = self._source()
+        is_g01 = str(getattr(source, "container", "")) == "g01"
+        for index, record in enumerate(records):
+            table.add_row(
+                str(index),
+                self._source_slot(record, index),
+                str(getattr(record, "name", record)),
+                str(getattr(record, "kind", "")),
+                "choose with i",
+                "bank?" if is_g01 else "ready",
+            )
+        try:
+            self.query_one("#import-preview-summary", Static).update(
+                self._summary_text()
+            )
+        except Exception:
+            pass
+        if not records:
+            self._say("no records in this file")
+        else:
+            self._show_detail(0)
+        if is_g01:
+            self._say("G01: press i to choose a source bank, then the target")
+        else:
+            self._say("press i to choose the target bank/slot; w arms the gate")
+
+    def _show_detail(self, index: int) -> None:
+        records = self._records()
+        if not (0 <= index < len(records)):
+            return
+        record = records[index]
+        raw = getattr(record, "raw", b"") or b""
+        fmt = getattr(record, "fmt", "") or "?"
+        mt = getattr(record, "mt", None)
+        mn = getattr(record, "mn", None)
+        text = (
+            f"{self._source_slot(record, index)}  {getattr(record, 'name', record)!r}"
+            f"  {getattr(record, 'kind', '?')}  fmt {fmt}"
+            f"  mt {mt if mt is not None else '-'}  mn {mn if mn is not None else '-'}"
+            f"  {len(raw)} byte(s)"
+        )
+        try:
+            self.query_one("#import-preview-detail", Static).update(text)
+        except Exception:
+            pass
+
+    def _say(self, text: str) -> None:
+        try:
+            self.query_one("#import-preview-status", Static).update(str(text))
+        except Exception:
+            pass
+
+    # --- events / actions ----------------------------------------------
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.data_table.id == "import-preview-table":
+            self._show_detail(event.cursor_row)
+
     def action_arm_write(self) -> None:
         """``w``: arm the app's shared gate without leaving the preview."""
         action = getattr(self.app, "action_arm_write", None)
         if callable(action):
             action()
+        self._say("write gate armed" if self.armed else "write gate locked")
 
     def action_write_import(self) -> None:
         if self._on_write is None:
-            self._page_status("import: no write path")
+            self._say("import: no write path")
             return
         self._on_write()
 

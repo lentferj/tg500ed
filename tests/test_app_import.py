@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from textual.widgets import Static
+from textual.widgets import DataTable, Static
 
 from tg500ed.app import EditorScreen, Tg500edApp
 from tg500ed.demo import DemoDevice
@@ -77,6 +77,13 @@ async def test_import_preview_records(tmp_path) -> None:
         assert sd.records
         status = str(app.query_one("#status", Static).content)
         assert "record" in status.lower() or "import" in status.lower()
+        # The preview is a source-record table, not the generic editor's
+        # "Parameter / Value" page.
+        table = app.screen.query_one("#import-preview-table", DataTable)
+        assert table.row_count == 1
+        assert table.get_row_at(0)[2] == "Gamma"
+        assert table.get_row_at(0)[3] == "voice"
+        assert table.get_row_at(0)[4] == "choose with i"
 
 
 @pytest.mark.asyncio
