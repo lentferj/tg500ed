@@ -172,6 +172,21 @@ Confirmed on hardware:
 
 ### 4.3 `0040WV` waveform bulk — ignored by the TG500
 
+**Service-manual scope (2026-12-07).** The manual's "SY99" compatibility
+phrase refers to the **SY99 Sample Bulk Dump**, not the SY99 waveform bulk.
+Section 5, *Sample Dump*, says the TG500 uses the Sample Dump Standard and
+the **SY99 Sample Bulk Dump**, that both can be received, and that both are
+transmitted successively when `Sample Dump` is executed. The MIDI message
+list names only:
+
+- `F0 43 0n 7A Sample bulk (SY99) (LM  0040SA)`;
+- Sample Dump Standard (`F0 7E cc 01` header, `02` data packet, `03` request).
+
+It does **not** list a waveform bulk. The manual's caveat that sample numbers
+above `$1f` are handled as `$1f` applies to those sample formats; on hardware,
+`0040SA` addressed samples 32 and 47 independently, so the caveat does not
+block existing higher-numbered samples.
+
 The SY99 Table 9-1 payload is the eight-byte waveform name plus `WVFROM` and
 `WVTO`. The SY85 OS ROM contains the format name and a dispatcher, so an
 undocumented waveform bulk exists on the SY85.

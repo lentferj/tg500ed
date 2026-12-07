@@ -415,7 +415,9 @@ cross-reference for the TG500 IC114 dump once it is available.
 - Waveform enable/name and From/To remain panel-only on **both v1.10 and
   v1.20**: neither answers a `0040WV` dump, and the v1.20 image contains the
   format name and a success message but no verified receive path. The
-  per-sample key range, volume, pitch and loop are writable with `0040SA`
+  Service Manual's "SY99" compatibility is the **SY99 Sample Bulk Dump**
+  (`0040SA`); its message list has no waveform bulk. The per-sample key
+  range, volume, pitch and loop are writable with `0040SA`
   (`g01-keymap-send`).
 - There is **no single-sample delete**; the only erase is Wave Initialize
   (all memory, or the specified type/sample if the panel offers it).
