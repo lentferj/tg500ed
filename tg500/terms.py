@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from vinsynlib.terms import Terminology, register
 
-__all__ = ["TERMS", "TERMS_DICT"]
+__all__ = ["TERMS", "TERMS_DICT", "plural_for_kind"]
 
 #: A small vocabulary table: singular, plural, short label.
 TERMS_DICT: dict[str, dict[str, str]] = {
@@ -72,3 +72,17 @@ TERMS = Terminology(
 )
 
 register(TERMS)
+
+
+def plural_for_kind(kind: str) -> str:
+    """The Yamaha plural for a record kind: voice -> voices.
+
+    The TG500 calls its rhythm record a ``drum kit``; the bank profile and
+    the bulk records call the kind ``drum``.  Both resolve here, so a screen
+    never shows a generic "programs" where the manual says voices,
+    performances, multis, drum kits or setups.  An unknown kind falls back
+    to the neutral plural.
+    """
+    key = "drum kit" if kind in {"drum", "drum kit"} else str(kind)
+    entry = TERMS_DICT.get(key)
+    return entry["plural"] if entry else "records"

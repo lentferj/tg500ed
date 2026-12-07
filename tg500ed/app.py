@@ -65,6 +65,7 @@ from tg500ed.screens.file_picker import FilePickerScreen, start_folder
 from tg500ed.screens.help import help_table
 from tg500ed.screens.remote import RemoteScreen
 from tg500ed.screens.undo import UndoScreen
+from tg500ed.terms import plural_for_kind
 from tg500ed.ui.legend import BrowserLegend, Legend
 from tg500ed.ui.status import status_class
 from vinsynlib.favorites import Favorites
@@ -4232,14 +4233,25 @@ class Tg500edApp(App):
             return
         self._choose_import_mode()
 
+    def _import_kind_noun(self) -> str:
+        """The Yamaha plural for the source records being imported."""
+        kinds = {
+            str(getattr(record, "kind", "") or "") for record in self._import_records()
+        }
+        kinds.discard("")
+        if len(kinds) == 1:
+            return plural_for_kind(next(iter(kinds)))
+        return "records"
+
     def _choose_import_mode(self) -> None:
+        noun = self._import_kind_noun()
         self.push_screen(
             ChoiceScreen(
                 "Import",
                 [
                     "Whole bank",
                     "Append to free slots",
-                    "Single / multiple programs",
+                    f"Single / multiple {noun}",
                 ],
                 0,
             ),
@@ -4290,7 +4302,7 @@ class Tg500edApp(App):
                 "Target bank",
                 [
                     f"{bank.label} ({bank.key}) "
-                    f"{bank.first:03d}-{bank.first + bank.count - 1:03d}"
+                    f"{bank.first:02d}-{bank.first + bank.count - 1:02d}"
                     for bank in options
                 ],
                 0,
@@ -4345,6 +4357,7 @@ class Tg500edApp(App):
             on_preview=self._preview_import_record,
             protect_check=self._bulk_protect_on,
             on_protect_off=self._bulk_protect_off,
+            title=f"Import single / multiple {self._import_kind_noun()}",
         )
         self.push_screen(screen, self._single_mapping_done)
 
@@ -4497,7 +4510,7 @@ class Tg500edApp(App):
         if self._import_source_bank is None or slot not in self._g01_source_slots(
             self._import_source_bank
         ):
-            self._set_status(f"source slot {slot:03d} is not in that bank")
+            self._set_status(f"source slot {slot:02d} is not in that bank")
             return
         self._import_source_slot = slot
         self._prompt_import_write()
@@ -4527,7 +4540,7 @@ class Tg500edApp(App):
             self._set_status("import: no records to write")
             return
         mapping = [
-            f"{getattr(record, 'name', '?')} -> {target.label} {slot + i:03d}"
+            f"{getattr(record, 'name', '?')} -> {target.label} {slot + i:02d}"
             for i, record in enumerate(records)
         ]
         preview = "\n".join(mapping[:8])
@@ -4819,7 +4832,7 @@ class Tg500edApp(App):
             try:
                 back = session.write(
                     record,
-                    action=f"import {bank.label} {step.target.slot:03d}",
+                    action=f"import {bank.label} {step.target.slot:02d}",
                 )
             except Exception as exc:
                 self._set_status(f"import: write failed: {self._write_failure(exc)}")
@@ -5050,7 +5063,7 @@ class Tg500edApp(App):
                 self._set_status(f"importing {position}/{total}: {source_name}")
             try:
                 back = session.write(
-                    record, action=f"import {target.label} {new_slot:03d}"
+                    record, action=f"import {target.label} {new_slot:02d}"
                 )
             except Exception as exc:
                 self._set_status(f"import: write failed: {self._write_failure(exc)}")

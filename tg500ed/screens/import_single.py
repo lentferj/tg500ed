@@ -96,7 +96,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         source_label: str = "",
         gate: Any = None,
         on_preview: Any = None,
-        title: str = "Import single / multiple programs",
+        title: str = "Import single / multiple records",
         protect_check: Callable[[], bool] | None = None,
         on_protect_off: Callable[[], bool] | None = None,
     ) -> None:
@@ -241,10 +241,10 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         table.clear()
         for index, record in enumerate(self._records):
             assigned = self._assignments.get(index)
-            target = "---" if assigned is None else f"{assigned:03d}"
+            target = "---" if assigned is None else f"{assigned:02d}"
             state = "-" if assigned is None else self._slot_text(assigned)
             table.add_row(
-                f"{_record_number(record):03d}",
+                f"{_record_number(record):02d}",
                 str(getattr(record, "name", record)),
                 target,
                 state,
@@ -263,8 +263,8 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         try:
             self.query_one("#single-import-source", Static).update(
                 f"Source: {self._source_label}  ·  destination: "
-                f"{self._bank_label} {self._first:03d}-"
-                f"{self._first + self._count - 1:03d}"
+                f"{self._bank_label} {self._first:02d}-"
+                f"{self._first + self._count - 1:02d}"
             )
             gate_widget = self.query_one("#single-import-gate", Static)
             gate_widget.update(f"Write gate: {gate}{suffix} · BulkPr: {protect}")
@@ -300,7 +300,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         index, record = current
         if not (self._first <= slot < self._first + self._count):
             self._say(
-                f"target must be {self._first:03d}-{self._first + self._count - 1:03d}"
+                f"target must be {self._first:02d}-{self._first + self._count - 1:02d}"
             )
             return
         owner = next(
@@ -308,14 +308,14 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             None,
         )
         if owner is not None and owner != index:
-            self._say(f"slot {slot:03d} is already assigned to another record")
+            self._say(f"slot {slot:02d} is already assigned to another record")
             return
         self._assignments[index] = slot
         self._entry = ""
         self._entry_index = None
         self._fill()
         self._say(
-            f"{getattr(record, 'name', record)} -> {slot:03d} ({self._slot_text(slot)})"
+            f"{getattr(record, 'name', record)} -> {slot:02d} ({self._slot_text(slot)})"
         )
 
     def _unassign(self) -> None:

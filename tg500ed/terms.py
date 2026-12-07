@@ -17,6 +17,6 @@
 
 from __future__ import annotations
 
-from tg500.terms import TERMS, TERMS_DICT
+from tg500.terms import TERMS, TERMS_DICT, plural_for_kind
 
-__all__ = ["TERMS", "TERMS_DICT"]
+__all__ = ["TERMS", "TERMS_DICT", "plural_for_kind"]

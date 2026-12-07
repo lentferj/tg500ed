@@ -58,21 +58,27 @@ async def test_import_single_mapping_assigns_a_target(tmp_path) -> None:
         app._import_path_chosen(str(path))
         await pilot.pause()
         assert isinstance(app.screen, ChoiceScreen)
-        # Import mode: Whole bank, Append, Single / multiple.
-        await pilot.press("down", "down", "enter")
+        # Import mode: Whole bank, Append, Single / multiple voices.
+        await pilot.press("down", "down")
+        await pilot.pause()
+        assert app.screen._choices[2] == "Single / multiple voices"
+        await pilot.press("enter")
         await pilot.pause()
         assert isinstance(app.screen, ChoiceScreen)  # target bank
         assert app.screen._title == "Target bank"
+        assert "00-62" in app.screen._choices[0]
         await pilot.press("enter")
         await pilot.pause()
         assert isinstance(app.screen, ImportSingleScreen)
+        assert app.screen._title == "Import single / multiple voices"
         table = app.screen.query_one("#single-import-table", DataTable)
         assert table.row_count == 1
         assert table.get_row_at(0)[1] == "Gamma"
         assert table.get_row_at(0)[2] == "---"
         await pilot.press("space")
         await pilot.pause()
-        assert table.get_row_at(0)[2] != "---"
+        target = str(table.get_row_at(0)[2])
+        assert target.isdigit() and len(target) == 2
 
 
 @pytest.mark.asyncio

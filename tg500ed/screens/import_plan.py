@@ -130,7 +130,7 @@ class ImportPlanScreen(ModalScreen[Any | None]):
                 str(getattr(step, "kind", "")),
                 str(getattr(step, "source_name", "") or "-"),
                 f"{getattr(step.target, 'bank', '?')} "
-                f"{getattr(step.target, 'slot', 0):03d}",
+                f"{getattr(step.target, 'slot', 0):02d}",
                 "selected" if getattr(step, "root", False) else "dependency",
             )
         roots = sum(1 for step in steps if getattr(step, "root", False))

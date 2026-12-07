@@ -109,7 +109,7 @@ class ImportProgressScreen(ModalScreen[None]):
             self.dismiss(None)
 
     def _show(self) -> None:
-        slot = "" if self.current_slot is None else f"{self.current_slot:03d} "
+        slot = "" if self.current_slot is None else f"{self.current_slot:02d} "
         try:
             self.query_one("#import-progress-title", Static).update(
                 f"{self._verb} {self.done}/{self.total}"
