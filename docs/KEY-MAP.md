@@ -78,7 +78,9 @@ its `.syx` files manually.
 Inside the editor / import preview, `[` and `]` step editor pages (voice osc/pitch/LFO/…,
 performance layer, multi part, drum key) and `Esc`/`q` close. Other pushed
 screens use their own bindings (`RemoteScreen`, `DedupeModal`, `BackupModal`,
-library). The import preview adds `i` to map and write the parsed records; a running
+library). The import preview adds `i` to map and write the parsed records;
+`Esc`/`q` in the import flow steps back one screen (mapping → target bank →
+mode → source bank/file picker) without redoing the earlier choices; a running
 import reports `n/m` progress and `Esc` stops it between records (writes
 already sent stay undoable).
 

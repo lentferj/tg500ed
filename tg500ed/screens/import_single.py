@@ -101,6 +101,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         title: str = "Import single / multiple records",
         protect_check: Callable[[], bool] | None = None,
         on_protect_off: Callable[[], bool] | None = None,
+        initial_assignments: dict[int, int] | None = None,
     ) -> None:
         super().__init__()
         self._records = list(records)
@@ -117,6 +118,16 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         self._on_protect_off = on_protect_off
         self._protect = False
         self._assignments: dict[int, int] = {}
+        for key, value in (initial_assignments or {}).items():
+            try:
+                index = int(key)
+                slot = int(value)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= index < len(self._records) and self._first <= slot < (
+                self._first + self._count
+            ):
+                self._assignments[index] = slot
         self._entry = ""
         self._entry_index: int | None = None
         self._notice = ""

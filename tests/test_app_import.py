@@ -84,6 +84,67 @@ async def test_import_single_mapping_assigns_a_target(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_import_escape_steps_back_one_screen(tmp_path) -> None:
+    from tg500 import dumps
+    from tg500ed.screens.file_picker import FilePickerScreen
+
+    data = bytearray(206)
+    data[dumps.NAME_SLICE] = dumps.encode_name("Gamma")
+    path = tmp_path / "rec.bin"
+    path.write_bytes(bytes(data))
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_path_chosen(str(path))
+        await pilot.pause()
+        await pilot.press("down", "down", "enter")  # single
+        await pilot.pause()
+        await pilot.press("enter")  # first target bank
+        await pilot.pause()
+        assert isinstance(app.screen, ImportSingleScreen)
+        # Esc goes back to the target bank, with the same bank selected.
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ChoiceScreen)
+        assert app.screen._title == "Target bank"
+        assert app.screen._current == 0
+        # Again: back to the mode chooser, with single still selected.
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ChoiceScreen)
+        assert app.screen._title == "Import"
+        assert app.screen._current == 2
+        # Again: back to the file picker.
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, FilePickerScreen)
+
+
+@pytest.mark.asyncio
+async def test_cancelling_the_plan_reopens_the_same_map(tmp_path) -> None:
+    from tg500 import dumps
+    from tg500.importer import read_import
+
+    data = bytearray(206)
+    data[dumps.NAME_SLICE] = dumps.encode_name("Gamma")
+    path = tmp_path / "rec.bin"
+    path.write_bytes(bytes(data))
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        source = read_import(str(path))
+        app._import_source = source
+        app._import_source_bank = ""
+        app._import_target_bank = "int1-voices"
+        app._import_mode = "single"
+        app._single_mapping_result = [(source.records[0], 3)]
+        app._import_plan_selected(None)
+        await pilot.pause()
+        assert isinstance(app.screen, ImportSingleScreen)
+        assert app.screen._assignments == {0: 3}
+
+
+@pytest.mark.asyncio
 async def test_refused_status_has_the_alarm_class() -> None:
     app = Tg500edApp(device=DemoDevice(), demo=True)
     async with app.run_test() as pilot:

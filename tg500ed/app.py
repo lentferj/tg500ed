@@ -73,7 +73,6 @@ from vinsynlib.midi import bidirectional_ports
 from vinsynlib.ui.confirm import ConfirmScreen
 from vinsynlib.ui.modals import (
     CategoryScreen,
-    ChoiceScreen,
     RatingFilter,
     RatingFilterScreen,
     SearchScreen,
@@ -682,6 +681,9 @@ class Tg500edApp(App):
         self._import_mode: str | None = None
         self._import_source_slot: int | None = None
         self._import_plan: Any = None
+        #: The explicit map the single/multiple screen returned, kept so a
+        #: cancelled plan can reopen the same assignments.
+        self._single_mapping_result: list[tuple[Any, int]] | None = None
         #: The destination snapshot the worker just read; the UI thread uses
         #: its names to refresh the browser before the plan screen opens.
         self._plan_destination: Any = None
@@ -4196,6 +4198,7 @@ class Tg500edApp(App):
         self._import_source_slot = None
         self._import_plan = None
         self._import_target_bank = None
+        self._single_mapping_result = None
         records = list(getattr(source, "records", ()) or ())
         if not records:
             self._set_status(f"import: {path} holds no records")
@@ -4203,27 +4206,9 @@ class Tg500edApp(App):
         self._import_source_bank_options = []
         if getattr(source, "container", "") == "g01":
             available = self._g01_source_banks(source)
-            records_by_bank = {
-                key: sum(
-                    1
-                    for record in records
-                    if getattr(record, "source_bank", None) == key
-                )
-                for key in available
-            }
             if len(available) > 1:
                 self._import_source_bank_options = list(available)
-                self.push_screen(
-                    ChoiceScreen(
-                        "Source bank",
-                        [
-                            f"{key} — {records_by_bank[key]} record(s)"
-                            for key in available
-                        ],
-                        0,
-                    ),
-                    self._import_source_bank_chosen,
-                )  # type: ignore[arg-type]
+                self._choose_import_source_bank()
                 self._set_status(
                     f"G01 import: {len(records)} record(s) in "
                     f"{len(available)} banks; choose a source bank"
@@ -4234,14 +4219,42 @@ class Tg500edApp(App):
             self._import_source_bank = ""
         self._choose_import_mode()
 
+    def _choose_import_source_bank(self) -> None:
+        """Ask which source bank inside a multi-bank container to import."""
+        from tg500ed.screens.import_choice import ImportChoiceScreen
+
+        options = list(self._import_source_bank_options)
+        if not options:
+            self._open_import_picker()
+            return
+        records = list(getattr(self._import_source, "records", ()) or ())
+        counts = {
+            key: sum(
+                1 for record in records if getattr(record, "source_bank", None) == key
+            )
+            for key in options
+        }
+        current = 0
+        if self._import_source_bank in options:
+            current = options.index(self._import_source_bank)
+        self.push_screen(
+            ImportChoiceScreen(
+                "Source bank",
+                [f"{key} — {counts[key]} record(s)" for key in options],
+                current,
+            ),
+            self._import_source_bank_chosen,
+        )  # type: ignore[arg-type]
+
     def _import_source_bank_chosen(self, index: int | None) -> None:
         if index is None:
-            self._set_status("import cancelled: no source bank")
+            self._open_import_picker()
             return
         try:
             self._import_source_bank = self._import_source_bank_options[index]
         except (IndexError, TypeError):
             return
+        self._single_mapping_result = None
         self._choose_import_mode()
 
     def _import_kind_noun(self) -> str:
@@ -4255,28 +4268,38 @@ class Tg500edApp(App):
         return "records"
 
     def _choose_import_mode(self) -> None:
+        from tg500ed.screens.import_choice import ImportChoiceScreen
+
+        modes = ("whole", "append", "single")
+        current = modes.index(self._import_mode) if self._import_mode in modes else 0
         noun = self._import_kind_noun()
         self.push_screen(
-            ChoiceScreen(
+            ImportChoiceScreen(
                 "Import",
                 [
                     "Whole bank",
                     "Append to free slots",
                     f"Single / multiple {noun}",
                 ],
-                0,
+                current,
             ),
             self._import_mode_chosen,
         )  # type: ignore[arg-type]
 
     def _import_mode_chosen(self, index: int | None) -> None:
         if index is None:
-            self._set_status("import cancelled: no mode")
+            # Back one step: the source-bank chooser was shown only for a
+            # multi-bank container; otherwise the file picker is behind us.
+            if self._import_source_bank_options:
+                self._choose_import_source_bank()
+            else:
+                self._open_import_picker()
             return
         modes = ("whole", "append", "single")
         if not 0 <= index < len(modes):
             return
         self._import_mode = modes[index]
+        self._single_mapping_result = None
         self._choose_import_target_bank()
 
     def _import_records(self) -> list[Any]:
@@ -4308,22 +4331,29 @@ class Tg500edApp(App):
             wanted = ", ".join(sorted(kind for kind in kinds if kind)) or "record"
             self._set_status(f"import: no writable bank for {wanted} records")
             return
+        from tg500ed.screens.import_choice import ImportChoiceScreen
+
+        current = 0
+        for position, bank in enumerate(options):
+            if bank.key == self._import_target_bank:
+                current = position
+                break
         self.push_screen(
-            ChoiceScreen(
+            ImportChoiceScreen(
                 "Target bank",
                 [
                     f"{bank.label} ({bank.key}) "
                     f"{bank.first:02d}-{bank.first + bank.count - 1:02d}"
                     for bank in options
                 ],
-                0,
+                current,
             ),
             self._import_target_bank_chosen,
         )  # type: ignore[arg-type]
 
     def _import_target_bank_chosen(self, index: int | None) -> None:
         if index is None:
-            self._set_status("import cancelled: no target bank")
+            self._choose_import_mode()
             return
         try:
             target = self._import_target_options[index]
@@ -4336,7 +4366,9 @@ class Tg500edApp(App):
         # Whole bank / append: the existing planner and confirmation path.
         self._start_g01_plan(target.key, target.first)
 
-    def _open_import_single(self, target: Any) -> None:
+    def _open_import_single(
+        self, target: Any, assignments: dict[int, int] | None = None
+    ) -> None:
         records = self._import_records()
         if not records:
             self._set_status("import: no source records to map")
@@ -4369,6 +4401,7 @@ class Tg500edApp(App):
             protect_check=self._bulk_protect_on,
             on_protect_off=self._bulk_protect_off,
             title=f"Import single / multiple {self._import_kind_noun()}",
+            initial_assignments=assignments,
         )
         self.push_screen(screen, self._single_mapping_done)
 
@@ -4384,11 +4417,12 @@ class Tg500edApp(App):
 
     def _single_mapping_done(self, result: list[tuple[Any, int]] | None) -> None:
         if not result:
-            self._set_status("import cancelled: nothing assigned")
+            self._choose_import_target_bank()
             return
         if self._import_running:
             self._set_status("import already running; press Esc to stop it")
             return
+        self._single_mapping_result = list(result)
         self._import_running = True
         self._push_planning("Resolving the selected map ...")
         self._set_status("import: resolving the selected map ...")
@@ -4738,10 +4772,35 @@ class Tg500edApp(App):
         )
 
     def _import_plan_selected(self, plan: Any) -> None:
-        if plan is None:
-            self._set_status("import cancelled")
+        if plan is not None:
+            self._start_import_plan(True, plan)
             return
-        self._start_import_plan(True, plan)
+        # Esc/q on the plan goes back one step, keeping the map or target
+        # the user already chose.
+        if self._import_mode == "single" and self._single_mapping_result:
+            self._reopen_single_mapping()
+        else:
+            self._choose_import_target_bank()
+
+    def _reopen_single_mapping(self) -> None:
+        """Reopen the mapping screen with the assignments already made."""
+        target_key = self._import_target_bank
+        if not target_key:
+            self._choose_import_target_bank()
+            return
+        try:
+            target = banks.bank(self.profile_obj, target_key)
+        except KeyError:
+            self._choose_import_target_bank()
+            return
+        records = self._import_records()
+        assignments: dict[int, int] = {}
+        for record, slot in self._single_mapping_result or ():
+            for index, candidate in enumerate(records):
+                if candidate is record:
+                    assignments[index] = slot
+                    break
+        self._open_import_single(target, assignments)
 
     def _start_import_plan(self, answer: bool | None, plan: Any) -> None:
         if not answer:
