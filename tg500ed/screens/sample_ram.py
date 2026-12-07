@@ -21,6 +21,7 @@ to the unit or opens a port by itself.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -32,6 +33,7 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
 from tg500 import dumps, sds, wvall
+from tg500ed.demo import DemoDevice
 from tg500ed.screens.file_picker import FilePickerScreen
 from tg500ed.ui.legend import Legend
 
@@ -299,9 +301,11 @@ class SampleRamScreen(ModalScreen[None]):
         source_path: str | None = None,
         sds_timeout: float = 0.8,
         read_timeout: float = 0.45,
+        device_provider: Callable[[], Any] | None = None,
     ) -> None:
         super().__init__()
         self._device = device
+        self._device_provider = device_provider
         self._demo = bool(demo)
         self._channel = int(channel)
         self._source_path = source_path
@@ -313,6 +317,7 @@ class SampleRamScreen(ModalScreen[None]):
         self._bulk_protect: bool | None = None
         self._closed = False
         self._sds_timer: Any = None
+        self._wait_timer: Any = None
         self._probe_index = 0
         self._client: sds.SdsClient | None = None
 
@@ -375,6 +380,7 @@ class SampleRamScreen(ModalScreen[None]):
     def on_unmount(self) -> None:
         self._closed = True
         self._stop_probe()
+        self._stop_wait()
 
     # --- live reads -----------------------------------------------------
 
@@ -387,6 +393,45 @@ class SampleRamScreen(ModalScreen[None]):
             except Exception:
                 pass
 
+    def _current_device(self) -> Any:
+        """The bridge to use, asking the application if it connected later."""
+        device = self._device
+        if device is None and self._device_provider is not None:
+            try:
+                device = self._device_provider()
+            except Exception:
+                device = None
+        return device
+
+    @staticmethod
+    def _readable(device: Any) -> bool:
+        return (
+            device is not None
+            and not isinstance(device, DemoDevice)
+            and hasattr(device, "read_bulk_frame")
+        )
+
+    def _stop_wait(self) -> None:
+        timer = self._wait_timer
+        self._wait_timer = None
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:
+                pass
+
+    def _wait_for_device(self) -> None:
+        """Retry until the application's startup connection succeeds."""
+        if self._closed:
+            self._stop_wait()
+            return
+        device = self._current_device()
+        if self._readable(device):
+            self._device = device
+            self._demo = False
+            self._stop_wait()
+            self._start_load()
+
     def _start_load(self) -> None:
         """Read the keymaps, then hand the SDS probes to a UI-thread timer.
 
@@ -396,13 +441,29 @@ class SampleRamScreen(ModalScreen[None]):
         blocking for the whole scan.
         """
         self._stop_probe()
+        self._stop_wait()
         self._rows = []
         self._bulk_protect = None
         self._render_samples()
         self._render_summary()
-        device = self._device
-        if self._demo or device is None or not hasattr(device, "read_bulk_frame"):
-            self._set_status("demo / no device: no sample RAM to read")
+        device = self._current_device()
+        if self._readable(device):
+            self._device = device
+            # A real bridge wins over a stale demo flag: the app may have
+            # started in demo mode and connected after the window opened.
+            self._demo = False
+        elif isinstance(device, DemoDevice):
+            self._set_status("demo device: no sample RAM to read")
+            return
+        elif self._demo:
+            self._set_status("demo mode: no sample RAM to read")
+            return
+        elif device is None:
+            self._set_status("waiting for the device connection ...")
+            self._wait_timer = self.set_interval(0.5, self._wait_for_device)
+            return
+        else:
+            self._set_status(f"device {type(device).__name__} has no sample-map reader")
             return
         self._set_status("reading 0040SA sample keymaps ...")
         try:

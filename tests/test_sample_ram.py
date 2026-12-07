@@ -166,6 +166,26 @@ async def test_demo_window_reads_no_unit() -> None:
 
 
 @pytest.mark.asyncio
+async def test_window_waits_for_a_late_connection() -> None:
+    """W opened before the startup bridge exists must pick it up later."""
+    fake = _FakeDevice()
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as _pilot:
+        screen = SampleRamScreen(
+            device=None,
+            demo=False,
+            device_provider=lambda: fake,
+        )
+        app.push_screen(screen)
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if screen._rows:
+                break
+        assert len(screen._rows) == 64
+        assert screen._rows[0].mapped is True
+
+
+@pytest.mark.asyncio
 async def test_window_renders_a_fake_sample_map() -> None:
     app = Tg500edApp(device=DemoDevice(), demo=True)
     async with app.run_test() as _pilot:

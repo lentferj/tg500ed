@@ -676,6 +676,9 @@ class Tg500edApp(App):
             self.call_from_thread(self._set_status, f"offline: {exc}")
 
     def _show_loaded_banks(self, loaded: list[_Bank], status: str) -> None:
+        # A successful bridge load is the truth: the app is online even if it
+        # was constructed in demo/no-port mode before a scan found the unit.
+        self.demo = False
         cache_bank_names(loaded)
         self.banks = loaded
         self._apply_preset_cache(loaded)
@@ -3606,6 +3609,7 @@ class Tg500edApp(App):
                 device=self.device,
                 demo=self.demo,
                 channel=self.channel,
+                device_provider=lambda: self.device,
             )
         )
 
