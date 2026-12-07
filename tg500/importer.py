@@ -137,6 +137,10 @@ class SourceRecord:
     device: int | None
     source_bank: str | None = None
     source_profile: str | None = None
+    #: The library row's favourite flag, when the source is the sysex
+    #: library. File sources leave it false and the mapping screen's F view
+    #: simply reports that there are no favourites.
+    favourite: bool = False
 
 
 @dataclass(frozen=True)

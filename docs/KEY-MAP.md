@@ -94,12 +94,16 @@ performance layer, multi part, drum key) and `Esc`/`q` close. Other pushed
 screens use their own bindings (`RemoteScreen`, `DedupeModal`, `BackupModal`,
 library). `I` first chooses the source: a file or the sysex library. The library source
 groups its rows by Yamaha kind (voices, performances, …), then both sources use
-the same source-bank → whole/append/single → target-bank → mapping flow. The
-import preview adds `i` to map and write the parsed records;
+the same source-bank → whole/append/single → target-bank → mapping flow. In the
+mapping table `F` cycles the source rows all → favourites → non-favourites
+(library rows carry their favourite flag; a file source reports that it has
+none). The import preview adds `i` to map and write the parsed records;
 `Esc`/`q` in the import flow steps back one screen (mapping → target bank →
-mode → source bank/file picker) without redoing the earlier choices; a running
-import reports `n/m` progress and `Esc` stops it between records (writes
-already sent stay undoable).
+mode → source bank/file picker → File/Sysex source) without redoing the earlier
+choices; a running import reports `n/m` progress and `Esc` stops it between
+records (writes already sent stay undoable). Library performance/multi imports
+do not yet copy or rewrite their referenced voices; see
+`docs/IMPORT-DEPENDENCIES.md` for the limitation and the planned fix.
 
 Stored-record editors (voice, performance, multi, drum, setup) are editable
 when the slot is a writable internal record: `+`/`-` change the focused

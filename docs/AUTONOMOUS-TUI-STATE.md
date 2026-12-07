@@ -71,6 +71,9 @@ A26c closes the run with the full gate and review ledger.
 | A46 Sysex library legend and empty-state hint | done | orchestrator | uncommitted | the shared `LibraryScreen` has the bindings but no legend (the app adds no native Footer) and an empty store only said 'no records'; `Tg500LibraryScreen` adds a full-width `BrowserLegend` (`I import`, `c capture`, `i send`, `l preview`, `a/p auto`, `v view`, `s sort`, `/ search`, `f/*/t/n/V`, `w`, `D`, `E`, `esc/q`), an empty title/detail hint naming import and capture, and keeps the dialog at `1fr` so the legend stays visible; tests cover the legend, the empty hint and `l` reaching preview instead of the app's priority pane switch |
 | A47 Library: audible audition, own import folder, targeted send backup | done | orchestrator | uncommitted | the audition held note-on and note-off in the same instant, so `p`/auto-play made no sound; it now holds each note 150 ms with a 20 ms gap and the toggle says it auditions after a verified preview. The library's `I` picker remembers `library.import.folder` instead of moving the main `I` picker's `import.folder` (both persist separately). A library send plans its target slots first and takes a `backup_targets` copy of just those records, not a second whole-unit dump; the legend distinguishes `I file→library` from `i send→unit`. Tests cover the separate folders, the one-record send backup and the library legend. |
 | A48 I also imports from the sysex library | done | orchestrator | uncommitted | `I` now opens an import-source chooser (File / Sysex library); the library choice groups rows by `kind` (voices, performances, drum kits, multis; setup excluded), builds the same `ImportSource` with ordinal source numbers and the TG500 profile, and feeds the existing whole/append/single → target-bank → mapping → plan/write flow. The library's `i` send is unchanged; a cancelled mode chooser reopens the library source, not the file picker. Tests cover the source chooser, a library with voices and performances, the kind grouping, the kind-specific mode label and the mapping row. |
+| A49 Import source chooser is in the back chain | done | orchestrator | uncommitted | canceling the file picker (`q`/`Esc`) returned straight to the browser instead of the File/Sysex source choice; the picker callback now reopens `Import source`, so the chain is file picker → source choice → browser. Tests cover the `q` path from the file picker to the source chooser and then to the browser. |
+| A50 Selective import source rows: F favourite filter | done | orchestrator | uncommitted | `SourceRecord` carries the library row's favourite flag; the mapping table's `F` cycles all → favourites → non-favourites and keeps the map intact, `A` assigns only visible rows, and the source line names the view. File sources carry no favourites and `F` says so. Tests use a library with one favourite and one plain voice row. |
+| A51 Library performance/multi dependency report | report only | orchestrator | uncommitted | `docs/IMPORT-DEPENDENCIES.md` records that file sources resolve dependencies within the source, while library sources group by kind and therefore leave performance/multi pointers alone with a warning; plans a provenance index, dependency pull-in, ambiguity and missing-reference rules, an `i` warning, and the tests, without implementing it. |
 
 ## Model ledger
 
@@ -125,6 +128,9 @@ A26c closes the run with the full gate and review ledger.
 | A46 | orchestrator | done |
 | A47 | orchestrator | done |
 | A48 | orchestrator | done |
+| A49 | orchestrator | done |
+| A50 | orchestrator | done |
+| A51 | orchestrator | report only |
 ## Known constraints
 
 - No hardware writes in this run; read-only smoke only.

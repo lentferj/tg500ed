@@ -182,10 +182,15 @@ async def test_import_picker_cancel_leaves_the_app_alone(tmp_path) -> None:
         await pilot.press("enter")  # File
         await pilot.pause()
         assert isinstance(app.screen, FilePickerScreen)
-        await pilot.press("escape")
+        await pilot.press("q")
         await pilot.pause()
-        assert not isinstance(app.screen, FilePickerScreen)
+        assert isinstance(app.screen, ChoiceScreen)
+        assert app.screen._title == "Import source"
+        assert app.screen._choices == ["File", "Sysex library"]
         assert app._import_folder == str(tmp_path)
+        await pilot.press("q")
+        await pilot.pause()
+        assert app.screen is app.screen_stack[0]
 
 
 @pytest.mark.asyncio
@@ -217,6 +222,16 @@ async def test_import_from_the_sysex_library_uses_the_same_mapping(
         name="LibVoice",
         source_kind="raw",
         source_path="voice.syx",
+        favourite=True,
+    )
+    other = bytearray(206)
+    other[dumps.NAME_SLICE] = dumps.encode_name("LibOther")
+    lib.insert_record(
+        bytes(other),
+        kind="voice",
+        name="LibOther",
+        source_kind="raw",
+        source_path="voice.syx",
     )
     perf = bytearray(256)
     perf[dumps.NAME_SLICE] = dumps.encode_name("LibPerf")
@@ -242,7 +257,7 @@ async def test_import_from_the_sysex_library_uses_the_same_mapping(
         await pilot.pause()
         assert isinstance(app.screen, ChoiceScreen)
         assert app.screen._title == "Library source"
-        assert app.screen._choices == ["Voices (1)", "Performances (1)"]
+        assert app.screen._choices == ["Voices (2)", "Performances (1)"]
         await pilot.press("enter")  # Voices
         await pilot.pause()
         assert isinstance(app.screen, ChoiceScreen)
@@ -255,5 +270,17 @@ async def test_import_from_the_sysex_library_uses_the_same_mapping(
         assert isinstance(app.screen, ImportSingleScreen)
         assert app._import_from_library is True
         table = app.screen.query_one("#single-import-table", DataTable)
+        assert table.row_count == 2
+        assert table.get_row_at(0)[1] == "LibVoice"
+        # F uses the library row's favourite flag, like the main browser.
+        await pilot.press("F")
+        await pilot.pause()
         assert table.row_count == 1
         assert table.get_row_at(0)[1] == "LibVoice"
+        await pilot.press("F")
+        await pilot.pause()
+        assert table.row_count == 1
+        assert table.get_row_at(0)[1] == "LibOther"
+        await pilot.press("F")
+        await pilot.pause()
+        assert table.row_count == 2

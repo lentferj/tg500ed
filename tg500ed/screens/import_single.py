@@ -58,6 +58,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         Binding("u", "unassign", "Unassign", show=True),
         Binding("A", "assign_all", "All", show=True),
         Binding("U", "clear_all", "Clear", show=True),
+        Binding("F", "cycle_source_view", "Favourites", show=True),
         Binding("l", "preview", "Preview", show=True),
         Binding("w", "toggle_gate", "Write gate", show=True),
         Binding("p", "protect_off", "BulkPr off", show=True),
@@ -117,6 +118,8 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         self._protect_check = protect_check
         self._on_protect_off = on_protect_off
         self._protect = False
+        self._source_view = "all"
+        self._visible_indices: list[int] = list(range(len(self._records)))
         self._assignments: dict[int, int] = {}
         for key, value in (initial_assignments or {}).items():
             try:
@@ -211,9 +214,10 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             row = self.query_one("#single-import-table", DataTable).cursor_row
         except Exception:
             return None
-        if not isinstance(row, int) or not (0 <= row < len(self._records)):
+        if not isinstance(row, int) or not (0 <= row < len(self._visible_indices)):
             return None
-        return row, self._records[row]
+        index = self._visible_indices[row]
+        return index, self._records[index]
 
     # --- layout ---------------------------------------------------------
 
@@ -234,12 +238,13 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
                     "u unassign",
                     "A all",
                     "U clear",
+                    "F favs",
                     "w gate",
                     "ctrl+s import",
                     "l preview",
                     "esc cancel",
                 ),
-                cap=10,
+                cap=11,
             )
 
     def on_mount(self) -> None:
@@ -269,7 +274,21 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             return
         previous = table.cursor_row
         table.clear()
-        for index, record in enumerate(self._records):
+        self._visible_indices = [
+            index
+            for index, record in enumerate(self._records)
+            if self._source_view == "all"
+            or (
+                self._source_view == "favs"
+                and bool(getattr(record, "favourite", False))
+            )
+            or (
+                self._source_view == "non-favs"
+                and not bool(getattr(record, "favourite", False))
+            )
+        ]
+        for index in self._visible_indices:
+            record = self._records[index]
             assigned = self._assignments.get(index)
             target = "--" if assigned is None else f"{assigned:02d}"
             state = "-" if assigned is None else self._slot_text(assigned)
@@ -280,9 +299,9 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
                 state,
                 self._target_now(index, record),
             )
-        if isinstance(previous, int) and self._records:
+        if isinstance(previous, int) and self._visible_indices:
             try:
-                table.move_cursor(row=min(previous, len(self._records) - 1))
+                table.move_cursor(row=min(previous, len(self._visible_indices) - 1))
             except Exception:
                 pass
 
@@ -291,10 +310,15 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         gate = "ARMED" if armed else "locked"
         suffix = "" if armed else " — press w to arm it (full safety backup)"
         protect = "ON — bulk writes are ignored" if self._protect else "off"
+        view = {
+            "all": "all",
+            "favs": "favourites",
+            "non-favs": "non-favourites",
+        }.get(self._source_view, self._source_view)
         try:
             self.query_one("#single-import-source", Static).update(
-                f"Source: {self._source_label}  ·  destination: "
-                f"{self._bank_label} {self._first:02d}-"
+                f"Source: {self._source_label}  ·  view: {view}  ·  "
+                f"destination: {self._bank_label} {self._first:02d}-"
                 f"{self._first + self._count - 1:02d}"
             )
             gate_widget = self.query_one("#single-import-gate", Static)
@@ -379,7 +403,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             and self._is_free(slot)
         ]
         assigned = 0
-        for index, _record in enumerate(self._records):
+        for index in self._visible_indices:
             if index in self._assignments:
                 continue
             if not free:
@@ -387,7 +411,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             self._assignments[index] = free.pop(0)
             assigned += 1
         self._fill()
-        self._say(f"assigned {assigned} record(s) to free slots")
+        self._say(f"assigned {assigned} visible record(s) to free slots")
 
     def action_clear_all(self) -> None:
         self._assignments.clear()
@@ -413,6 +437,25 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         self._say(
             str(result) if result else f"previewed {getattr(record, 'name', record)}"
         )
+
+    def action_cycle_source_view(self) -> None:
+        """``F``: filter the source rows by the library favourite flag."""
+        if not any(
+            bool(getattr(record, "favourite", False)) for record in self._records
+        ):
+            self._say("no favourites in this import source")
+            return
+        views = ("all", "favs", "non-favs")
+        index = views.index(self._source_view) if self._source_view in views else 0
+        self._source_view = views[(index + 1) % len(views)]
+        self._fill()
+        self._refresh()
+        label = {
+            "all": "all",
+            "favs": "favourites",
+            "non-favs": "non-favourites",
+        }[self._source_view]
+        self._say(f"source view: {label}")
 
     def action_toggle_gate(self) -> None:
         self._check_protect()

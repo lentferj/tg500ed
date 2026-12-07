@@ -4351,6 +4351,7 @@ class Tg500edApp(App):
                     device=None,
                     source_bank=kind,
                     source_profile="tg500",
+                    favourite=bool(getattr(row, "favourite", False)),
                 )
             )
         if not records:
@@ -4401,8 +4402,12 @@ class Tg500edApp(App):
         )
 
         def picked(path: str | None) -> None:
-            if path:
-                self._remember_import_folder(str(picker.folder), picker.last_row)
+            if not path:
+                # Esc/q on the file browser goes back to the source choice,
+                # not all the way out to the browser.
+                self._choose_import_source()
+                return
+            self._remember_import_folder(str(picker.folder), picker.last_row)
             self._import_path_chosen(path)
 
         self.push_screen(picker, picked)
