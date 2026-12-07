@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -207,6 +208,10 @@ PrelistenScreen = LibrarySendScreen
 #: A short phrase for audition: a C-major arpeggio, a few semitones up.
 _AUDITION_PHRASE: tuple[int, ...] = (60, 64, 67, 72)
 _AUDITION_VELOCITY = 96
+#: A note held for 150 ms; without the gap the note-off follows the note-on
+#: in the same instant and the unit has nothing to sound.
+_AUDITION_NOTE_SECONDS = 0.15
+_AUDITION_GAP_SECONDS = 0.02
 
 # Memory type for the (non-store) edit buffer, per TG500E2.
 _EDIT_BUFFER_MT = 127
@@ -297,7 +302,9 @@ def _audition(
     try:
         for note in notes:
             device.send(bytes((note_on, note & 0x7F, _AUDITION_VELOCITY)))
+            time.sleep(_AUDITION_NOTE_SECONDS)
             device.send(bytes((note_off, note & 0x7F, 0)))
+            time.sleep(_AUDITION_GAP_SECONDS)
     finally:
         try:
             device.send(bytes((all_off, 123, 0)))
@@ -513,11 +520,12 @@ class Tg500LibrarySender:
 
     :meth:`send` is called with a frozen :class:`SourceBank`.  Everything is
     refused (nothing sent) unless the app has a real port, is not demo, and
-    the shared ``SessionGate`` is armed.  Before any write a **full safety
-    backup** is taken (``tg500.backup.backup_all``); the same gate is
-    re-armed with that backup; each record is written through
-    :class:`tg500.undo.WriteSession` to a writable stored slot (read-back
-    verified), and the inverse is kept on ``app.session`` for undo.
+    the shared ``SessionGate`` is armed.  The target slots are planned and
+    validated first; a **targeted safety copy** of exactly those records is
+    taken (``backup.backup_targets``), not a second whole-unit dump.  Each
+    record is written through :class:`tg500.undo.WriteSession` to a writable
+    stored slot (read-back verified), and the inverse is kept on
+    ``app.session`` for undo.
     """
 
     def __init__(self, app: Any) -> None:
@@ -557,34 +565,6 @@ class Tg500LibrarySender:
         if mt is None or count <= 0:
             raise ValueError(f"{getattr(target, 'label', kind)} has no stored slots")
 
-        # full safety backup FIRST.
-        gate = _gate(app)
-        destination = new_safety_dir("pre-library-send-")
-        try:
-            safety = backup.backup_all(device, destination)
-        except Exception as exc:
-            raise ValueError(f"safety backup failed; nothing sent: {exc}") from exc
-        try:
-            gate.arm(safety)
-        except Exception as exc:
-            raise ValueError(f"cannot arm gate; nothing sent: {exc}") from exc
-        _attach_gate(device, gate)
-
-        # Reuse the one shared session so earlier import/init/store inverses
-        # remain undoable after a library send.
-        shared = getattr(app, "_shared_session", None)
-        session = None
-        if callable(shared):
-            try:
-                session = shared(device, gate)
-            except Exception:
-                session = None
-        if not isinstance(session, WriteSession):
-            session = WriteSession(device)
-            app.session = session
-        app.gate = gate
-        app.backup = safety
-
         label = getattr(target, "label", getattr(target, "key", kind))
         target_fmt = str(getattr(target, "format", fmt) or fmt)
         if target_fmt != fmt:
@@ -621,6 +601,44 @@ class Tg500LibrarySender:
                 raise ValueError(f"bad record format for {kind}: {record.fmt!r}")
             planned.append((row, mn, record))
             sequential = mn + 1
+
+        # A targeted safety copy of exactly the slots about to change; the
+        # gate is already armed with the session's full backup, so no second
+        # whole-unit dump is needed.
+        gate = _gate(app)
+        destination = new_safety_dir("pre-library-send-")
+        targets = tuple(
+            backup.BackupTarget(
+                bank=target.key,
+                index=mn - first,
+                fmt=fmt,
+                mt=mt,
+                mn=mn,
+                label=f"{label} {mn:03d}",
+            )
+            for _row, mn, _record in planned
+        )
+        try:
+            safety = backup.backup_targets(device, destination, targets)
+        except Exception as exc:
+            raise ValueError(f"safety backup failed; nothing sent: {exc}") from exc
+        _attach_gate(device, gate)
+
+        # Reuse the one shared session so earlier import/init/store inverses
+        # remain undoable after a library send.
+        shared = getattr(app, "_shared_session", None)
+        session = None
+        if callable(shared):
+            try:
+                session = shared(device, gate)
+            except Exception:
+                session = None
+        if not isinstance(session, WriteSession):
+            session = WriteSession(device)
+            app.session = session
+        app.gate = gate
+        app.backup = safety
+
         for row, mn, record in planned:
             name = str(getattr(row, "name", "?"))
             session.write(

@@ -76,7 +76,7 @@ async def test_library_import_picker_choice_reaches_stage_import(
         screen.stage_import = lambda rows=None, *, error=None: staged.append(  # type: ignore[method-assign]
             (rows, error)
         )
-        app._import_folder = str(tmp_path)
+        app._library_import_folder = str(tmp_path)
         await pilot.press("I")
         await pilot.pause()
         from tg500ed.screens.file_picker import FilePickerScreen
@@ -176,7 +176,8 @@ async def test_library_shows_keys_and_an_empty_hint(tmp_path: Path) -> None:
         await pilot.pause()
         screen = app.screen
         legend = screen.query_one(BrowserLegend)
-        assert "I import" in legend.blocks
+        assert "I file→library" in legend.blocks
+        assert "i send→unit" in legend.blocks
         assert "c capture" in legend.blocks
         assert legend.size.height > 0
         detail = str(screen.query_one("#library-detail", Static).render())
@@ -204,3 +205,28 @@ async def test_library_l_previews_instead_of_switching_panes(
         assert app.screen is screen
         status = str(screen.query_one("#library-status", Static).render())
         assert "no record selected" in status
+
+
+@pytest.mark.asyncio
+async def test_library_import_folder_does_not_move_the_direct_import(
+    tmp_path: Path,
+) -> None:
+    app = _make_app(tmp_path)
+    app._import_folder = "/direct/import"
+    app._import_cursor = 7
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._open_library()
+        await pilot.pause()
+        app._library_import_folder = str(tmp_path)
+        await pilot.press("I")
+        await pilot.pause()
+        from tg500ed.screens.file_picker import FilePickerScreen
+
+        assert isinstance(app.screen, FilePickerScreen)
+        assert app.screen.folder == tmp_path
+        await pilot.press("escape")
+        await pilot.pause()
+        # The library's picker memory is its own.
+        assert app._import_folder == "/direct/import"
+        assert app._import_cursor == 7

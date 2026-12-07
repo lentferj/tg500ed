@@ -347,6 +347,10 @@ async def test_library_send_reuses_the_shared_session(tmp_path: Path) -> None:
         assert before is not None
         Tg500LibrarySender(app).send(_bank(_voice_row("Shared", slot=5)))
         assert app.session is before
+        # A targeted safety copy of the one slot, not a whole-unit dump.
+        assert app.backup is not None
+        assert len(app.backup.entries) == 1
+        assert app.backup.entries[0].index == 5
 
 
 @pytest.mark.asyncio

@@ -31,11 +31,13 @@ __all__ = [
     "device_number",
     "load_channel",
     "load_import_folder",
+    "load_library_folder",
     "load_ui_state",
     "port",
     "repair_config",
     "save_channel",
     "save_import_folder",
+    "save_library_folder",
     "save_ui_state",
     "settings",
 ]
@@ -91,6 +93,19 @@ def save_import_folder(value: str, path: str | None = None) -> None:
     if not isinstance(value, str):
         raise TypeError(f"import folder must be str, not {type(value).__name__}")
     _settings.save_ui_state("import.folder", value, path)
+
+
+def load_library_folder(path: str | None = None) -> str:
+    """The last folder used by the sysex library's file picker."""
+    value = _settings.load_ui_str("library.import.folder", path, default="")
+    return value if isinstance(value, str) else ""
+
+
+def save_library_folder(value: str, path: str | None = None) -> None:
+    """Remember the sysex library's import folder separately from ``I``."""
+    if not isinstance(value, str):
+        raise TypeError(f"library folder must be str, not {type(value).__name__}")
+    _settings.save_ui_state("library.import.folder", value, path)
 
 
 def _flatten_tables(

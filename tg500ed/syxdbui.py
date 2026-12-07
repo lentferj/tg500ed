@@ -38,9 +38,9 @@ __all__ = ["LIBRARY_KEY_HINTS", "Tg500LibraryScreen", "build_library_screen"]
 #: legend, and the application does not add Textual's native Footer.
 LIBRARY_KEY_HINTS: tuple[str, ...] = (
     "↑↓ move",
-    "I import",
+    "I file→library",
     "c capture",
-    "i send",
+    "i send→unit",
     "l preview",
     "a/p auto",
     "v view",
@@ -73,6 +73,14 @@ class Tg500LibraryScreen(LibraryScreen):
     def compose(self) -> ComposeResult:
         yield from super().compose()
         yield _LibraryLegend(LIBRARY_KEY_HINTS, cap=len(LIBRARY_KEY_HINTS))
+
+    def action_toggle_auto_play(self) -> None:
+        super().action_toggle_auto_play()
+        self._say(
+            "auto-play on — auditions after a verified preview"
+            if self._auto_play
+            else "auto-play off"
+        )
 
     def _refresh_title(self) -> None:
         super()._refresh_title()

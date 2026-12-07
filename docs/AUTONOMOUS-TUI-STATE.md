@@ -69,6 +69,7 @@ A26c closes the run with the full gate and review ledger.
 | A44 Settings save keeps dotted keys quoted; the browser no longer sticks on Pre4 | done | orchestrator | uncommitted | `save_ui_state` used `vinsynlib.Settings.update`, which wrote the quoted `"import.folder"` key back unquoted; TOML read that as a table, every later save was refused, and `ui_bank` stayed at its last successful value (Pre4). A local `_update_config`/`_write_config` now uses `_toml_key` for every key, heals one legacy table via `repair_config`, and the tests cover repeated saves and migration. |
 | A45 F/v cycle: all → this bank's favourites → this kind's favourites | done | orchestrator | uncommitted | `VIEW_KIND_FAVS` collects the favourites of every present bank with the current bank's kind (all VCE banks, all PERF banks, ...), shown in the slot pane with the `Slot` column naming each bank; row-aware `_slot_bank`/`_row_target` make detail, select, editor, auto-load, favourite/rating/tags/note, export, store and init use the row's bank. `VIEW_NON_FAVS` remains readable for old state but is no longer in the cycle. Tests cover cross-bank aggregation, the dynamic label and the `F` key. |
 | A46 Sysex library legend and empty-state hint | done | orchestrator | uncommitted | the shared `LibraryScreen` has the bindings but no legend (the app adds no native Footer) and an empty store only said 'no records'; `Tg500LibraryScreen` adds a full-width `BrowserLegend` (`I import`, `c capture`, `i send`, `l preview`, `a/p auto`, `v view`, `s sort`, `/ search`, `f/*/t/n/V`, `w`, `D`, `E`, `esc/q`), an empty title/detail hint naming import and capture, and keeps the dialog at `1fr` so the legend stays visible; tests cover the legend, the empty hint and `l` reaching preview instead of the app's priority pane switch |
+| A47 Library: audible audition, own import folder, targeted send backup | done | orchestrator | uncommitted | the audition held note-on and note-off in the same instant, so `p`/auto-play made no sound; it now holds each note 150 ms with a 20 ms gap and the toggle says it auditions after a verified preview. The library's `I` picker remembers `library.import.folder` instead of moving the main `I` picker's `import.folder` (both persist separately). A library send plans its target slots first and takes a `backup_targets` copy of just those records, not a second whole-unit dump; the legend distinguishes `I file→library` from `i send→unit`. Tests cover the separate folders, the one-record send backup and the library legend. |
 
 ## Model ledger
 
@@ -121,6 +122,7 @@ A26c closes the run with the full gate and review ledger.
 | A44 | orchestrator | done |
 | A45 | orchestrator | done |
 | A46 | orchestrator | done |
+| A47 | orchestrator | done |
 ## Known constraints
 
 - No hardware writes in this run; read-only smoke only.

@@ -151,3 +151,17 @@ def test_save_ui_state_heals_a_legacy_unquoted_key(tmp_path: Path):
     config.save_ui_state(bank="int1-voices", slot=3, path=str(path))
     assert config.load_import_folder(str(path)) == "/music/syx"
     assert config.load_ui_state(str(path))["bank"] == "int1-voices"
+
+
+def test_library_folder_is_separate_from_the_direct_import_folder(
+    tmp_path: Path,
+):
+    path = tmp_path / "config.toml"
+    config.save_import_folder("/direct", str(path))
+    config.save_library_folder("/library", str(path))
+    config.save_ui_state(bank="int1-voices", path=str(path))
+    assert config.load_import_folder(str(path)) == "/direct"
+    assert config.load_library_folder(str(path)) == "/library"
+    text = path.read_text(encoding="utf-8")
+    assert '"import.folder"' in text
+    assert '"library.import.folder"' in text

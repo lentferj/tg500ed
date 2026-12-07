@@ -696,6 +696,10 @@ class Tg500edApp(App):
         #: The row the last import file was picked from, so cancelling a
         #: preview returns to the same place in the browser.
         self._import_cursor: int = 0
+        #: The sysex library's own picker memory; ``I`` in the library must
+        #: not move the main browser's import folder.
+        self._library_import_folder: str | None = None
+        self._library_import_cursor: int = 0
         #: The chooser options currently on screen (source banks / targets).
         self._import_source_bank_options: list[str] = []
         self._import_target_options: list[Any] = []
@@ -1168,6 +1172,12 @@ class Tg500edApp(App):
             return
         try:
             self._import_folder = config.load_import_folder(self._config_path) or None
+        except Exception:
+            pass
+        try:
+            self._library_import_folder = (
+                config.load_library_folder(self._config_path) or None
+            )
         except Exception:
             pass
 
@@ -4134,7 +4144,9 @@ class Tg500edApp(App):
 
         def picked(path: str | None) -> None:
             if path:
-                self._remember_import_folder(str(picker.folder), picker.last_row)
+                self._remember_library_import_folder(
+                    str(picker.folder), picker.last_row
+                )
             screen = getattr(self, "screen", None)
             stage_import = getattr(screen, "stage_import", None)
             if not callable(stage_import):
@@ -4165,8 +4177,8 @@ class Tg500edApp(App):
             stage_import(rows)
 
         picker = FilePickerScreen(
-            start=self._import_folder or "",
-            start_row=self._import_cursor,
+            start=self._library_import_folder or "",
+            start_row=self._library_import_cursor,
         )
         self.push_screen(picker, picked)
         return None
@@ -4214,13 +4226,24 @@ class Tg500edApp(App):
         self._open_import_picker()
 
     def _remember_import_folder(self, folder: str, row: int) -> None:
-        """Keep the picker's folder and row for the next import."""
+        """Keep the picker's folder and row for the next direct import."""
         self._import_folder = folder
         self._import_cursor = row
         if not getattr(self, "_persist_ui", False):
             return
         try:
             config.save_import_folder(folder, self._config_path)
+        except Exception:
+            pass
+
+    def _remember_library_import_folder(self, folder: str, row: int) -> None:
+        """Keep the library picker's own folder, separate from ``I``."""
+        self._library_import_folder = folder
+        self._library_import_cursor = row
+        if not getattr(self, "_persist_ui", False):
+            return
+        try:
+            config.save_library_folder(folder, self._config_path)
         except Exception:
             pass
 
