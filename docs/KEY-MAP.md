@@ -43,6 +43,7 @@ this file mirrors the application shell, not every modal.
 | z | undo | Undo (family key; `u` also works) |
 | Z | undo_all | Undo all (family key; `U` also works) |
 | w | arm_write | Arm write |
+| W | wave_ram | Wave RAM / sample map (read-only) |
 | N | init | Init record |
 | Ctrl+O | remote | Remote panel |
 | b | backup | Backup (`B` also works) |

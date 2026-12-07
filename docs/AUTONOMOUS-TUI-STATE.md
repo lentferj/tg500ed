@@ -50,6 +50,7 @@ A26c closes the run with the full gate and review ledger.
 | A26b2 UX minors pass | done | not-disclosed | d3c594a | help/legend wording, editor title/backspace, export hints, detail gate state; shared Legend; `SkipAction` modal key dispatch; `_Slot` identity; status accuracy; focused tests; `make check` green |
 | A26c Final gate and close-out | done | orchestrator | 11adadc | Full `make check` green at 1456 collected, 1 skipped (re-verified at `11adadc`); review ledger clean; `RUN COMPLETE` in state; `/tmp/opencode/tui-parity-all-done` created |
 | A27 Sysex-db parity fixes | done | opencode-go/deepseek-v4.1-flash-free + orchestrator | uncommitted | library `I` file browser (A13 pattern) with remembered folder/cursor and row provenance; shared screen now built by `tg500ed/syxdbui.py` with `ui_state_path`/`ui_state_settings` (so `a`/`p` persist), `row_note` digest prefixes, and `Tg500CaptureSource`; capture copies favourite/rating/tags/note from the favourites DB so duplicate detection's favourite-aware survivor choice sees them; `DedupeModal` shows a `fav` column; tests `test_file_picker.py`, `test_syxdbui.py`, `test_syxdblib.py`, `test_library_keys.py`; full gate 1649 passed, 1 skipped |
+| A28 Wave RAM window | done | orchestrator | uncommitted | `W` opens read-only `SampleRamScreen`: live 64-slot `0040SA` map (Org/Low/High/Pitch/Loop/Vol), one-per-tick SDS probes for frames/rate/bits/seconds, optional `.G01`/SY85WVALL worksheet via the file picker (wave names/From/To, labelled worksheet-only), summary with mapped/SDS/total time/bulk-protect and the `0040WV`/names limitation; no writes, MIDI stays on the UI thread; 8 tests |
 
 ## Model ledger
 
@@ -83,6 +84,7 @@ A26c closes the run with the full gate and review ledger.
 | A26a | not-disclosed | done |
 | A26b1 | not-disclosed | done |
 | A27 | opencode-go/deepseek-v4.1-flash-free + orchestrator | done |
+| A28 | orchestrator | done |
 
 ## Known constraints
 

@@ -380,6 +380,11 @@ The unit is v1.20; a clean `0040WV` dump probe still gets no reply (5.4).
   - `g01-waves FILE [--json|--panel]` — waveform/keymap worksheet.
   - `g01-keymap-send FILE [--first N --last N] [--volume N] [--dry-run]`
     — send `0040SA` keymaps and verify by dump-back.
+- `tg500ed` TUI: `W` opens a read-only **Wave RAM** window with the live
+  64-slot `0040SA` map, one-per-tick SDS probes (frames/rate/bits/seconds),
+  and an optional `.G01`/`SY85WVALL` worksheet for the waveform names and
+  From/To plan. It never writes, and it labels the waveform half as
+  worksheet-only because the unit has no `0040WV` read-back.
 - `--volume` is **wire attenuation**, not panel volume:
   `0` = panel 127, `63` = panel 64 (source), `127` = panel 0.
 - Tests: `tests/test_wvall.py`.

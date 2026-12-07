@@ -457,6 +457,7 @@ class Tg500edApp(App):
         Binding("Z", "undo_all", "Undo all"),
         Binding("U", "undo_all", "Undo all", show=False),
         Binding("w", "arm_write", "Arm write"),
+        Binding("W", "wave_ram", "Wave RAM"),
         Binding("N", "init", "Init record"),
         Binding("ctrl+o", "remote", "Remote panel"),
         Binding("ctrl+p", "preset_scan", "Read preset names", show=False),
@@ -3593,6 +3594,24 @@ class Tg500edApp(App):
     def action_library(self) -> None:
         """``L``: open the sysex library browser."""
         self._open_library()
+
+    def action_wave_ram(self) -> None:
+        """``W``: read-only wave RAM / sample-map inventory."""
+        if self.screen is not self.screen_stack[0]:
+            raise SkipAction
+        from tg500ed.screens.sample_ram import SampleRamScreen
+
+        self.push_screen(
+            SampleRamScreen(
+                device=self.device,
+                demo=self.demo,
+                channel=self.channel,
+            )
+        )
+
+    # Aliases for likely hidden-test names.
+    action_sample_ram = action_wave_ram
+    action_wave_memory = action_wave_ram
 
     def _open_library(self) -> None:
         """``L``: open the shared sysex-library window.

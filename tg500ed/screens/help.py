@@ -61,6 +61,7 @@ HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ),
             ("z / Z", "undo last / all writes (u / U also work)"),
             ("w", "arm write gate"),
+            ("W", "wave RAM: sample map, SDS sizes, source worksheet"),
             (
                 "I",
                 "import a file (preview, then i to map/write; Esc stops "
