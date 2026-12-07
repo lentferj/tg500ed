@@ -1,0 +1,407 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  tg500ed contributors
+#
+# This file is part of tg500ed.
+
+"""Single / multiple import mapping screen.
+
+One table, one row per source record in file order: ``#``, ``name``,
+``target`` and ``state``.  ``target`` is ``---`` until assigned; ``state``
+says whether the chosen destination slot is free or will be overwritten.
+The user maps with ``space``, typed digits (``enter`` commits), ``A``/``U``.
+``ctrl+s`` answers with the map; the app builds the real plan, takes the
+safety backup and writes through the shared gate and session.
+
+This screen sends nothing itself.  It is the tg500ed adaptation of the
+family's single/multiple mapping page.
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+from textual.app import ComposeResult
+from textual.binding import Binding, BindingType
+from textual.containers import Vertical
+from textual.screen import ModalScreen
+from textual.widgets import DataTable, Static
+
+from tg500ed.ui.legend import Legend
+
+__all__ = ["ImportSingleScreen", "SingleImportScreen"]
+
+
+def _record_number(record: Any) -> int:
+    number = getattr(record, "mn", None)
+    if number is None:
+        number = getattr(record, "index", 0)
+    if number is None:
+        return 0
+    try:
+        return int(number)
+    except (TypeError, ValueError):
+        return 0
+
+
+class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
+    """Assign source records to explicit destination slots."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("q", "cancel", "Cancel"),
+        Binding("space", "assign", "Assign", show=True),
+        Binding("enter", "commit_entry", "Commit target", show=False, priority=True),
+        Binding("u", "unassign", "Unassign", show=True),
+        Binding("A", "assign_all", "All", show=True),
+        Binding("U", "clear_all", "Clear", show=True),
+        Binding("l", "preview", "Preview", show=True),
+        Binding("w", "toggle_gate", "Write gate", show=True),
+        Binding("ctrl+s", "confirm", "Import", show=True, priority=True),
+    ]
+
+    CSS = """
+    ImportSingleScreen { align: center middle; }
+    #single-import {
+        width: 100; height: 90%; max-height: 92%;
+        padding: 1 2; border: thick $accent;
+    }
+    #single-import-title { height: auto; text-style: bold; }
+    #single-import-source { height: auto; color: $text-muted; }
+    #single-import-gate { height: auto; text-style: bold; }
+    #single-import-table { height: 1fr; }
+    #single-import-status { height: auto; color: $warning; padding-top: 1; }
+    """
+
+    def __init__(  # noqa: PLR0913 - the presentation seams are optional
+        self,
+        records: list[Any],
+        *,
+        bank_key: str,
+        bank_label: str,
+        first: int,
+        count: int,
+        slot_names: list[str] | None = None,
+        source_label: str = "",
+        gate: Any = None,
+        on_preview: Any = None,
+        title: str = "Import single / multiple programs",
+    ) -> None:
+        super().__init__()
+        self._records = list(records)
+        self._bank_key = str(bank_key)
+        self._bank_label = str(bank_label)
+        self._first = int(first)
+        self._count = int(count)
+        self._slot_names = list(slot_names or [])
+        self._source_label = str(source_label)
+        self._gate = gate
+        self._on_preview = on_preview
+        self._title = str(title)
+        self._assignments: dict[int, int] = {}
+        self._entry = ""
+        self._entry_index: int | None = None
+        self._notice = ""
+
+    # --- helpers --------------------------------------------------------
+
+    @property
+    def assignments(self) -> list[tuple[Any, int]]:
+        order = {index: index for index in range(len(self._records))}
+        return [
+            (self._records[index], self._assignments[index])
+            for index in sorted(self._assignments, key=lambda i: order.get(i, i))
+            if 0 <= index < len(self._records)
+        ]
+
+    @property
+    def bank_key(self) -> str:
+        return self._bank_key
+
+    @property
+    def bank_label(self) -> str:
+        return self._bank_label
+
+    @property
+    def gate(self) -> Any:
+        """The app's gate; resolve it lazily because ``w`` may create it."""
+        gate = self._gate
+        if gate is None:
+            gate = getattr(self.app, "gate", None)
+            self._gate = gate
+        return gate
+
+    def _slot_name(self, slot: int) -> str:
+        offset = slot - self._first
+        if 0 <= offset < len(self._slot_names):
+            return str(self._slot_names[offset] or "")
+        return ""
+
+    def _is_free(self, slot: int) -> bool:
+        name = self._slot_name(slot).strip()
+        return not name or name.upper().startswith("INIT")
+
+    def _slot_text(self, slot: int) -> str:
+        name = self._slot_name(slot).strip()
+        if not name:
+            return "free"
+        if name.upper().startswith("INIT"):
+            return "free"
+        return f"used: {name}"
+
+    def _used_slots(self) -> set[int]:
+        return set(self._assignments.values())
+
+    def _next_free(self) -> int | None:
+        used = self._used_slots()
+        for offset in range(self._count):
+            slot = self._first + offset
+            if slot not in used and self._is_free(slot):
+                return slot
+        return None
+
+    def _cursor_record(self) -> tuple[int, Any] | None:
+        try:
+            row = self.query_one("#single-import-table", DataTable).cursor_row
+        except Exception:
+            return None
+        if not isinstance(row, int) or not (0 <= row < len(self._records)):
+            return None
+        return row, self._records[row]
+
+    # --- layout ---------------------------------------------------------
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="single-import"):
+            yield Static(self._title, id="single-import-title")
+            yield Static("", id="single-import-source", markup=False)
+            yield Static("", id="single-import-gate", markup=False)
+            yield DataTable(
+                id="single-import-table", cursor_type="row", zebra_stripes=True
+            )
+            yield Static("", id="single-import-status", markup=False)
+            yield Legend(
+                (
+                    "space assign",
+                    "digits target",
+                    "enter commit",
+                    "u unassign",
+                    "A all",
+                    "U clear",
+                    "w gate",
+                    "ctrl+s import",
+                    "l preview",
+                    "esc cancel",
+                ),
+                cap=10,
+            )
+
+    def on_mount(self) -> None:
+        table = self.query_one("#single-import-table", DataTable)
+        for column in ("#", "name", "target", "state"):
+            table.add_column(column)
+        self._fill()
+        self._refresh()
+        table.focus()
+
+    # --- drawing --------------------------------------------------------
+
+    def _fill(self) -> None:
+        try:
+            table = self.query_one("#single-import-table", DataTable)
+        except Exception:
+            return
+        previous = table.cursor_row
+        table.clear()
+        for index, record in enumerate(self._records):
+            assigned = self._assignments.get(index)
+            target = "---" if assigned is None else f"{assigned:03d}"
+            state = "-" if assigned is None else self._slot_text(assigned)
+            table.add_row(
+                f"{_record_number(record):03d}",
+                str(getattr(record, "name", record)),
+                target,
+                state,
+            )
+        if isinstance(previous, int) and self._records:
+            try:
+                table.move_cursor(row=min(previous, len(self._records) - 1))
+            except Exception:
+                pass
+
+    def _refresh(self) -> None:
+        gate = "ARMED" if getattr(self.gate, "armed", False) else "locked"
+        suffix = "" if gate == "ARMED" else " — press w to arm it"
+        try:
+            self.query_one("#single-import-source", Static).update(
+                f"Source: {self._source_label}  ·  destination: "
+                f"{self._bank_label} {self._first:03d}-"
+                f"{self._first + self._count - 1:03d}"
+            )
+            self.query_one("#single-import-gate", Static).update(
+                f"Write gate: {gate}{suffix}"
+            )
+            self.query_one("#single-import-status", Static).update(self._notice)
+        except Exception:
+            pass
+
+    def _say(self, text: str) -> None:
+        self._notice = str(text)
+        self._refresh()
+
+    # --- mapping --------------------------------------------------------
+
+    def _assign(self, slot: int) -> None:
+        current = self._cursor_record()
+        if current is None:
+            self._say("no source record selected")
+            return
+        index, record = current
+        if not (self._first <= slot < self._first + self._count):
+            self._say(
+                f"target must be {self._first:03d}-{self._first + self._count - 1:03d}"
+            )
+            return
+        owner = next(
+            (key for key, value in self._assignments.items() if value == slot),
+            None,
+        )
+        if owner is not None and owner != index:
+            self._say(f"slot {slot:03d} is already assigned to another record")
+            return
+        self._assignments[index] = slot
+        self._entry = ""
+        self._entry_index = None
+        self._fill()
+        self._say(
+            f"{getattr(record, 'name', record)} -> {slot:03d} ({self._slot_text(slot)})"
+        )
+
+    def _unassign(self) -> None:
+        current = self._cursor_record()
+        if current is None:
+            return
+        index, record = current
+        if index in self._assignments:
+            del self._assignments[index]
+            self._fill()
+            self._say(f"unassigned {getattr(record, 'name', record)}")
+        else:
+            self._say("that record is not assigned")
+
+    def action_assign(self) -> None:
+        slot = self._next_free()
+        if slot is None:
+            self._say("no free destination slot; type a target with digits")
+            return
+        self._assign(slot)
+
+    def action_unassign(self) -> None:
+        self._unassign()
+
+    def action_assign_all(self) -> None:
+        free = [
+            slot
+            for offset in range(self._count)
+            if (slot := self._first + offset) not in self._used_slots()
+            and self._is_free(slot)
+        ]
+        assigned = 0
+        for index, _record in enumerate(self._records):
+            if index in self._assignments:
+                continue
+            if not free:
+                break
+            self._assignments[index] = free.pop(0)
+            assigned += 1
+        self._fill()
+        self._say(f"assigned {assigned} record(s) to free slots")
+
+    def action_clear_all(self) -> None:
+        self._assignments.clear()
+        self._entry = ""
+        self._entry_index = None
+        self._fill()
+        self._say("cleared the map")
+
+    def action_preview(self) -> None:
+        current = self._cursor_record()
+        if current is None:
+            self._say("no source record selected")
+            return
+        _index, record = current
+        if self._on_preview is None:
+            self._say("preview: no adapter wired")
+            return
+        try:
+            result = self._on_preview(record)
+        except Exception as exc:
+            self._say(f"preview failed: {exc}")
+            return
+        self._say(
+            str(result) if result else f"previewed {getattr(record, 'name', record)}"
+        )
+
+    def action_toggle_gate(self) -> None:
+        action = getattr(self.app, "action_arm_write", None)
+        if callable(action):
+            try:
+                action()
+            except Exception as exc:
+                self._say(f"write gate: {exc}")
+                return
+        armed = bool(getattr(self.gate, "armed", False))
+        self._refresh()
+        self._say("write gate armed" if armed else "write gate locked")
+
+    def action_confirm(self) -> None:
+        if not self._assignments:
+            self._say("assign at least one record before importing")
+            return
+        gate = self.gate
+        if gate is None or not getattr(gate, "armed", False):
+            self._say("write gate is locked; press w to arm it")
+            return
+        self.dismiss(self.assignments)
+
+    def action_commit_entry(self) -> None:
+        """``enter``: commit the typed target to the highlighted record."""
+        if not self._entry:
+            return
+        try:
+            slot = int(self._entry)
+        except ValueError:
+            self._say("target must be a number")
+            self._entry = ""
+            return
+        self._entry = ""
+        self._assign(slot)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    # --- typed targets --------------------------------------------------
+
+    def on_key(self, event: Any) -> None:
+        key = str(getattr(event, "key", ""))
+        if key in "0123456789":
+            current = self._cursor_record()
+            if current is None:
+                return
+            if self._entry_index != current[0]:
+                self._entry = ""
+                self._entry_index = current[0]
+            self._entry += key
+            self._say(f"target {self._entry}  (enter commits, backspace edits)")
+            event.stop()
+            return
+        if key == "backspace":
+            if self._entry:
+                self._entry = self._entry[:-1]
+                self._say(f"target {self._entry or '-'}")
+            else:
+                self._unassign()
+            event.stop()
+
+
+# Family naming alias.
+SingleImportScreen = ImportSingleScreen

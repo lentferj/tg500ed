@@ -95,7 +95,8 @@ was restored byte-identically.
 |---|---|---|---|---|
 | Import whole bank | yes | yes | yes | none |
 | Import file chooser | modal folder browser | modal folder browser | modal folder browser (`I`) | none |
-| Import single/mapped sounds | yes | yes | yes (old→new mapping) | none |
+| Import mode chooser | whole / append / single | whole / append / single | whole / append / single (`I`) | none |
+| Import single/mapped sounds | yes | yes | yes (per-record target map) | none |
 | Import backup / undo | **no auto backup; not undoable** | yes | yes: fresh full backup, read-back, undo | none (tg500ed leads) |
 | Restore presets / memory | yes, pre-snapshot | `R` | `R`, two confirmations, safety backup, undo | none |
 | Export | backup only | `E` favourites | `e` slot / `E` bank | none |

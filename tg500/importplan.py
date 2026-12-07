@@ -145,9 +145,13 @@ class Destination:
         if payload is None:
             return True
         try:
-            return not dumps.decode_name(payload[dumps.NAME_SLICE]).strip()
+            name = dumps.decode_name(payload[dumps.NAME_SLICE]).strip()
         except (ValueError, IndexError):
             return False
+        # A factory init slot is free in the family's sense: the TG500 names
+        # unused slots ``INIT VOICE``/``INIT PERF``/``INIT ...`` rather than
+        # leaving the name blank, so append would otherwise never find room.
+        return not name or name.upper().startswith("INIT")
 
     def free_slots(self, bank: str) -> list[int]:
         start = self.first_slot(bank)
@@ -399,10 +403,10 @@ class Planner:
         records = [
             record
             for record in self.source.records
-            if record.source_bank == source_bank
+            if not source_bank or record.source_bank == source_bank
         ]
         if not records:
-            raise PlanError(f"{source_bank} holds no records")
+            raise PlanError(f"{source_bank or 'source'} holds no records")
         wrong = [record for record in records if record.kind != bank.kind]
         if wrong:
             raise PlanError(
@@ -485,10 +489,10 @@ class Planner:
         records = [
             record
             for record in self.source.records
-            if record.source_bank == source_bank and record.name
+            if (not source_bank or record.source_bank == source_bank) and record.name
         ]
         if not records:
-            raise PlanError(f"{source_bank} holds nothing to append")
+            raise PlanError(f"{source_bank or 'source'} holds nothing to append")
         wrong = [record for record in records if record.kind != bank.kind]
         if wrong:
             raise PlanError(

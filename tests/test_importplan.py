@@ -161,6 +161,23 @@ def test_append_uses_free_slots_and_cuts_the_rest() -> None:
     ]
 
 
+def test_init_named_slots_count_as_free_for_append() -> None:
+    image = source(voice("One", 0))
+    destination = importplan.Destination.from_profile(
+        banks.TG500,
+        {
+            "int1-voices": {
+                0: voice("INITVCE", 0).raw,
+                1: voice("Used", 1).raw,
+            }
+        },
+    )
+    assert destination.is_free("int1-voices", 0) is True
+    assert destination.is_free("int1-voices", 1) is False
+    plan = importplan.Planner(image, destination).plan_append("voice1", "int1-voices")
+    assert plan.steps[0].target.slot == 0
+
+
 def test_a_full_destination_refuses_a_dependency() -> None:
     image = source(voice("Dep", 3), performance("Root", ((0, 0, 3, True),)))
     full = {}

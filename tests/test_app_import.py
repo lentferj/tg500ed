@@ -3,11 +3,11 @@ from __future__ import annotations
 import pytest
 from textual.widgets import DataTable, Static
 
-from tg500ed.app import EditorScreen, Tg500edApp
+from tg500ed.app import Tg500edApp
 from tg500ed.demo import DemoDevice
-from tg500ed.screens.editor import ImportPreviewScreen
 from tg500ed.screens.file_picker import FilePickerScreen
-from tg500ed.screens.library_import import LibraryImportScreen
+from tg500ed.screens.import_single import ImportSingleScreen
+from vinsynlib.ui.modals import ChoiceScreen
 
 
 @pytest.mark.asyncio
@@ -22,7 +22,7 @@ async def test_import_binding_opens_file_picker(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_import_picker_choice_shows_the_preview(tmp_path) -> None:
+async def test_import_picker_choice_opens_the_mode_chooser(tmp_path) -> None:
     data = bytearray(206)
     from tg500 import dumps
 
@@ -39,8 +39,40 @@ async def test_import_picker_choice_shows_the_preview(tmp_path) -> None:
         await pilot.press("down")  # `..` -> `rec.bin`
         await pilot.press("enter")
         await pilot.pause()
-        assert isinstance(app.screen, ImportPreviewScreen)
+        assert isinstance(app.screen, ChoiceScreen)
+        assert app.screen._title == "Import"
         assert app._import_folder == str(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_import_single_mapping_assigns_a_target(tmp_path) -> None:
+    data = bytearray(206)
+    from tg500 import dumps
+
+    data[dumps.NAME_SLICE] = dumps.encode_name("Gamma")
+    path = tmp_path / "rec.bin"
+    path.write_bytes(bytes(data))
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_path_chosen(str(path))
+        await pilot.pause()
+        assert isinstance(app.screen, ChoiceScreen)
+        # Import mode: Whole bank, Append, Single / multiple.
+        await pilot.press("down", "down", "enter")
+        await pilot.pause()
+        assert isinstance(app.screen, ChoiceScreen)  # target bank
+        assert app.screen._title == "Target bank"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, ImportSingleScreen)
+        table = app.screen.query_one("#single-import-table", DataTable)
+        assert table.row_count == 1
+        assert table.get_row_at(0)[1] == "Gamma"
+        assert table.get_row_at(0)[2] == "---"
+        await pilot.press("space")
+        await pilot.pause()
+        assert table.get_row_at(0)[2] != "---"
 
 
 @pytest.mark.asyncio
@@ -56,34 +88,6 @@ async def test_import_picker_cancel_leaves_the_app_alone(tmp_path) -> None:
         await pilot.pause()
         assert not isinstance(app.screen, FilePickerScreen)
         assert app._import_folder == str(tmp_path)
-
-
-@pytest.mark.asyncio
-async def test_import_preview_records(tmp_path) -> None:
-    data = bytearray(206)
-    from tg500 import dumps
-
-    data[dumps.NAME_SLICE] = dumps.encode_name("Gamma")
-    path = tmp_path / "rec.bin"
-    path.write_bytes(bytes(data))
-    app = Tg500edApp(device=DemoDevice(), demo=True)
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        app._import_path_chosen(str(path))
-        await pilot.pause()
-        assert isinstance(app.screen, EditorScreen)
-        sd = app.screen.screen_data
-        assert isinstance(sd, LibraryImportScreen)
-        assert sd.records
-        status = str(app.query_one("#status", Static).content)
-        assert "record" in status.lower() or "import" in status.lower()
-        # The preview is a source-record table, not the generic editor's
-        # "Parameter / Value" page.
-        table = app.screen.query_one("#import-preview-table", DataTable)
-        assert table.row_count == 1
-        assert table.get_row_at(0)[2] == "Gamma"
-        assert table.get_row_at(0)[3] == "voice"
-        assert table.get_row_at(0)[4] == "choose with i"
 
 
 @pytest.mark.asyncio

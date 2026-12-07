@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from fake_midi import FakeTransport
-from textual.widgets import Input, Static
+from textual.widgets import Static
 
 from tg500 import backup, banks, bundle, dumps, importer, importplan, messages, model
 from tg500.bridge import Bridge
@@ -232,8 +232,8 @@ def test_import_screen_target_mapping() -> None:
 
 
 @pytest.mark.asyncio
-async def test_import_preview_has_a_write_key(tmp_path: Path) -> None:
-    from tg500ed.screens.editor import ImportPreviewScreen
+async def test_import_single_mapping_writes_the_typed_target(tmp_path: Path) -> None:
+    from tg500ed.screens.import_single import ImportSingleScreen
     from vinsynlib.ui.confirm import ConfirmScreen
 
     bridge, mem = _memory_bridge("Orig")
@@ -243,25 +243,33 @@ async def test_import_preview_has_a_write_key(tmp_path: Path) -> None:
         await pilot.pause()
         app._import_path_chosen(str(path))
         await pilot.pause()
-        assert isinstance(app.screen, ImportPreviewScreen)
-        # locked gate: the key refuses without a prompt or a write
-        mem.sent.clear()
-        await pilot.press("i")
+        # Import: Whole bank / Append / Single-multiple -> target bank.
+        await pilot.press("down", "down", "enter")
         await pilot.pause()
-        assert _writes(mem) == []
-        # armed: the key asks for a target, then a danger confirmation
-        app.action_arm_write()
-        await pilot.press("i")
-        await pilot.pause()
-        from vinsynlib.ui.prompt import PromptScreen
-
-        assert isinstance(app.screen, PromptScreen)
-        app.screen.query_one(Input).value = "int1-voices 5"
         await pilot.press("enter")
         await pilot.pause()
+        assert isinstance(app.screen, ImportSingleScreen)
+        await pilot.press("5", "enter")
+        await pilot.pause()
+        # locked gate: ctrl+s refuses and keeps the map.
+        mem.sent.clear()
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        assert isinstance(app.screen, ImportSingleScreen)
+        assert _writes(mem) == []
+        # armed: plan, confirm, write.
+        app.action_arm_write()
+        await pilot.press("ctrl+s")
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if isinstance(app.screen, ConfirmScreen):
+                break
         assert isinstance(app.screen, ConfirmScreen)
         await pilot.press("y")
-        await pilot.pause()
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if any(w.fmt == dumps.FMT_VOICE and w.mn == 5 for w in _writes(mem)):
+                break
         stored = [w for w in _writes(mem) if w.fmt == dumps.FMT_VOICE and w.mn == 5]
         assert len(stored) == 1
         assert stored[0].name == "Gamma"
