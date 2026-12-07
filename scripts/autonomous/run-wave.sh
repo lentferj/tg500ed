@@ -38,7 +38,7 @@ Branch: sample-import (do not switch, merge or push)
 
 Read docs/SAMPLE-IMPORT-WAVES.md and docs/SAMPLE-IMPORT-PLAN.md first. Complete
 only the tasks under "$wave" in the wave document. Delegate every atomic task
-to the `atomic-worker` subagent; do not implement code yourself. Use small
+to the \`atomic-worker\` subagent; do not implement code yourself. Use small
 tasks and the free-model ladder. Try each task at most three times per model,
 then move down the ladder. Run the focused tests named by the task. Do not
 commit; the shell runner commits only after the full gate passes.
