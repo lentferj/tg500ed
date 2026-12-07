@@ -17,6 +17,10 @@
 
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import tomllib
 from typing import Any
 
 from vinsynlib.config import DEFAULT_PATH, Settings, bind
@@ -29,6 +33,7 @@ __all__ = [
     "load_import_folder",
     "load_ui_state",
     "port",
+    "repair_config",
     "save_channel",
     "save_import_folder",
     "save_ui_state",
@@ -86,6 +91,90 @@ def save_import_folder(value: str, path: str | None = None) -> None:
     if not isinstance(value, str):
         raise TypeError(f"import folder must be str, not {type(value).__name__}")
     _settings.save_ui_state("import.folder", value, path)
+
+
+def _flatten_tables(
+    prefix: str,
+    value: Any,
+    out: dict[str, Any],
+) -> None:
+    """Flatten nested TOML tables into quoted dotted keys.
+
+    ``import.folder = "x"`` written without quotes parses as the table
+    ``import = {folder = "x"}``. The settings writer refuses any file with
+    a table, so a legacy line would freeze every later UI-state save. A list
+    (or an array of tables) is left alone: it is not one of this file's
+    scalars.
+    """
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _flatten_tables(f"{prefix}.{key}" if prefix else str(key), item, out)
+        return
+    if isinstance(value, list):
+        raise ValueError("a list is not a scalar settings value")
+    out[prefix] = value
+
+
+def _toml_key(key: str) -> str:
+    if key and all(
+        "a" <= char <= "z" or "A" <= char <= "Z" or "0" <= char <= "9" or char in "_-"
+        for char in key
+    ):
+        return key
+    return json.dumps(key, ensure_ascii=False)
+
+
+def repair_config(path: str | None = None) -> bool:  # noqa: C901 - one repair walk
+    """Flatten legacy unquoted dotted keys in the settings file.
+
+    An unquoted ``import.folder`` is a TOML table, which makes every later
+    scalar save refuse the file. Rewriting it as the quoted flat key heals
+    both the remembered import folder and the rest of the UI state. The
+    original file is kept as ``<path>.bak``; anything unreadable or holding a
+    list is left alone. Returns True when the file was rewritten.
+    """
+    target = path or DEFAULT_PATH
+    try:
+        with open(target, "rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    flat: dict[str, Any] = {}
+    try:
+        for key, value in data.items():
+            _flatten_tables(str(key), value, flat)
+    except ValueError:
+        return False
+    if flat == data:
+        return False
+    try:
+        shutil.copy2(target, f"{target}.bak")
+    except OSError:
+        # A backup failure must not block the repair; the write is atomic.
+        pass
+    lines = ["# tg500ed local config - gitignored, safe to delete."]
+    for key, value in flat.items():
+        if isinstance(value, bool):
+            rendered = "true" if value else "false"
+        elif isinstance(value, (int, float)):
+            rendered = str(value)
+        elif isinstance(value, str):
+            rendered = json.dumps(value, ensure_ascii=False)
+        else:
+            continue
+        lines.append(f"{_toml_key(key)} = {rendered}")
+    temporary = f"{target}.{os.getpid()}.tmp"
+    try:
+        with open(temporary, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        os.replace(temporary, target)
+    except OSError:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        return False
+    return True
 
 
 def load_ui_state(path: str | None = None) -> dict[str, Any]:

@@ -379,6 +379,43 @@ async def test_import_shows_progress_until_the_write_finishes(
         assert any(w.name in ("A", "B", "C", "D") for w in _writes(mem))
 
 
+@pytest.mark.asyncio
+async def test_planning_popup_is_visible_while_the_plan_resolves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tg500ed.screens.import_plan import ImportPlanScreen
+    from tg500ed.screens.import_planning import ImportPlanningScreen
+
+    real_snapshot = importplan.snapshot
+
+    def slow_snapshot(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(0.25)
+        return real_snapshot(*args, **kwargs)
+
+    monkeypatch.setattr(importplan, "snapshot", slow_snapshot)
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    path = _raw_file(tmp_path / "rec.bin", ("Alpha", "Beta"))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_path_chosen(str(path))
+        await pilot.pause()
+        await pilot.press("enter")  # Whole bank
+        await pilot.pause()
+        await pilot.press("enter")  # first target bank
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if isinstance(app.screen, ImportPlanningScreen):
+                break
+        assert isinstance(app.screen, ImportPlanningScreen)
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            if isinstance(app.screen, ImportPlanScreen):
+                break
+        assert isinstance(app.screen, ImportPlanScreen)
+        assert not isinstance(app._import_planning, ImportPlanningScreen)
+
+
 class SlowMemoryDevice(MemoryDevice):
     """MemoryDevice that spends time on each bulk dump, so a cancel can win."""
 

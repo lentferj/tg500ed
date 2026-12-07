@@ -100,3 +100,33 @@ def test_import_folder_rejects_non_strings(tmp_path: Path):
     assert config.load_import_folder(str(path)) == ""
     with pytest.raises(TypeError):
         config.save_import_folder(7, str(path))  # type: ignore[arg-type]
+
+
+def test_repair_config_flattens_an_unquoted_dotted_key(tmp_path: Path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        'port = "ESI"\n'
+        "channel = 2\n"
+        'import.folder = "/music/syx"\n'
+        'ui_bank = "int1-voices"\n',
+        encoding="utf-8",
+    )
+    assert config.load_import_folder(str(path)) == ""
+    assert config.repair_config(str(path)) is True
+    assert config.port(str(path)) == "ESI"
+    assert config.load_channel(str(path)) == 2
+    assert config.load_import_folder(str(path)) == "/music/syx"
+    assert Path(f"{path}.bak").exists()
+    # The writer previously refused because the file held a table; after
+    # the repair the rest of the UI state saves normally.
+    config.save_ui_state(bank="int2-voices", path=str(path))
+    assert config.load_ui_state(str(path))["bank"] == "int2-voices"
+
+
+def test_repair_config_leaves_flat_or_list_files_alone(tmp_path: Path):
+    flat = tmp_path / "flat.toml"
+    flat.write_text('port = "ESI"\n', encoding="utf-8")
+    assert config.repair_config(str(flat)) is False
+    listing = tmp_path / "list.toml"
+    listing.write_text("items = [1, 2]\n", encoding="utf-8")
+    assert config.repair_config(str(listing)) is False

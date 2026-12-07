@@ -488,7 +488,7 @@ class Tg500edApp(App):
         Binding("escape", "clear_search", "Clear search", show=False),
     ]
 
-    def __init__(  # noqa: PLR0913, PLR0915
+    def __init__(  # noqa: PLR0913, PLR0915, C901
         self,
         *,
         port: str = "",
@@ -576,6 +576,7 @@ class Tg500edApp(App):
         self._import_running: bool = False
         self._import_cancelled: bool = False
         self._import_progress: Any = None
+        self._import_planning: Any = None
         #: Bank keys whose ROM/card names are being read by a worker.
         self._bank_loads: set[str] = set()
         if favorites is not None:
@@ -604,6 +605,11 @@ class Tg500edApp(App):
         #: The chooser options currently on screen (source banks / targets).
         self._import_source_bank_options: list[str] = []
         self._import_target_options: list[Any] = []
+        if getattr(self, "_persist_ui", False):
+            try:
+                config.repair_config(self._config_path)
+            except Exception:
+                pass
         self._restore_import_folder()
         self.gate: Any = None
         self.session: Any = None
@@ -3982,6 +3988,7 @@ class Tg500edApp(App):
             self._set_status("import already running; press Esc to stop it")
             return
         self._import_running = True
+        self._push_planning("Resolving the selected map ...")
         self._set_status("import: resolving the selected map ...")
         self._single_plan_worker(result)
 
@@ -3992,7 +3999,7 @@ class Tg500edApp(App):
         except Exception as exc:
             self.call_from_thread(self._g01_plan_failed, str(exc))
             return
-        self.call_from_thread(self._confirm_import_plan, plan)
+        self.call_from_thread(self._planning_ready, plan)
 
     def _build_single_plan(self, result: list[tuple[Any, int]]) -> Any:
         source = self._import_source
@@ -4225,6 +4232,7 @@ class Tg500edApp(App):
             self._set_status("import already running; press Esc to stop it")
             return
         self._import_running = True
+        self._push_planning("Resolving the destination banks and dependencies ...")
         self._set_status("import: resolving bank dependencies ...")
         self._g01_plan_worker(bank_key, slot)
 
@@ -4235,13 +4243,36 @@ class Tg500edApp(App):
         except Exception as exc:
             self.call_from_thread(self._g01_plan_failed, str(exc))
             return
-        self.call_from_thread(self._confirm_import_plan, plan)
+        self.call_from_thread(self._planning_ready, plan)
+
+    def _push_planning(self, message: str) -> None:
+        from tg500ed.screens.import_planning import ImportPlanningScreen
+
+        self._dismiss_planning()
+        screen = ImportPlanningScreen(message)
+        self._import_planning = screen
+        self.push_screen(screen)
+
+    def _dismiss_planning(self) -> None:
+        screen = self._import_planning
+        self._import_planning = None
+        if screen is not None:
+            try:
+                screen.dismiss(None)
+            except Exception:
+                pass
+
+    def _planning_ready(self, plan: Any) -> None:
+        self._dismiss_planning()
+        self._confirm_import_plan(plan)
 
     def _g01_plan_failed(self, message: str) -> None:
         self._import_running = False
+        self._dismiss_planning()
         self._set_status(f"import refused: {message}", refused=True)
 
     def _confirm_import_plan(self, plan: Any) -> None:
+        self._dismiss_planning()
         self._import_running = False
         if not plan.steps:
             self._set_status("import: the plan is empty", refused=True)

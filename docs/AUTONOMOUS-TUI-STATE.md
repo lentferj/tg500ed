@@ -55,6 +55,8 @@ A26c closes the run with the full gate and review ledger.
 | A30 Sibling import flow | done | orchestrator | uncommitted | `I` now runs file → source bank → Import chooser (`Whole bank` / `Append to free slots` / `Single / multiple programs`); whole/append feed `Planner.plan_bank`/`plan_append` and the existing confirmation/write path; single/multiple opens `ImportSingleScreen` (`#`, name, target, state; space, typed digits + enter, A/U, w, ctrl+s, l preview, esc); `INIT*` slots count as free for append; non-G01 whole/append plans all records; old one-off preview removed from the flow; import tests updated |
 | A31 Import gate retention and alarm styling | done | orchestrator | uncommitted | new `ImportPlanScreen` holds a resolved plan, shows every step and a red `locked` gate line, lets `w` arm the shared gate, and `ctrl+s` refuses in place (red status) instead of dismissing the plan; single-mapping gate refuses red in place; main `#status.refused` is a red alarm bar; tests cover both locked paths and the alarm class |
 | A32 Import progress, BulkPr guard and stale-frame reads | done | orchestrator | uncommitted | `ImportProgressScreen` (ProgressBar/ETA, current record, failures, Esc cancels after the record in flight) stays up for the whole write; plan/mapping screens show `BulkPr` in red and `p` turns it off in place; a write refuses when BulkPr is on and reopens the plan instead of losing it; `Bridge` flushes the rtmidi queue and tolerates late/stale frames instead of shifting every read by one; tests for progress, alarm/gate retention, and bridge retry/wrong-record semantics |
+| A33 Import folder persistence repair | done | orchestrator | uncommitted | a legacy unquoted `import.folder` is a TOML table, hiding the key and making every settings write refuse; `config.repair_config` flattens tables to quoted dotted keys (with a `.bak`), runs at startup when UI state is persistent, and the import picker now restores the last folder; tests cover repair, no-op and list refusal |
+| A34 Import planning popup | done | orchestrator | uncommitted | whole/append and single-map plan resolution now run behind a modal `ImportPlanningScreen` with a spinner and status line, instead of only the main status bar; it dismisses into `ImportPlanScreen` on success or a red status on failure; test holds the snapshot slow and asserts the popup is visible first |
 
 ## Model ledger
 
@@ -93,6 +95,8 @@ A26c closes the run with the full gate and review ledger.
 | A30 | orchestrator | done |
 | A31 | orchestrator | done |
 | A32 | orchestrator | done |
+| A33 | orchestrator | done |
+| A34 | orchestrator | done |
 
 ## Known constraints
 
