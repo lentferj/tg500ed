@@ -124,7 +124,78 @@ def _toml_key(key: str) -> str:
     return json.dumps(key, ensure_ascii=False)
 
 
-def repair_config(path: str | None = None) -> bool:  # noqa: C901 - one repair walk
+_HEADER = "# tg500ed local config - gitignored, safe to delete."
+
+
+def _write_config(target: str, data: dict[str, Any]) -> bool:
+    """Rewrite a settings file with every dotted key quoted."""
+    lines = [_HEADER]
+    for key, value in data.items():
+        if isinstance(value, bool):
+            rendered = "true" if value else "false"
+        elif isinstance(value, (int, float)):
+            rendered = str(value)
+        elif isinstance(value, str):
+            rendered = json.dumps(value, ensure_ascii=False)
+        else:
+            continue
+        lines.append(f"{_toml_key(key)} = {rendered}")
+    temporary = f"{target}.{os.getpid()}.tmp"
+    try:
+        with open(temporary, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        os.replace(temporary, target)
+    except OSError:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def _update_config(target: str, changes: dict[str, Any]) -> bool:  # noqa: C901
+    """Merge scalars into the settings file, keeping dotted keys quoted.
+
+    ``vinsynlib.Settings.update`` writes each key verbatim.  A legacy quoted
+    ``"import.folder"`` therefore came back as the unquoted ``import.folder``
+    -- a TOML table -- and every later save refused the file.  This writer
+    uses :func:`_toml_key`, the same rule the ui-state writer uses.
+    """
+    try:
+        with open(target, encoding="utf-8") as handle:
+            first = handle.readline()
+    except OSError:
+        first = ""
+    if first.startswith("#") and first.strip() and "tg500ed" not in first:
+        return False
+    try:
+        with open(target, "rb") as handle:
+            data = tomllib.load(handle)
+    except FileNotFoundError:
+        data = {}
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    if any(isinstance(value, (dict, list)) for value in data.values()):
+        # Heal an old unquoted dotted key first, then merge into the flat map.
+        if not repair_config(target):
+            return False
+        try:
+            with open(target, "rb") as handle:
+                data = tomllib.load(handle)
+        except (OSError, tomllib.TOMLDecodeError):
+            return False
+        if any(isinstance(value, (dict, list)) for value in data.values()):
+            return False
+    for key, value in changes.items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    return _write_config(target, data)
+
+
+def repair_config(path: str | None = None) -> bool:
     """Flatten legacy unquoted dotted keys in the settings file.
 
     An unquoted ``import.folder`` is a TOML table, which makes every later
@@ -152,29 +223,7 @@ def repair_config(path: str | None = None) -> bool:  # noqa: C901 - one repair w
     except OSError:
         # A backup failure must not block the repair; the write is atomic.
         pass
-    lines = ["# tg500ed local config - gitignored, safe to delete."]
-    for key, value in flat.items():
-        if isinstance(value, bool):
-            rendered = "true" if value else "false"
-        elif isinstance(value, (int, float)):
-            rendered = str(value)
-        elif isinstance(value, str):
-            rendered = json.dumps(value, ensure_ascii=False)
-        else:
-            continue
-        lines.append(f"{_toml_key(key)} = {rendered}")
-    temporary = f"{target}.{os.getpid()}.tmp"
-    try:
-        with open(temporary, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(lines) + "\n")
-        os.replace(temporary, target)
-    except OSError:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        return False
-    return True
+    return _write_config(target, flat)
 
 
 def load_ui_state(path: str | None = None) -> dict[str, Any]:
@@ -232,4 +281,4 @@ def save_ui_state(  # noqa: PLR0913 -- one keyword per persisted scalar
         "ui_categories": ",".join(sorted(categories)) if categories else None,
         "ui_autoload": autoload,
     }
-    _settings.update(path, **changes)
+    _update_config(path or DEFAULT_PATH, changes)

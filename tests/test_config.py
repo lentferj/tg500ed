@@ -130,3 +130,24 @@ def test_repair_config_leaves_flat_or_list_files_alone(tmp_path: Path):
     listing = tmp_path / "list.toml"
     listing.write_text("items = [1, 2]\n", encoding="utf-8")
     assert config.repair_config(str(listing)) is False
+
+
+def test_save_ui_state_keeps_a_dotted_key_quoted(tmp_path: Path):
+    path = tmp_path / "config.toml"
+    config.save_import_folder("/music/syx", str(path))
+    config.save_ui_state(bank="int1-voices", slot=3, path=str(path))
+    text = path.read_text(encoding="utf-8")
+    assert '"import.folder"' in text
+    assert config.load_import_folder(str(path)) == "/music/syx"
+    # A second save must not turn the quoted key into a TOML table.
+    config.save_ui_state(bank="pre4-voices", slot=0, path=str(path))
+    assert config.load_import_folder(str(path)) == "/music/syx"
+    assert config.load_ui_state(str(path))["bank"] == "pre4-voices"
+
+
+def test_save_ui_state_heals_a_legacy_unquoted_key(tmp_path: Path):
+    path = tmp_path / "config.toml"
+    path.write_text('import.folder = "/music/syx"\n', encoding="utf-8")
+    config.save_ui_state(bank="int1-voices", slot=3, path=str(path))
+    assert config.load_import_folder(str(path)) == "/music/syx"
+    assert config.load_ui_state(str(path))["bank"] == "int1-voices"
