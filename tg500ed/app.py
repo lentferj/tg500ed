@@ -4758,8 +4758,10 @@ class Tg500edApp(App):
         )
         self.push_screen(screen, self._single_mapping_done)
 
-    def _preview_import_record(self, record: Any) -> str:
-        """Load one source record into the edit buffer (read-only preview)."""
+    def _preview_import_record(self, record: Any, *, overwrite: bool = False) -> str:
+        """Preview one source record; performances get a real pre-listen."""
+        if str(getattr(record, "kind", "")) == dumps.PERFORMANCE:
+            return self._prelisten_performance(record, overwrite=overwrite)
         from tg500ed.screens.library_send import Tg500LibraryPreviewer
 
         result = Tg500LibraryPreviewer(self).preview(
@@ -4767,6 +4769,192 @@ class Tg500edApp(App):
         )
         detail = f": {result.detail}" if result.detail else ""
         return f"preview: {result.outcome}{detail}"
+
+    def _prelisten_performance(  # noqa: C901, PLR0911, PLR0912, PLR0915
+        self, record: Any, *, overwrite: bool
+    ) -> str:
+        """Write dependency voices to temporary slots, load the rewritten
+        performance, audition it, then restore the temporary slots.
+
+        Strict mode uses only free (or already identical) target voice slots;
+        overwrite mode borrows slots and puts the old records back through the
+        shared session's undo log.
+        """
+        if (
+            self.demo
+            or not self.port
+            or self.device is None
+            or isinstance(self.device, DemoDevice)
+        ):
+            return "pre-listen: no real MIDI port"
+        gate = self.gate if isinstance(self.gate, SessionGate) else None
+        if gate is None or not gate.armed:
+            return "pre-listen: write gate is locked; press w to arm it"
+        source = self._import_source
+        target_key = self._import_target_bank
+        if source is None or target_key is None:
+            return "pre-listen: no source or target bank"
+        try:
+            target = banks.bank(self.profile_obj, target_key)
+            destination = importplan.snapshot(self.device, self.profile_obj)
+        except Exception as exc:
+            return f"pre-listen failed: {exc}"
+        number = record.mn if record.mn is not None else record.index
+        selection = (str(record.source_bank or ""), int(number))
+        try:
+            plan, borrowed = self._plan_prelisten(
+                source,
+                target_key,
+                selection,
+                target.first,
+                destination,
+                overwrite,
+            )
+        except importplan.PlanError as exc:
+            if not overwrite:
+                return (
+                    f"pre-listen needs free voice slots: {exc}; "
+                    "press L to overwrite temporarily"
+                )
+            return f"pre-listen failed: {exc}"
+        root = next((step for step in plan.steps if step.root), None)
+        if root is None:
+            return "pre-listen failed: no performance step"
+        dependencies = [step for step in plan.steps if not step.root]
+        session = self._shared_session(self.device, gate)
+        log_start = len(session.log)
+        written = 0
+        error: str | None = None
+        result: Any = None
+        try:
+            from tg500 import syxdb
+
+            for step in dependencies:
+                original = destination.payload(step.target.bank, step.target.slot)
+                if original is not None:
+                    try:
+                        if syxdb.sound_digest(
+                            original, step.kind
+                        ) == syxdb.sound_digest(step.data, step.kind):
+                            continue
+                    except Exception:
+                        if original == step.data:
+                            continue
+                bank = banks.bank(self.profile_obj, step.target.bank)
+                if bank.memory_type is None:
+                    raise ValueError(f"{bank.label} has no memory type")
+                frame = messages.bulk_dump(
+                    0,
+                    bank.format,
+                    bank.memory_type,
+                    step.target.slot,
+                    step.data,
+                )
+                session.write(
+                    dumps.parse_dump(frame),
+                    action=(
+                        f"pre-listen dependency {bank.label} {step.target.slot:02d}"
+                    ),
+                )
+                written += 1
+            from tg500ed.screens.library_send import Tg500LibraryPreviewer
+
+            result = Tg500LibraryPreviewer(self, autoplay=lambda: True).preview(
+                root.data, "performance"
+            )
+        except Exception as exc:
+            error = str(exc)
+        restore_error: str | None = None
+        try:
+            while len(session.log) > log_start:
+                session.undo()
+        except Exception as exc:
+            restore_error = str(exc)
+        if error:
+            suffix = f"; restore failed: {restore_error}" if restore_error else ""
+            return f"pre-listen failed: {error}{suffix}"
+        if restore_error:
+            return (
+                f"pre-listen: restore failed: {restore_error}; check the safety backup"
+            )
+        detail = f": {result.detail}" if result is not None and result.detail else ""
+        outcome = result.outcome if result is not None else "unknown"
+        played = (
+            "auditioned"
+            if result is not None and getattr(result, "played", False)
+            else "not auditioned"
+        )
+        borrowed_note = f"; {len(borrowed)} slot(s) borrowed"
+        return (
+            f"pre-listen: {outcome}{detail}; {played}; "
+            f"{written} temporary write(s) restored{borrowed_note}"
+        )
+
+    def _plan_prelisten(  # noqa: PLR0913, PLR0917
+        self,
+        source: Any,
+        target_key: str,
+        selection: tuple[str, int],
+        root_slot: int,
+        destination: Any,
+        overwrite: bool,
+    ) -> tuple[Any, list[tuple[str, int]]]:
+        borrowed: list[tuple[str, int]] = []
+        current = destination
+        for _ in range(8):
+            planner = importplan.Planner(
+                source, current, target_profile=self.profile_obj
+            )
+            try:
+                plan = planner.plan_single([selection], target_key, slots=[root_slot])
+            except importplan.PlanError as exc:
+                if not overwrite:
+                    raise
+                match = re.search(r"no free slot in '([^']+)'", str(exc))
+                if match is None:
+                    raise
+                bank_key = match.group(1)
+                slot = self._choose_overwrite_slot(current, bank_key, borrowed)
+                if slot is None:
+                    raise
+                current = self._copy_destination(current)
+                current.records.setdefault(bank_key, {}).pop(slot, None)
+                borrowed.append((bank_key, slot))
+                continue
+            return plan, borrowed
+        raise importplan.PlanError(
+            "no free voice slot for the performance dependencies"
+        )
+
+    @staticmethod
+    def _copy_destination(destination: Any) -> Any:
+        return importplan.Destination(
+            records={key: dict(value) for key, value in destination.records.items()},
+            counts=dict(destination.counts),
+            first=dict(destination.first),
+        )
+
+    def _choose_overwrite_slot(
+        self,
+        destination: Any,
+        bank_key: str,
+        borrowed: list[tuple[str, int]],
+    ) -> int | None:
+        count = int(destination.count(bank_key))
+        first = int(destination.first_slot(bank_key))
+        if count <= 0:
+            return None
+        used = {slot for key, slot in borrowed if key == bank_key}
+        candidates = [slot for slot in range(first, first + count) if slot not in used]
+        if not candidates:
+            return None
+
+        def rank(slot: int) -> tuple[int, int]:
+            name = destination.name(bank_key, slot)
+            initial = not name or name.upper().startswith("INIT")
+            return (0 if initial else 1, -slot)
+
+        return min(candidates, key=rank)
 
     def _single_mapping_done(self, result: list[tuple[Any, int]] | None) -> None:
         if not result:

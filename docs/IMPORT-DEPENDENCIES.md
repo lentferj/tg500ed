@@ -62,6 +62,35 @@ performance's active layers that address a non-ROM voice (`int…`/`voice…` or
 `card…`), i.e. the dependencies an import can try to pull in; preset `pre…`
 layers are ROM and are not counted.
 
+## Performance pre-listen
+
+The selective-import mapping table has two pre-listen keys for performances:
+
+- **`l` — strict (default).** Resolve the layer dependencies with the same
+  planner. A dependency may use a free target voice slot or an existing target
+  record with the same sound digest. If neither exists, nothing is written and
+  the status says how to use `L`.
+- **`L` — overwrite.** If strict allocation cannot find a free slot, borrow a
+  writable slot (preferring an `INIT`/blank name, then the highest slot),
+  overwrite it for the audition, and restore the old record from the shared
+  session's undo log afterwards. A crash still leaves the arm backup on disk.
+
+Both paths:
+
+1. require an armed gate (`w`),
+2. write only the dependency voices, not stored performance slots,
+3. rewrite the performance's pointers in memory,
+4. load the rewritten performance into the performance edit buffer and verify
+   the read-back,
+5. audition the phrase (auto-play is forced for this explicit pre-listen),
+6. undo every temporary voice write and report how many were restored.
+
+They do not store the performance; the edit buffer remains the previewed
+performance. The unit must be in performance play for the audition to reflect
+it. The library screen's own `l` remains the byte-level edit-buffer preview;
+use `I` → Sysex library → performance → `l`/`L` for the dependency-aware
+pre-listen.
+
 ## The library `i` send
 
 `Tg500LibrarySender` remains a flat send: it writes the visible selection to

@@ -60,6 +60,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         Binding("U", "clear_all", "Clear", show=True),
         Binding("F", "cycle_source_view", "Favourites", show=True),
         Binding("l", "preview", "Preview", show=True),
+        Binding("L", "prelisten_overwrite", "Pre-listen (overwrite)", show=True),
         Binding("w", "toggle_gate", "Write gate", show=True),
         Binding("p", "protect_off", "BulkPr off", show=True),
         Binding("ctrl+s", "confirm", "Import", show=True, priority=True),
@@ -270,9 +271,10 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
                     "w gate",
                     "ctrl+s import",
                     "l preview",
+                    "L pre-listen overwrite",
                     "esc cancel",
                 ),
-                cap=11,
+                cap=12,
             )
 
     def on_mount(self) -> None:
@@ -485,6 +487,25 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             "non-favs": "non-favourites",
         }[self._source_view]
         self._say(f"source view: {label}")
+
+    def action_prelisten_overwrite(self) -> None:
+        """``L``: audition a performance, borrowing voice slots if needed."""
+        current = self._cursor_record()
+        if current is None:
+            self._say("no source record selected")
+            return
+        _index, record = current
+        if self._on_preview is None:
+            self._say("pre-listen: no adapter wired")
+            return
+        try:
+            result = self._on_preview(record, overwrite=True)
+        except Exception as exc:
+            self._say(f"pre-listen failed: {exc}")
+            return
+        self._say(
+            str(result) if result else f"pre-listened {getattr(record, 'name', record)}"
+        )
 
     def action_toggle_gate(self) -> None:
         self._check_protect()

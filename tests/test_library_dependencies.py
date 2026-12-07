@@ -301,3 +301,102 @@ async def test_mapping_shows_the_non_rom_voice_count(tmp_path: Path) -> None:
         table = screen.query_one("#single-import-table", DataTable)
         assert table.get_row_at(0)[5] == "1"
         assert table.get_row_at(1)[5] == "-"
+
+
+def _prelisten_app(tmp_path: Path, *, free_slot: bool = False) -> tuple[Any, Any, Any]:
+    from tg500 import messages
+    from tg500.importer import ImportSource
+
+    bridge, mem = _memory_bridge("Orig")
+    # Make the target voices distinct from the source voice so the planner
+    # cannot satisfy the dependency by digest reuse.
+    for key, frame in list(mem.records.items()):
+        if key[0] != dumps.FMT_VOICE or key[1] != 0:
+            continue
+        record = dumps.parse_dump(frame)
+        data = bytearray(record.data)
+        data[0] = 0x22
+        mem.records[key] = messages.bulk_dump(0, record.fmt, 0, key[2], bytes(data))
+    if free_slot:
+        init = bytearray(206)
+        init[0] = 0x22
+        init[dumps.NAME_SLICE] = dumps.encode_name("Init Vce")
+        mem.records[(dumps.FMT_VOICE, 0, 3)] = messages.bulk_dump(
+            0, dumps.FMT_VOICE, 0, 3, bytes(init)
+        )
+    app = _make_app(bridge, tmp_path)
+    voice = _row(
+        "voice",
+        _voice(),
+        name="LibVoice",
+        source_label="voice3",
+        source_slot=3,
+    )
+    performance = _row(
+        "performance",
+        _performance(voice_number=3),
+        name="LibPerf",
+        source_label="perf1",
+        source_slot=0,
+        row_id=2,
+    )
+    app._library_source_rows = {"voice": [voice], "performance": [performance]}
+    roots, records = app._library_import_records("performance", [performance])
+    app._import_source = ImportSource(
+        path="sysex library · performance",
+        container="library",
+        records=tuple(records),
+        device=None,
+    )
+    app._import_target_bank = "int1-performances"
+    return app, mem, roots[0]
+
+
+@pytest.mark.asyncio
+async def test_performance_prelisten_strict_needs_a_free_slot(tmp_path: Path) -> None:
+    app, _mem, performance = _prelisten_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        result = app._preview_import_record(performance)
+        assert "needs free voice slots" in result
+        assert "press L" in result
+
+
+@pytest.mark.asyncio
+async def test_performance_prelisten_strict_uses_a_free_slot(tmp_path: Path) -> None:
+    app, mem, performance = _prelisten_app(tmp_path, free_slot=True)
+    original = bytes(mem.records[(dumps.FMT_VOICE, 0, 3)])
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        result = app._preview_import_record(performance)
+        assert result.startswith("pre-listen: verified")
+        assert "auditioned" in result
+        assert "0 slot(s) borrowed" in result
+        assert app.session is not None and len(app.session.log) == 0
+        assert (
+            dumps.parse_dump(mem.records[(dumps.FMT_VOICE, 0, 3)]).data
+            == dumps.parse_dump(original).data
+        )
+
+
+@pytest.mark.asyncio
+async def test_performance_prelisten_overwrite_restores_borrowed_slot(
+    tmp_path: Path,
+) -> None:
+    app, mem, performance = _prelisten_app(tmp_path)
+    original = bytes(mem.records[(dumps.FMT_VOICE, 0, 62)])
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        result = app._preview_import_record(performance, overwrite=True)
+        assert result.startswith("pre-listen: verified")
+        assert "auditioned" in result
+        assert "restored" in result
+        assert "1 slot(s) borrowed" in result
+        assert app.session is not None and len(app.session.log) == 0
+        assert (
+            dumps.parse_dump(mem.records[(dumps.FMT_VOICE, 0, 62)]).data
+            == dumps.parse_dump(original).data
+        )
