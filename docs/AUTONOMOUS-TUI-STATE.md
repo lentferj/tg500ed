@@ -70,6 +70,7 @@ A26c closes the run with the full gate and review ledger.
 | A45 F/v cycle: all → this bank's favourites → this kind's favourites | done | orchestrator | uncommitted | `VIEW_KIND_FAVS` collects the favourites of every present bank with the current bank's kind (all VCE banks, all PERF banks, ...), shown in the slot pane with the `Slot` column naming each bank; row-aware `_slot_bank`/`_row_target` make detail, select, editor, auto-load, favourite/rating/tags/note, export, store and init use the row's bank. `VIEW_NON_FAVS` remains readable for old state but is no longer in the cycle. Tests cover cross-bank aggregation, the dynamic label and the `F` key. |
 | A46 Sysex library legend and empty-state hint | done | orchestrator | uncommitted | the shared `LibraryScreen` has the bindings but no legend (the app adds no native Footer) and an empty store only said 'no records'; `Tg500LibraryScreen` adds a full-width `BrowserLegend` (`I import`, `c capture`, `i send`, `l preview`, `a/p auto`, `v view`, `s sort`, `/ search`, `f/*/t/n/V`, `w`, `D`, `E`, `esc/q`), an empty title/detail hint naming import and capture, and keeps the dialog at `1fr` so the legend stays visible; tests cover the legend, the empty hint and `l` reaching preview instead of the app's priority pane switch |
 | A47 Library: audible audition, own import folder, targeted send backup | done | orchestrator | uncommitted | the audition held note-on and note-off in the same instant, so `p`/auto-play made no sound; it now holds each note 150 ms with a 20 ms gap and the toggle says it auditions after a verified preview. The library's `I` picker remembers `library.import.folder` instead of moving the main `I` picker's `import.folder` (both persist separately). A library send plans its target slots first and takes a `backup_targets` copy of just those records, not a second whole-unit dump; the legend distinguishes `I file→library` from `i send→unit`. Tests cover the separate folders, the one-record send backup and the library legend. |
+| A48 I also imports from the sysex library | done | orchestrator | uncommitted | `I` now opens an import-source chooser (File / Sysex library); the library choice groups rows by `kind` (voices, performances, drum kits, multis; setup excluded), builds the same `ImportSource` with ordinal source numbers and the TG500 profile, and feeds the existing whole/append/single → target-bank → mapping → plan/write flow. The library's `i` send is unchanged; a cancelled mode chooser reopens the library source, not the file picker. Tests cover the source chooser, a library with voices and performances, the kind grouping, the kind-specific mode label and the mapping row. |
 
 ## Model ledger
 
@@ -123,6 +124,7 @@ A26c closes the run with the full gate and review ledger.
 | A45 | orchestrator | done |
 | A46 | orchestrator | done |
 | A47 | orchestrator | done |
+| A48 | orchestrator | done |
 ## Known constraints
 
 - No hardware writes in this run; read-only smoke only.

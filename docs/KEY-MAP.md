@@ -52,7 +52,7 @@ this file mirrors the application shell, not every modal.
 | r | reload | Reload banks / live names |
 | Ctrl+S | scan | Scan MIDI ports and reconnect |
 | / | focus_search | Search |
-| I | import | File browser → whole / append / single mapping |
+| I | import | Source chooser (file / sysex library) → whole / append / single mapping |
 | L | library | Library |
 | D | dedupe | Dedupe |
 | x | effects | Effects editor |
@@ -92,7 +92,10 @@ its `.syx` files manually.
 Inside the editor / import preview, `[` and `]` step editor pages (voice osc/pitch/LFO/…,
 performance layer, multi part, drum key) and `Esc`/`q` close. Other pushed
 screens use their own bindings (`RemoteScreen`, `DedupeModal`, `BackupModal`,
-library). The import preview adds `i` to map and write the parsed records;
+library). `I` first chooses the source: a file or the sysex library. The library source
+groups its rows by Yamaha kind (voices, performances, …), then both sources use
+the same source-bank → whole/append/single → target-bank → mapping flow. The
+import preview adds `i` to map and write the parsed records;
 `Esc`/`q` in the import flow steps back one screen (mapping → target bank →
 mode → source bank/file picker) without redoing the earlier choices; a running
 import reports `n/m` progress and `Esc` stops it between records (writes

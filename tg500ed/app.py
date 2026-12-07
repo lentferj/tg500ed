@@ -186,6 +186,22 @@ _FMT_BY_KIND: dict[str, str] = {
     banks.Kind.SETUP: dumps.FMT_SETUP,
 }
 
+#: The formats a sysex-library row can be imported as. Setup is deliberately
+#: absent: the import planner targets stored sound banks, not the setup record.
+_LIBRARY_IMPORT_FORMATS: dict[str, str] = {
+    "voice": dumps.FMT_VOICE,
+    "performance": dumps.FMT_PERF,
+    "multi": dumps.FMT_MULTI,
+    "drum": dumps.FMT_DRUM,
+}
+_LIBRARY_IMPORT_ORDER: tuple[str, ...] = ("voice", "performance", "drum", "multi")
+
+
+def _normalise_library_import_kind(kind: str) -> str:
+    """The bank kind a library row imports as (drum kit -> drum)."""
+    return "drum" if kind == "drum kit" else kind
+
+
 #: The application name used for the shared per-platform favourites database.
 FAVOURITES_APP_NAME = "tg500ed"
 
@@ -703,6 +719,13 @@ class Tg500edApp(App):
         #: The chooser options currently on screen (source banks / targets).
         self._import_source_bank_options: list[str] = []
         self._import_target_options: list[Any] = []
+        #: True while the import source is the sysex library, so a cancelled
+        #: mode chooser reopens the library source rather than the file picker.
+        self._import_from_library: bool = False
+        #: Sysex-library import source grouped by Yamaha kind, and the kind
+        #: order the chooser showed.
+        self._library_source_rows: dict[str, list[Any]] = {}
+        self._library_source_kinds: list[str] = []
         if getattr(self, "_persist_ui", False):
             try:
                 config.repair_config(self._config_path)
@@ -4218,12 +4241,136 @@ class Tg500edApp(App):
     open_dedupe = _open_dedupe
 
     def action_import(self) -> None:
-        """``I``: open a file browser for a ``.syx``/``.mid``/raw import.
+        """``I``: choose a file or the sysex library as the import source.
 
-        The file is not read until one is chosen; nothing reaches the
-        wire.  Only a preview of the records is shown.
+        Both sources feed the same source-bank → whole/append/single →
+        target-bank → mapping flow.  The library choice groups its rows by
+        the Yamaha record kind, so one import targets one bank kind.
         """
-        self._open_import_picker()
+        self._choose_import_source()
+
+    def _choose_import_source(self) -> None:
+        from tg500ed.screens.import_choice import ImportChoiceScreen
+
+        self.push_screen(
+            ImportChoiceScreen("Import source", ["File", "Sysex library"], 0),
+            self._import_source_chosen,
+        )  # type: ignore[arg-type]
+
+    def _import_source_chosen(self, index: int | None) -> None:
+        if index is None:
+            return
+        if index == 0:
+            self._open_import_picker()
+            return
+        self._open_sysex_import_source()
+
+    def _open_sysex_import_source(self) -> None:
+        """Offer the sysex library's rows grouped by Yamaha record kind."""
+        from tg500 import syxdb
+        from tg500ed.screens.import_choice import ImportChoiceScreen
+
+        chosen = self.library_path
+        if chosen is None and self.demo:
+            chosen = ":memory:"
+        library = None
+        try:
+            library = (
+                syxdb.SyxLibrary(chosen) if chosen is not None else syxdb.SyxLibrary()
+            )
+            rows = list(library.list_records())
+        except Exception as exc:
+            self._set_status(f"sysex library: {exc}", refused=True)
+            return
+        finally:
+            if library is not None:
+                try:
+                    library.close()
+                except Exception:
+                    pass
+        grouped: dict[str, list[Any]] = {}
+        for row in rows:
+            kind = _normalise_library_import_kind(str(getattr(row, "kind", "") or ""))
+            if kind not in _LIBRARY_IMPORT_FORMATS:
+                continue
+            grouped.setdefault(kind, []).append(row)
+        if not grouped:
+            self._set_status(
+                "sysex library: no importable records; press L and I/c to add some",
+                refused=True,
+            )
+            return
+        kinds = [kind for kind in _LIBRARY_IMPORT_ORDER if kind in grouped]
+        self._library_source_rows = grouped
+        self._library_source_kinds = kinds
+        if len(kinds) == 1:
+            self._sysex_library_kind_chosen(0)
+            return
+        self.push_screen(
+            ImportChoiceScreen(
+                "Library source",
+                [
+                    f"{plural_for_kind(kind).capitalize()} ({len(grouped[kind])})"
+                    for kind in kinds
+                ],
+                0,
+            ),
+            self._sysex_library_kind_chosen,
+        )  # type: ignore[arg-type]
+
+    def _sysex_library_kind_chosen(self, index: int | None) -> None:
+        if index is None:
+            self._choose_import_source()
+            return
+        try:
+            kind = self._library_source_kinds[index]
+        except (IndexError, TypeError):
+            return
+        rows = self._library_source_rows.get(kind, [])
+        fmt = _LIBRARY_IMPORT_FORMATS[kind]
+        width = dumps.FORMATS[fmt][1]
+        from tg500.importer import ImportSource, SourceRecord
+
+        records: list[SourceRecord] = []
+        for ordinal, row in enumerate(rows):
+            raw = bytes(getattr(row, "record", b"") or b"")
+            if width is not None and len(raw) != width:
+                continue
+            name = str(getattr(row, "name", "") or "")
+            if not name:
+                continue
+            records.append(
+                SourceRecord(
+                    index=ordinal,
+                    kind=kind,
+                    name=name,
+                    raw=raw,
+                    fmt=fmt,
+                    mt=None,
+                    mn=None,
+                    device=None,
+                    source_bank=kind,
+                    source_profile="tg500",
+                )
+            )
+        if not records:
+            self._set_status(f"sysex library: no usable {kind} records", refused=True)
+            return
+        self._import_source = ImportSource(
+            path=f"sysex library · {kind}",
+            container="library",
+            records=tuple(records),
+            device=None,
+        )
+        self._import_source_bank = kind
+        self._import_source_bank_options = []
+        self._import_mode = None
+        self._import_source_slot = None
+        self._import_plan = None
+        self._import_target_bank = None
+        self._single_mapping_result = None
+        self._import_from_library = True
+        self._choose_import_mode()
 
     def _remember_import_folder(self, folder: str, row: int) -> None:
         """Keep the picker's folder and row for the next direct import."""
@@ -4281,6 +4428,7 @@ class Tg500edApp(App):
         self._import_plan = None
         self._import_target_bank = None
         self._single_mapping_result = None
+        self._import_from_library = False
         records = list(getattr(source, "records", ()) or ())
         if not records:
             self._set_status(f"import: {path} holds no records")
@@ -4374,6 +4522,8 @@ class Tg500edApp(App):
             # multi-bank container; otherwise the file picker is behind us.
             if self._import_source_bank_options:
                 self._choose_import_source_bank()
+            elif self._import_from_library:
+                self._open_sysex_import_source()
             else:
                 self._open_import_picker()
             return

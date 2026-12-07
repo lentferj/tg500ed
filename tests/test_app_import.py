@@ -17,6 +17,11 @@ async def test_import_binding_opens_file_picker(tmp_path) -> None:
         await pilot.pause()
         await pilot.press("I")
         await pilot.pause()
+        assert isinstance(app.screen, ChoiceScreen)
+        assert app.screen._title == "Import source"
+        assert app.screen._choices == ["File", "Sysex library"]
+        await pilot.press("enter")  # File
+        await pilot.pause()
         # A file browser is pushed.
         assert isinstance(app.screen, FilePickerScreen)
 
@@ -34,6 +39,8 @@ async def test_import_picker_choice_opens_the_mode_chooser(tmp_path) -> None:
         await pilot.pause()
         app._import_folder = str(tmp_path)
         await pilot.press("I")
+        await pilot.pause()
+        await pilot.press("enter")  # File
         await pilot.pause()
         assert isinstance(app.screen, FilePickerScreen)
         await pilot.press("down")  # `..` -> `rec.bin`
@@ -172,6 +179,8 @@ async def test_import_picker_cancel_leaves_the_app_alone(tmp_path) -> None:
         app._import_folder = str(tmp_path)
         await pilot.press("I")
         await pilot.pause()
+        await pilot.press("enter")  # File
+        await pilot.pause()
         assert isinstance(app.screen, FilePickerScreen)
         await pilot.press("escape")
         await pilot.pause()
@@ -190,3 +199,61 @@ async def test_import_bad_file_sets_status(tmp_path) -> None:
         await pilot.pause()
         status = str(app.query_one("#status", Static).content)
         assert "import" in status.lower()
+
+
+@pytest.mark.asyncio
+async def test_import_from_the_sysex_library_uses_the_same_mapping(
+    tmp_path,
+) -> None:
+    from tg500 import dumps, syxdb
+
+    lib_path = tmp_path / "library.db"
+    lib = syxdb.SyxLibrary(str(lib_path))
+    voice = bytearray(206)
+    voice[dumps.NAME_SLICE] = dumps.encode_name("LibVoice")
+    lib.insert_record(
+        bytes(voice),
+        kind="voice",
+        name="LibVoice",
+        source_kind="raw",
+        source_path="voice.syx",
+    )
+    perf = bytearray(256)
+    perf[dumps.NAME_SLICE] = dumps.encode_name("LibPerf")
+    lib.insert_record(
+        bytes(perf),
+        kind="performance",
+        name="LibPerf",
+        source_kind="raw",
+        source_path="perf.syx",
+    )
+    lib.close()
+    app = Tg500edApp(
+        device=DemoDevice(),
+        demo=True,
+        library_path=str(lib_path),
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("I")
+        await pilot.pause()
+        await pilot.press("down")  # Sysex library
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, ChoiceScreen)
+        assert app.screen._title == "Library source"
+        assert app.screen._choices == ["Voices (1)", "Performances (1)"]
+        await pilot.press("enter")  # Voices
+        await pilot.pause()
+        assert isinstance(app.screen, ChoiceScreen)
+        assert app.screen._title == "Import"
+        assert "Single / multiple voices" in app.screen._choices
+        await pilot.press("down", "down", "enter")  # single / multiple
+        await pilot.pause()
+        await pilot.press("enter")  # first target bank
+        await pilot.pause()
+        assert isinstance(app.screen, ImportSingleScreen)
+        assert app._import_from_library is True
+        table = app.screen.query_one("#single-import-table", DataTable)
+        assert table.row_count == 1
+        assert table.get_row_at(0)[1] == "LibVoice"

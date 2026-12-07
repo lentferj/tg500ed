@@ -65,9 +65,9 @@ HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("W", "wave RAM: sample map, SDS sizes, source worksheet"),
             (
                 "I",
-                "import a file: source bank → whole / append / single "
-                "mapping (ctrl+s writes; Esc/q steps back one screen; Esc "
-                "stops a running import)",
+                "import a file or the sysex library: source bank → whole / "
+                "append / single mapping (ctrl+s writes; Esc/q steps back "
+                "one screen; Esc stops a running import)",
             ),
             ("L", "sysex library browser"),
             ("D", "sysex library dedupe"),
