@@ -68,6 +68,28 @@ def _image() -> bytes:
     return bytes(data)
 
 
+def _pcm_sample(base: int, frames: int, *, index: int = 0) -> wvall.Sample:
+    return wvall.Sample(
+        index=index,
+        original_key=60,
+        low_key=1,
+        high_key=127,
+        base=base,
+        loop_start=0,
+        loop_end=frames,
+        frames=frames,
+        raw=b"",
+    )
+
+
+def _pcm_image(words: tuple[int, ...], *, base: int = 0) -> bytes:
+    head = b"SY85WVALL".ljust(wvall.PCM_OFFSET, b"\x00")
+    body = bytes(2 * base) + b"".join(
+        word.to_bytes(2, "big", signed=True) for word in words
+    )
+    return head + body
+
+
 def test_note_names() -> None:
     assert wvall.note_name(0) == "C-2"
     assert wvall.note_name(1) == "C#-2"
@@ -103,6 +125,61 @@ def test_sample_timing_fields_are_decoded() -> None:
     assert first.base == 0
     assert (first.loop_start, first.loop_end, first.frames) == (9, 1359, 1500)
     assert first.timing_valid
+
+
+def test_pcm_words_decode_known_words() -> None:
+    words = (-32768, -1, 0, 1, 0x1234, 32767)
+    data = _pcm_image(words)
+    decoded = wvall.pcm_words(data, _pcm_sample(0, len(words)))
+    assert decoded == words
+    assert decoded[0] == -32768
+    assert decoded[-1] == 32767
+
+
+def test_pcm_words_read_from_base() -> None:
+    base = 0x0600
+    words = (-2, -1, 0, 1, 2)
+    data = _pcm_image(words, base=base)
+    decoded = wvall.pcm_words(data, _pcm_sample(base, len(words)))
+    assert decoded == words
+    assert decoded[0] == -2
+    assert decoded[-1] == 2
+
+
+def test_pcm_words_auto_finds_embedded_image() -> None:
+    words = (-1234, 5678)
+    data = b"SY85ALL" + bytes(0x100) + _pcm_image(words)
+    assert wvall.pcm_words(data, _pcm_sample(0, len(words))) == words
+
+
+def test_pcm_words_rejects_short_image() -> None:
+    data = _pcm_image((1, 2, 3))
+    with pytest.raises(wvall.WvallError):
+        wvall.pcm_words(data, _pcm_sample(0, 4))
+    with pytest.raises(wvall.WvallError):
+        wvall.pcm_words(data, _pcm_sample(len(data), 1))
+
+
+def test_pcm_words_rejects_bad_offset() -> None:
+    data = _pcm_image((1,))
+    with pytest.raises(wvall.WvallError):
+        wvall.pcm_words(data, _pcm_sample(0, 1), offset=1)
+    with pytest.raises(wvall.WvallError):
+        wvall.pcm_words(data, _pcm_sample(0, 1), offset=len(data))
+
+
+def test_pcm_words_zero_frames_is_empty() -> None:
+    data = _pcm_image((1, 2))
+    assert wvall.pcm_words(data, _pcm_sample(0, 0)) == ()
+    assert wvall.pcm_words(data, _pcm_sample(len(data), 0)) == ()
+
+
+@pytest.mark.parametrize("base, frames", [(-2, 0), (0, -1)])
+def test_pcm_words_rejects_negative_fields(base: int, frames: int) -> None:
+    data = _pcm_image((1, 2))
+    sample = _pcm_sample(base, frames)
+    with pytest.raises(wvall.WvallError):
+        wvall.pcm_words(data, sample)
 
 
 def test_find_and_parse_an_embedded_image() -> None:
@@ -196,3 +273,36 @@ def test_cli_g01_keymap_send_dry_run(
     out = capsys.readouterr().out
     assert "00 org C2 low C#-2 high B3" in out
     assert "f0 43 00 7a 00 32" in out
+
+
+def test_rate_identity_from_parsed_image() -> None:
+    image = wvall.parse(_image())
+    samples = image.waveforms[0].samples
+    assert samples[0].rate_identity == 0x5530
+    assert samples[1].rate_identity == 0x5548
+
+
+def test_rate_identity_needs_record_bytes() -> None:
+    with pytest.raises(wvall.WvallError):
+        _ = _pcm_sample(0, 0).rate_identity
+
+
+def test_resolve_period_ns_accepts_explicit_period() -> None:
+    sample = wvall.parse(_image()).waveforms[0].samples[0]
+    assert wvall.resolve_period_ns(sample, 22675) == 22675
+
+
+def test_resolve_period_ns_refuses_missing_period() -> None:
+    sample = wvall.parse(_image()).waveforms[0].samples[0]
+    with pytest.raises(wvall.WvallError) as excinfo:
+        wvall.resolve_period_ns(sample)
+    message = str(excinfo.value)
+    assert "rate identity" in message
+    assert f"{sample.rate_identity:#06x}" in message
+
+
+@pytest.mark.parametrize("period_ns", [0, -1, 0x200000])
+def test_resolve_period_ns_rejects_out_of_range(period_ns: int) -> None:
+    sample = wvall.parse(_image()).waveforms[0].samples[0]
+    with pytest.raises(wvall.WvallError):
+        wvall.resolve_period_ns(sample, period_ns)

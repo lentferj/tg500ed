@@ -52,6 +52,7 @@ __all__ = [
     "KEY_CODE_STEP",
     "LOOP_FORWARD",
     "LOWEST_KEY",
+    "PCM_OFFSET",
     "PITCH_NEUTRAL",
     "SAMPLE_FLAG_OFFSET",
     "SAMPLE_RECORD_LENGTH",
@@ -72,6 +73,8 @@ __all__ = [
     "note_name",
     "parse",
     "parse_keymap_payload",
+    "pcm_words",
+    "resolve_period_ns",
 ]
 
 #: The signature is normally ``SY85WVALL``; the short form is accepted for
@@ -94,6 +97,16 @@ WAVE_TABLE_SIZE = WAVE_COUNT * 2
 #: The sample directory is contiguous 30-byte records.
 SAMPLE_TABLE_OFFSET = 0x2E0
 SAMPLE_RECORD_LENGTH = 30
+
+#: Offset of the 16-bit rate/sample identity in a 30-byte sample record.
+#:
+#: Bytes 1-2 of a record are the *only* rate/sample identity in the image.
+#: No identity-to-sample-period mapping is confirmed, so the value is exposed
+#: as-is and callers must supply an explicit SDS period.
+_RATE_IDENTITY_OFFSET = 1
+
+#: PCM data starts this many bytes after the ``SY85WVALL`` signature.
+PCM_OFFSET = 0x2000
 
 #: Runtime address of ``SAMPLE_TABLE_OFFSET`` in the SY85 wave memory.
 WAVE_TABLE_BIAS = 0xA904
@@ -173,6 +186,16 @@ class Sample:
             and 0 < self.frames <= 0x80000
             and 0 <= self.loop_start <= self.loop_end <= self.frames
         )
+
+    @property
+    def rate_identity(self) -> int:
+        """The record's 16-bit rate/sample identity (record bytes 1-2)."""
+        if len(self.raw) < _RATE_IDENTITY_OFFSET + 2:
+            raise WvallError(
+                f"sample {self.index:02d} record is too short for its "
+                f"rate identity ({len(self.raw)} bytes)"
+            )
+        return int.from_bytes(self.raw[1:3], "big")
 
 
 @dataclass(frozen=True)
@@ -316,6 +339,27 @@ def parse_keymap_payload(payload: bytes) -> Keymap:
         volume=((payload[18] & 0x7F) << 7) | (payload[19] & 0x7F),
         low_code=_code_from_bytes(payload[20:24]),
     )
+
+
+def resolve_period_ns(sample: Sample, period_ns: int | None = None) -> int:
+    """Return an explicit SDS sample period for ``sample``.
+
+    The mapping from the record's rate identity to a sample period is
+    unknown, so this helper never guesses a rate: the caller must pass
+    ``period_ns`` explicitly.  The accepted value is the SDS 3x7-bit period
+    field, ``1..0x1FFFFF`` nanoseconds.
+    """
+    if period_ns is None:
+        raise WvallError(
+            f"sample {sample.index:02d} rate identity "
+            f"{sample.rate_identity:#06x} has no confirmed period mapping; "
+            f"pass period_ns explicitly"
+        )
+    if not 0 < period_ns <= 0x1FFFFF:
+        raise WvallError(
+            f"sample {sample.index:02d} period_ns {period_ns} is outside 1..{0x1FFFFF}"
+        )
+    return period_ns
 
 
 def find(data: bytes) -> int:
@@ -482,4 +526,44 @@ def parse(data: bytes, offset: int | None = None) -> WaveImage:
         names=names,
         sample_flags=flags,
         waveforms=tuple(waveforms),
+    )
+
+
+def pcm_words(
+    data: bytes, sample: Sample, *, offset: int | None = None
+) -> tuple[int, ...]:
+    """Decode one sample's PCM as signed 16-bit big-endian words.
+
+    The PCM area begins ``PCM_OFFSET`` bytes after the ``SY85WVALL``
+    signature and is mono 16-bit signed big-endian.  Sample ``base`` is in
+    frames, so its first word is at ``offset + PCM_OFFSET + 2 * base``.
+    An empty sample (``frames == 0``) decodes to ``()``.
+    """
+    if offset is None:
+        offset = find(data)
+    if not any(data.startswith(sig, offset) for sig in WVALL_SIGNATURES):
+        raise WvallError(f"no SY85WVALL signature at offset {offset:#x}")
+    if sample.base < 0:
+        raise WvallError(
+            f"sample {sample.index:02d} has negative base {sample.base} "
+            f"({sample.frames} frames)"
+        )
+    if sample.frames < 0:
+        raise WvallError(
+            f"sample {sample.index:02d} has negative frame count "
+            f"{sample.frames} (base {sample.base})"
+        )
+    if sample.frames == 0:
+        return ()
+    start = offset + PCM_OFFSET + 2 * sample.base
+    end = start + 2 * sample.frames
+    if start < 0 or end > len(data):
+        raise WvallError(
+            f"sample {sample.index:02d} PCM range {start:#x}..{end:#x} "
+            f"(base {sample.base:#x}, {sample.frames} frames) is outside "
+            f"the {len(data):#x}-byte image"
+        )
+    return tuple(
+        int.from_bytes(data[i : i + 2], "big", signed=True)
+        for i in range(start, end, 2)
     )
