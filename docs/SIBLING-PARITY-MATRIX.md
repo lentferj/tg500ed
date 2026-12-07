@@ -97,6 +97,8 @@ was restored byte-identically.
 | Import file chooser | modal folder browser | modal folder browser | modal folder browser (`I`) | none |
 | Import mode chooser | whole / append / single | whole / append / single | whole / append / single (`I`) | none |
 | Import single/mapped sounds | yes | yes | yes (per-record target map) | none |
+| Import progress / cancel | yes | yes | modal meter + ETA, Esc stops after the current record | none |
+| Import preflight (BulkPr) | n/a | n/a | red `BulkPr` guard, `p` turns it off in place | none |
 | Import backup / undo | **no auto backup; not undoable** | yes | yes: fresh full backup, read-back, undo | none (tg500ed leads) |
 | Restore presets / memory | yes, pre-snapshot | `R` | `R`, two confirmations, safety backup, undo | none |
 | Export | backup only | `E` favourites | `e` slot / `E` bank | none |

@@ -575,6 +575,7 @@ class Tg500edApp(App):
         #: Background import state (progress line and Esc-cancel).
         self._import_running: bool = False
         self._import_cancelled: bool = False
+        self._import_progress: Any = None
         #: Bank keys whose ROM/card names are being read by a worker.
         self._bank_loads: set[str] = set()
         if favorites is not None:
@@ -2587,6 +2588,25 @@ class Tg500edApp(App):
         except Exception:
             return False
 
+    def _bulk_protect_off(self) -> bool:
+        """Turn BulkPr off through the setup parameter, verifying by read-back.
+
+        Bulk protect blocks bulk dumps, not parameter changes, so this is the
+        one write that can unblock an import without leaving the TUI.
+        """
+        device = self.device
+        if device is None or not self._has_real_port():
+            return False
+        try:
+            row = _SETUP_BINDINGS.binding("bulk_protect_switch")
+            number = row.param.param
+            if number is None:  # pragma: no cover - the row is not reserved
+                return False
+            device.send_param(row.param.group, row.param.subgroup, number, 0)
+        except Exception:
+            return False
+        return not self._bulk_protect_on()
+
     def _fresh_safety(
         self, device: Any, gate: SessionGate, prefix: str, label: str
     ) -> backup.Backup | None:
@@ -3939,6 +3959,8 @@ class Tg500edApp(App):
             source_label=label,
             gate=self.gate,
             on_preview=self._preview_import_record,
+            protect_check=self._bulk_protect_on,
+            on_protect_off=self._bulk_protect_off,
         )
         self.push_screen(screen, self._single_mapping_done)
 
@@ -4227,7 +4249,12 @@ class Tg500edApp(App):
         from tg500ed.screens.import_plan import ImportPlanScreen
 
         self.push_screen(
-            ImportPlanScreen(plan, gate=self.gate),
+            ImportPlanScreen(
+                plan,
+                gate=self.gate,
+                protect_check=self._bulk_protect_on,
+                on_protect_off=self._bulk_protect_off,
+            ),
             self._import_plan_selected,
         )
 
@@ -4245,31 +4272,99 @@ class Tg500edApp(App):
             return
         self._import_cancelled = False
         self._import_running = True
+        self._import_progress = None
+        from tg500ed.screens.import_progress import ImportProgressScreen
+
+        progress = ImportProgressScreen(
+            total=len(plan.steps),
+            on_stop=self._cancel_import,
+        )
+        self._import_progress = progress
+        self.push_screen(progress)
         self._import_plan_worker(plan)
+
+    def _cancel_import(self) -> None:
+        """Cooperative cancel: the worker stops after the record in flight."""
+        self._import_cancelled = True
+
+    def _dismiss_import_progress(self, progress: Any) -> None:
+        if self._import_progress is progress:
+            self._import_progress = None
+        try:
+            progress.dismiss(None)
+        except Exception:
+            pass
 
     @work(thread=True)
     def _import_plan_worker(self, plan: Any) -> None:
+        progress = self._import_progress
         try:
-            self._import_plan_write(plan)
+            ok = self._import_plan_write(plan, progress=progress)
+            if not ok and self._bulk_protect_on():
+                # Keep the plan reachable: BulkPr can be turned off in place.
+                self.call_from_thread(self._confirm_import_plan, plan)
         finally:
             self._import_running = False
             self._import_cancelled = False
+            if progress is not None:
+                self.call_from_thread(self._dismiss_import_progress, progress)
 
-    def _import_plan_write(self, plan: Any) -> bool:  # noqa: PLR0911
+    def _import_progress_step(  # noqa: PLR0913, PLR0917 - one call per field
+        self,
+        progress: Any,
+        done: int,
+        total: int,
+        slot: int | None = None,
+        name: str = "",
+        failures: int = 0,
+    ) -> None:
+        if progress is None:
+            return
+        try:
+            self.call_from_thread(
+                progress.set_progress, done, total, slot, name, failures
+            )
+        except Exception:
+            pass
+
+    def _import_progress_status(self, progress: Any, text: str) -> None:
+        if progress is None:
+            return
+        try:
+            self.call_from_thread(progress.set_status, text)
+        except Exception:
+            pass
+
+    def _import_plan_write(self, plan: Any, *, progress: Any = None) -> bool:  # noqa: PLR0911
         """Write one resolved plan through the shared gate and session."""
         device = self.device
         demo = self.demo or not self.port
+        total = len(plan.steps)
+        self._import_progress_status(progress, "checking the write gate ...")
         if demo or device is None or isinstance(device, DemoDevice):
             self._set_status("demo mode (no MIDI port opened)", refused=True)
+            self._import_progress_status(progress, "demo / no MIDI port")
             return False
         gate = self._armed_gate_for_write("import")
         if gate is None:
+            self._import_progress_status(progress, "write gate is locked")
             return False
+        if self._bulk_protect_on():
+            self._set_status(
+                "import refused: BulkPr is on; bulk writes are ignored. "
+                "Turn it off (p in the import dialog, or tg500cli protect off).",
+                refused=True,
+            )
+            self._import_progress_status(progress, "BulkPr is on")
+            return False
+        self._import_progress_status(progress, "taking a full safety backup ...")
         safety = self._fresh_safety(device, gate, "pre-import-", "import")
         if safety is None:
+            self._import_progress_status(progress, "safety backup failed")
             return False
         session = self._shared_session(device, gate)
-        total = len(plan.steps)
+        self._import_progress_status(progress, "writing records ...")
+        self._import_progress_step(progress, 0, total)
         wrote = 0
         for position, step in enumerate(plan.steps, start=1):
             if self._import_cancelled:
@@ -4277,10 +4372,16 @@ class Tg500edApp(App):
                     f"import cancelled after {wrote} of {total} record(s); "
                     "undo available for the writes already sent"
                 )
+                self._import_progress_status(
+                    progress, f"cancelled after {wrote} of {total} record(s)"
+                )
                 return False
             bank = banks.bank(self.profile_obj, step.target.bank)
             if bank.memory_type is None:
                 self._set_status(f"import: {bank.label} has no memory type")
+                self._import_progress_status(
+                    progress, f"{bank.label} has no memory type"
+                )
                 return False
             if total > 1:
                 self._set_status(
@@ -4302,12 +4403,23 @@ class Tg500edApp(App):
                 )
             except Exception as exc:
                 self._set_status(f"import: write failed: {self._write_failure(exc)}")
+                self._import_progress_status(
+                    progress, f"write failed: {self._write_failure(exc)}"
+                )
                 return False
             wrote += 1
+            self._import_progress_step(
+                progress,
+                wrote,
+                total,
+                step.target.slot,
+                step.source_name or step.kind,
+            )
         self._import_plan = plan
         self._set_status(
             f"imported {wrote} record(s); safety backup at {safety.directory}"
         )
+        self._import_progress_status(progress, f"imported {wrote} record(s)")
         return True
 
     def _import_write(  # noqa: PLR0915, PLR0912, PLR0911, C901, PLR0913, PLR0917

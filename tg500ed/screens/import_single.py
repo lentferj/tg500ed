@@ -18,6 +18,7 @@ family's single/multiple mapping page.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 from textual.app import ComposeResult
@@ -56,6 +57,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         Binding("U", "clear_all", "Clear", show=True),
         Binding("l", "preview", "Preview", show=True),
         Binding("w", "toggle_gate", "Write gate", show=True),
+        Binding("p", "protect_off", "BulkPr off", show=True),
         Binding("ctrl+s", "confirm", "Import", show=True, priority=True),
     ]
 
@@ -91,6 +93,8 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         gate: Any = None,
         on_preview: Any = None,
         title: str = "Import single / multiple programs",
+        protect_check: Callable[[], bool] | None = None,
+        on_protect_off: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__()
         self._records = list(records)
@@ -103,6 +107,9 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         self._gate = gate
         self._on_preview = on_preview
         self._title = str(title)
+        self._protect_check = protect_check
+        self._on_protect_off = on_protect_off
+        self._protect = False
         self._assignments: dict[int, int] = {}
         self._entry = ""
         self._entry_index: int | None = None
@@ -205,9 +212,19 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         table = self.query_one("#single-import-table", DataTable)
         for column in ("#", "name", "target", "state"):
             table.add_column(column)
+        self._check_protect()
         self._fill()
         self._refresh()
         table.focus()
+
+    def _check_protect(self) -> None:
+        if self._protect_check is None:
+            self._protect = False
+            return
+        try:
+            self._protect = bool(self._protect_check())
+        except Exception:
+            self._protect = False
 
     # --- drawing --------------------------------------------------------
 
@@ -235,19 +252,19 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
                 pass
 
     def _refresh(self) -> None:
-        gate = "ARMED" if getattr(self.gate, "armed", False) else "locked"
-        suffix = "" if gate == "ARMED" else " — press w to arm it"
+        armed = bool(getattr(self.gate, "armed", False))
+        gate = "ARMED" if armed else "locked"
+        suffix = "" if armed else " — press w to arm it"
+        protect = "ON — bulk writes are ignored" if self._protect else "off"
         try:
             self.query_one("#single-import-source", Static).update(
                 f"Source: {self._source_label}  ·  destination: "
                 f"{self._bank_label} {self._first:03d}-"
                 f"{self._first + self._count - 1:03d}"
             )
-            self.query_one("#single-import-gate", Static).update(
-                f"Write gate: {gate}{suffix}"
-            )
             gate_widget = self.query_one("#single-import-gate", Static)
-            if gate == "ARMED":
+            gate_widget.update(f"Write gate: {gate}{suffix} · BulkPr: {protect}")
+            if armed and not self._protect:
                 gate_widget.remove_class("locked")
             else:
                 gate_widget.add_class("locked")
@@ -362,6 +379,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         )
 
     def action_toggle_gate(self) -> None:
+        self._check_protect()
         action = getattr(self.app, "action_arm_write", None)
         if callable(action):
             try:
@@ -380,11 +398,35 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         if not self._assignments:
             self._say("assign at least one record before importing")
             return
+        self._check_protect()
+        self._refresh()
+        if self._protect:
+            self._say(
+                "BulkPr is on; bulk writes are ignored. Press p to turn it off.",
+                refused=True,
+            )
+            return
         gate = self.gate
         if gate is None or not getattr(gate, "armed", False):
             self._say("write gate is locked; press w to arm it", refused=True)
             return
         self.dismiss(self.assignments)
+
+    def action_protect_off(self) -> None:
+        if self._on_protect_off is None:
+            self._say("BulkPr: no protect control wired", refused=True)
+            return
+        try:
+            ok = bool(self._on_protect_off())
+        except Exception as exc:
+            self._say(f"BulkPr: {exc}", refused=True)
+            return
+        self._check_protect()
+        self._refresh()
+        self._say(
+            "BulkPr off" if ok else "BulkPr is still on; turn it off on the unit",
+            refused=not ok,
+        )
 
     def action_commit_entry(self) -> None:
         """``enter``: commit the typed target to the highlighted record."""

@@ -276,6 +276,13 @@ class RtMidiTransport:
             time.sleep(0.002)
         return None
 
+    def drain(self) -> None:
+        """Empty the rtmidi input queue before a fresh request."""
+        while True:
+            message = self._in.get_message()
+            if message is None:
+                return
+
     def close(self) -> None:
         for client in (getattr(self, "_in", None), getattr(self, "_out", None)):
             if client is None:
@@ -397,78 +404,95 @@ class Bridge:
             return frames
         return None
 
+    def drain(self, settle: float = 0.02) -> None:
+        """Discard replies already waiting in the transport's input queue.
+
+        Only a transport with its own ``drain`` (the real rtmidi one) is
+        flushed; scripted test transports keep their queued chunks so the
+        retry/stale-frame tests still see them.
+        """
+        del settle
+        self._buffer.clear()
+        drain = getattr(self.transport, "drain", None)
+        if callable(drain):
+            try:
+                drain()
+            except Exception:
+                pass
+
     # -- reads --------------------------------------------------------------
 
     def read_record(self, fmt: str, mt: int, mn: int) -> dumps.Record:
-        """Request one record, reassemble the stream, retry once on timeout."""
+        """Request one record, ignoring late frames until the match or timeout.
+
+        A busy unit can answer an earlier request after the next one is sent;
+        raising on the first wrong frame shifted every following read by one.
+        The reader now keeps the last wrong record for the error, but waits
+        for the matching one until the attempt's deadline.
+        """
         request = messages.dump_request(self.device_number, fmt, mt, mn)
-        last_error: DeviceError | None = None
+        last_wrong: dumps.Record | None = None
         for _attempt in range(2):
-            self._buffer.clear()
+            self.drain()
             self.send(request)
-            frames = self._receive_frames(self.timeout)
-            if frames is None:
-                last_error = DeviceTimeout(f"no reply for {fmt} mt={mt} mn={mn}")
-                continue
-            wrong: dumps.Record | None = None
-            for frame in frames:
-                try:
-                    record = dumps.parse_dump(frame)
-                except ValueError:
+            deadline = time.monotonic() + self.timeout
+            while time.monotonic() < deadline:
+                frames = self._receive_frames(max(deadline - time.monotonic(), 0.0))
+                if frames is None:
+                    time.sleep(0.002)
                     continue
-                if record.fmt != fmt or record.mt != mt or record.mn != mn:
-                    wrong = record
-                    continue
-                if not record.checksum_ok:
-                    raise DumpChecksumError(
-                        f"bad checksum for {fmt} mt={mt} mn={mn}", record
-                    )
-                return record
-            if wrong is not None:
-                raise WrongRecord(
-                    f"expected {fmt} mt={mt} mn={mn}, "
-                    f"got {wrong.fmt} mt={wrong.mt} mn={wrong.mn}",
-                    wrong,
-                )
-            last_error = DeviceTimeout(f"no matching record for {fmt} mt={mt} mn={mn}")
-        if last_error is None:  # pragma: no cover - both attempts set it
-            last_error = DeviceTimeout(f"no reply for {fmt} mt={mt} mn={mn}")
-        raise last_error
+                for frame in frames:
+                    try:
+                        record = dumps.parse_dump(frame)
+                    except ValueError:
+                        continue
+                    if record.fmt != fmt or record.mt != mt or record.mn != mn:
+                        last_wrong = record
+                        continue
+                    if not record.checksum_ok:
+                        raise DumpChecksumError(
+                            f"bad checksum for {fmt} mt={mt} mn={mn}", record
+                        )
+                    return record
+        if last_wrong is not None:
+            raise WrongRecord(
+                f"expected {fmt} mt={mt} mn={mn}, "
+                f"got {last_wrong.fmt} mt={last_wrong.mt} mn={last_wrong.mn}",
+                last_wrong,
+            )
+        raise DeviceTimeout(f"no reply for {fmt} mt={mt} mn={mn}")
 
     def read_edit_buffer(self, fmt: str, mt: int = 127, mn: int = 0) -> dumps.Record:
         """Read an edit buffer (memory type 127) after a ROM bank select."""
         return self.read_record(fmt, mt, mn)
 
     def read_bulk_frame(self, fmt: str, mt: int, mn: int) -> bytes:
-        """Request one raw bulk frame.
-
-        Some bulk types (notably ``0040SA``) do not use the 240/290-byte
-        record layout that :meth:`read_record` expects.  This returns the
-        complete frame after checking the header and checksum.
-        """
+        """Request one raw bulk frame, ignoring late/stale frames."""
         request = messages.dump_request(self.device_number, fmt, mt, mn)
         expected = b"LM  " + fmt.encode("ascii")
         last_error: DeviceError | None = None
         for _attempt in range(2):
-            self._buffer.clear()
+            self.drain()
             self.send(request)
-            frames = self._receive_frames(self.timeout)
-            if frames is None:
-                last_error = DeviceTimeout(f"no reply for {fmt} mt={mt} mn={mn}")
-                continue
-            for frame in frames:
-                if (
-                    len(frame) >= 34
-                    and frame[0] == messages.SYSEX_START
-                    and frame[1] == messages.YAMAHA
-                    and frame[3] == messages.BULK_ID
-                    and frame[6:16] == expected
-                    and frame[30] == mt
-                    and frame[31] == mn
-                ):
-                    if messages.checksum(frame[6:-2]) != frame[-2]:
-                        raise DeviceError(f"bad checksum for {fmt} mt={mt} mn={mn}")
-                    return frame
+            deadline = time.monotonic() + self.timeout
+            while time.monotonic() < deadline:
+                frames = self._receive_frames(max(deadline - time.monotonic(), 0.0))
+                if frames is None:
+                    time.sleep(0.002)
+                    continue
+                for frame in frames:
+                    if (
+                        len(frame) >= 34
+                        and frame[0] == messages.SYSEX_START
+                        and frame[1] == messages.YAMAHA
+                        and frame[3] == messages.BULK_ID
+                        and frame[6:16] == expected
+                        and frame[30] == mt
+                        and frame[31] == mn
+                    ):
+                        if messages.checksum(frame[6:-2]) != frame[-2]:
+                            raise DeviceError(f"bad checksum for {fmt} mt={mt} mn={mn}")
+                        return frame
             last_error = DeviceTimeout(f"no matching frame for {fmt} mt={mt} mn={mn}")
         if last_error is None:  # pragma: no cover - both attempts set it
             last_error = DeviceTimeout(f"no reply for {fmt} mt={mt} mn={mn}")

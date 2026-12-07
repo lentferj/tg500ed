@@ -169,6 +169,16 @@ Confirmed on hardware:
   samples.
 - Bulk protect must be off. The panel parameter is **`BulkPr`** under
   `UTL MIDI Filter` (`3-2: Filter`), not a top-level "Bulk Protect".
+- **BulkPr blocks imports.** On 2026-12-07 a whole-bank voice import ran with
+  `BulkPr` on and nothing landed. The TUI plan/mapping screens now show
+  `BulkPr` in red and `p` turns it off in place; a write refuses while it is
+  on and reopens the plan. Bulk parameter changes still work with `BulkPr`
+  on; only bulk dumps are blocked.
+- **Late/queued replies.** A busy unit can answer an earlier request after
+  the next one is sent, shifting every read by one. `Bridge` now flushes the
+  rtmidi input queue and waits for the matching frame instead of raising on
+  the first wrong one; the import read-back no longer reports a landed write
+  as a failure because it read a stale frame.
 
 ### 4.3 `0040WV` waveform bulk — ignored by the TG500
 

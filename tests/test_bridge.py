@@ -460,8 +460,9 @@ class TestTimeoutRetry:
     def test_two_timeouts_then_wrong_record_raises_wrong_record(self):
         record = _record()
         wrong = _record(fmt=dumps.FMT_VOICE, mt=1, mn=2)
-        # Two timeouts, then wrong record on third (but only 2 attempts)
+        # A late wrong record is still named as the wrong answer; the reader
+        # tolerates stale frames but does not turn a wrong answer into a timeout.
         transport = FakeTransport([None, None, wrong.raw])
         b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=0.01)
-        with pytest.raises(DeviceTimeout):
+        with pytest.raises(WrongRecord):
             b.read_record(record.fmt, record.mt, record.mn)

@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  tg500ed contributors
+#
+# This file is part of tg500ed.
+
+"""Modal import progress with a meter and cooperative cancel.
+
+The plan is already confirmed before this screen opens.  The app's worker
+writes one record at a time and posts ``set_progress`` to the UI thread; this
+screen only displays the meter, the current record and any failure.  ``esc``
+or ``q`` asks the worker to stop after the record in flight, so the screen
+stays up until the worker actually finishes.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import ClassVar
+
+from textual.app import ComposeResult
+from textual.binding import Binding, BindingType
+from textual.containers import Vertical
+from textual.screen import ModalScreen
+from textual.widgets import ProgressBar, Static
+
+from tg500ed.ui.legend import Legend
+
+__all__ = ["ImportProgressScreen"]
+
+
+class ImportProgressScreen(ModalScreen[None]):
+    """Show ``done/total``, the current record and a progress bar."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "request_stop", "Cancel"),
+        Binding("q", "request_stop", "Cancel"),
+    ]
+
+    CSS = """
+    ImportProgressScreen { align: center middle; }
+    #import-progress-dialog {
+        width: 78; height: auto; padding: 1 2; border: thick $accent;
+    }
+    #import-progress-title { height: auto; text-style: bold; }
+    #import-progress-bar { height: auto; padding: 1 0; }
+    #import-progress-current { height: auto; }
+    #import-progress-status { height: auto; color: $warning; padding-top: 1; }
+    """
+
+    def __init__(
+        self,
+        *,
+        total: int,
+        on_stop: Callable[[], None] | None = None,
+        verb: str = "importing",
+    ) -> None:
+        super().__init__()
+        self.total = max(0, int(total))
+        self.done = 0
+        self.current_slot: int | None = None
+        self.current_name = ""
+        self.failures = 0
+        self._verb = str(verb)
+        self._on_stop = on_stop
+        self._request_stop = False
+        self._status = ""
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="import-progress-dialog"):
+            yield Static("", id="import-progress-title")
+            yield ProgressBar(
+                total=self.total or 1,
+                show_eta=True,
+                id="import-progress-bar",
+            )
+            yield Static("", id="import-progress-current", markup=False)
+            yield Static("", id="import-progress-status", markup=False)
+            yield Legend(("esc / q cancel after this record",), cap=10)
+
+    def on_mount(self) -> None:
+        self._show()
+
+    def _show(self) -> None:
+        slot = "" if self.current_slot is None else f"{self.current_slot:03d} "
+        try:
+            self.query_one("#import-progress-title", Static).update(
+                f"{self._verb} {self.done}/{self.total}"
+            )
+            self.query_one("#import-progress-current", Static).update(
+                f"{slot}{self.current_name or 'preparing ...'}"
+            )
+            status = self.query_one("#import-progress-status", Static)
+            text = self._status
+            if self.failures:
+                text = (text + " · " if text else "") + f"{self.failures} failure(s)"
+            status.update(text)
+            bar = self.query_one("#import-progress-bar", ProgressBar)
+            bar.update(total=max(self.total, 1), progress=self.done)
+        except Exception:
+            pass
+
+    def set_progress(
+        self,
+        done: int,
+        total: int,
+        slot: int | None = None,
+        name: str = "",
+        failures: int = 0,
+    ) -> None:
+        """Update the display; the worker calls this through the UI thread."""
+        self.done = int(done)
+        self.total = max(0, int(total))
+        self.current_slot = slot
+        self.current_name = str(name or "")
+        self.failures = int(failures)
+        self._show()
+
+    def set_status(self, text: str) -> None:
+        self._status = str(text)
+        self._show()
+
+    def action_request_stop(self) -> None:
+        if self._request_stop:
+            return
+        self._request_stop = True
+        self.set_status("cancelling after the current record ...")
+        if self._on_stop is not None:
+            try:
+                self._on_stop()
+            except Exception:
+                pass
+
+    @property
+    def should_stop(self) -> bool:
+        return self._request_stop

@@ -333,6 +333,52 @@ async def test_whole_bank_plan_keeps_the_plan_when_the_gate_is_locked(
         assert names == ["Alpha", "Beta"]
 
 
+@pytest.mark.asyncio
+async def test_import_shows_progress_until_the_write_finishes(
+    tmp_path: Path,
+) -> None:
+    from tg500ed.screens.import_plan import ImportPlanScreen
+    from tg500ed.screens.import_progress import ImportProgressScreen
+    from vinsynlib.ui.confirm import ConfirmScreen
+
+    mem = SlowMemoryDevice(_all_records("Orig"))
+    bridge = Bridge(banks.TG500, mem, device_number=15)
+    app = _make_app(bridge, tmp_path)
+    path = _raw_file(tmp_path / "many.bin", ("A", "B", "C", "D"))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_path_chosen(str(path))
+        await pilot.pause()
+        await pilot.press("enter")  # Whole bank
+        await pilot.pause()
+        await pilot.press("enter")  # first target bank
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            if isinstance(app.screen, ImportPlanScreen):
+                break
+        assert isinstance(app.screen, ImportPlanScreen)
+        app.action_arm_write()
+        await pilot.press("ctrl+s")
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if isinstance(app.screen, ConfirmScreen):
+                break
+        assert isinstance(app.screen, ConfirmScreen)
+        await pilot.press("y")
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            if isinstance(app.screen, ImportProgressScreen):
+                break
+        assert isinstance(app.screen, ImportProgressScreen)
+        # The meter stays up while the worker writes.
+        for _ in range(400):
+            await asyncio.sleep(0.01)
+            if not isinstance(app.screen, ImportProgressScreen):
+                break
+        assert not isinstance(app.screen, ImportProgressScreen)
+        assert any(w.name in ("A", "B", "C", "D") for w in _writes(mem))
+
+
 class SlowMemoryDevice(MemoryDevice):
     """MemoryDevice that spends time on each bulk dump, so a cancel can win."""
 

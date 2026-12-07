@@ -14,6 +14,7 @@ session, the read-back and the undo inverse.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 from textual.app import ComposeResult
@@ -34,6 +35,7 @@ class ImportPlanScreen(ModalScreen[Any | None]):
         Binding("escape", "cancel", "Cancel"),
         Binding("q", "cancel", "Cancel"),
         Binding("w", "arm_write", "Arm write", show=True),
+        Binding("p", "protect_off", "BulkPr off", show=True),
         Binding("ctrl+s", "confirm", "Import", show=True, priority=True),
     ]
 
@@ -67,11 +69,16 @@ class ImportPlanScreen(ModalScreen[Any | None]):
         *,
         gate: Any = None,
         title: str = "Import plan",
+        protect_check: Callable[[], bool] | None = None,
+        on_protect_off: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__()
         self._plan = plan
         self._gate = gate
         self._title = str(title)
+        self._protect_check = protect_check
+        self._on_protect_off = on_protect_off
+        self._protect = False
         self._notice = ""
 
     @property
@@ -129,6 +136,11 @@ class ImportPlanScreen(ModalScreen[Any | None]):
             notes.append(f"skipped: {skipped}")
         self.query_one("#import-plan-notes", Static).update("\n".join(notes))
         self._refresh_gate()
+        if self._protect:
+            self._say(
+                "BulkPr is on; bulk writes are ignored. Press p to turn it off.",
+                refused=True,
+            )
         if steps:
             table.focus()
 
@@ -174,7 +186,29 @@ class ImportPlanScreen(ModalScreen[Any | None]):
             refused=not armed,
         )
 
+    def action_protect_off(self) -> None:
+        if self._on_protect_off is None:
+            self._say("BulkPr: no protect control wired", refused=True)
+            return
+        try:
+            ok = bool(self._on_protect_off())
+        except Exception as exc:
+            self._say(f"BulkPr: {exc}", refused=True)
+            return
+        self._refresh_gate()
+        self._say(
+            "BulkPr off" if ok else "BulkPr is still on; turn it off on the unit",
+            refused=not ok,
+        )
+
     def action_confirm(self) -> None:
+        self._refresh_gate()
+        if self._protect:
+            self._say(
+                "BulkPr is on; bulk writes are ignored. Press p to turn it off.",
+                refused=True,
+            )
+            return
         gate = self.gate
         if gate is None or not getattr(gate, "armed", False):
             self._say("write gate is locked; press w to arm it", refused=True)
