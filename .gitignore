@@ -23,6 +23,7 @@ tg500/data/*
 # Local settings cache: the remembered port is machine-specific and is
 # rewritten by `tg500ed --scan`; it is disposable, not project data.
 config.toml
+config.toml.bak
 
 # Backups of the user's instrument, and raw dumps in general.
 backups/
