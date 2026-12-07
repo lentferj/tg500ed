@@ -375,8 +375,10 @@ async def test_import_out_of_range_slot_is_refused(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_import_rearms_gate_on_the_fresh_backup(tmp_path: Path) -> None:
-    """The shared gate points at the fresh pre-import backup after a write."""
+async def test_import_reuses_the_arm_backup_then_refreshes_after_writes(
+    tmp_path: Path,
+) -> None:
+    """No second dump right after arming; a fresh one after earlier writes."""
     import sys
 
     sys.path.insert(0, "tests")
@@ -390,8 +392,18 @@ async def test_import_rearms_gate_on_the_fresh_backup(tmp_path: Path) -> None:
         app._import_path_chosen(str(path))
         await pilot.pause()
         app.action_arm_write()
+        arm_backup = app.backup
+        assert arm_backup is not None
         assert app._import_write(bank="int1-voices", slot=3) is True
+        # Nothing was written between arming and this import, so the arm
+        # backup is still the pre-write state and is reused as-is.
+        assert app.backup is arm_backup
+        assert app.gate is not None and getattr(app.gate, "armed", False)
+        assert getattr(app.gate, "backup", None) is arm_backup
+        # Now something has been written: the next import takes a fresh
+        # safety backup so the fallback is current.
+        assert app._import_write(bank="int1-voices", slot=5) is True
+        assert app.backup is not arm_backup
         assert app.backup is not None
         assert app.backup.directory.name.startswith("pre-import-")
-        assert app.gate is not None and getattr(app.gate, "armed", False)
         assert getattr(app.gate, "backup", None) is app.backup

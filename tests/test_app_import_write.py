@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -164,7 +165,10 @@ async def test_import_write_maps_records_and_keeps_undo(tmp_path: Path) -> None:
                 for frame in mem.sent[write_index + 1 :]
             )
         assert app.backup is not None
-        assert app.backup.directory.name.startswith("pre-import-")
+        # The gate's arm backup was still current (nothing written since), so
+        # it was reused rather than dumping the whole unit a second time.
+        assert app.backup is app.gate.backup
+        assert app.backup.directory.name.startswith("pre-arm-")
         assert app.session is not None
         assert len(app.session.log) == 2
         assert app.session.log.last is not None
@@ -471,9 +475,119 @@ async def test_planning_popup_is_visible_while_the_plan_resolves(
         for _ in range(300):
             await asyncio.sleep(0.01)
             if isinstance(app.screen, ImportPlanScreen):
+                try:
+                    app.screen.query_one("#import-plan-table")
+                except Exception:
+                    continue
                 break
+        await pilot.pause()
         assert isinstance(app.screen, ImportPlanScreen)
         assert not isinstance(app._import_planning, ImportPlanningScreen)
+
+
+@pytest.mark.asyncio
+async def test_import_plan_shows_bulk_protect_and_refuses_ctrl_s(
+    tmp_path: Path,
+) -> None:
+    from tg500ed.screens.import_plan import ImportPlanScreen
+
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    state = {"on": True}
+
+    class _Step:
+        kind = "voice"
+        source_name = "Alpha"
+        root = True
+        target = SimpleNamespace(bank="int1-voices", slot=0)
+
+    plan = SimpleNamespace(steps=[_Step()], warnings=(), skipped=())
+    screen = ImportPlanScreen(
+        plan,
+        protect_check=lambda: state["on"],
+        on_protect_off=lambda: state.update(on=False) or True,
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.push_screen(screen)
+        await pilot.pause()
+        line = screen.query_one("#import-plan-protect", Static)
+        assert "BulkPr: ON" in str(line.render())
+        assert line.has_class("on")
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        status = screen.query_one("#import-plan-status", Static)
+        assert "BulkPr" in str(status.render())
+        assert status.has_class("refused")
+        assert isinstance(app.screen, ImportPlanScreen)
+        await pilot.press("p")
+        await pilot.pause()
+        assert "BulkPr: off" in str(line.render())
+        assert not line.has_class("on")
+
+
+@pytest.mark.asyncio
+async def test_import_refresh_updates_the_browser_and_status(tmp_path: Path) -> None:
+    from tg500ed.app import _Bank, _Slot
+
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.banks = [
+            _Bank(
+                name="Int1 voices",
+                kind="voice",
+                key="int1-voices",
+                slots=[_Slot(name=f"slot{index}") for index in range(4)],
+            )
+        ]
+        app.current_bank_index = 0
+        app._populate_banks()
+        app._populate_slots()
+        app._refresh_imported_banks(
+            [("int1-voices", 2, "Fresh")], str(tmp_path / "safety"), 1
+        )
+        assert app.banks[0].slots[2].name == "Fresh"
+        text = str(app.query_one("#status", Static).render())
+        assert "read back and verified" in text
+        assert "browser refreshed" in text
+
+
+@pytest.mark.asyncio
+async def test_import_reuses_the_gate_backup_instead_of_a_second_dump(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    monkeypatch.setattr(
+        importplan,
+        "snapshot",
+        lambda _device, profile: importplan.Destination.from_profile(profile, {}),
+    )
+    calls: list[int] = []
+    real_backup = backup.backup_all
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return real_backup(*args, **kwargs)
+
+    monkeypatch.setattr(backup, "backup_all", counting)
+    app._import_source = _g01_source()
+    app._import_source_bank = "perf1"
+    app._import_mode = "single"
+    app._import_source_slot = 0
+    plan = app._build_g01_plan("int1-performances", 0)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        assert len(calls) == 1
+        assert app._import_plan_write(plan) is True
+        # The arm backup was still the pre-write state: no second full dump.
+        assert len(calls) == 1
+        assert "read back and verified" in str(
+            app.query_one("#status", Static).render()
+        )
 
 
 class SlowMemoryDevice(MemoryDevice):

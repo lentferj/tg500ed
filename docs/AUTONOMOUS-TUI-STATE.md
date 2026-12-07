@@ -59,6 +59,7 @@ A26c closes the run with the full gate and review ledger.
 | A34 Import planning popup | done | orchestrator | uncommitted | whole/append and single-map plan resolution now run behind a modal `ImportPlanningScreen` with a spinner and status line, instead of only the main status bar; it dismisses into `ImportPlanScreen` on success or a red status on failure; test holds the snapshot slow and asserts the popup is visible first |
 | A35 Gate is idempotent; popups swallow `w`; progress cannot strand | done | orchestrator | uncommitted | arming an already-armed gate now says so instead of taking another full safety backup (and never silently drops the gate); planning/progress modals consume `w` so it cannot fall through mid-flow; `_start_import_plan` preflights BulkPr/gate and reopens the plan instead of opening a doomed progress dialog; the progress popup auto-dismisses when `_import_running` clears and Esc/q always escape; plan/mapping gate hints name the full safety backup; tests for no-second-backup, import-running refusal, and popup escape |
 | A36 One status palette: orange attention, red warning | done | orchestrator | uncommitted | `tg500ed/ui/status.py` classifies work-in-progress (connecting, scanning, reading, resolving, importing, probing, taking ...) as `attention` and refusals/failures (refused, locked, offline, BulkPr is on, mismatch ...) as `refused`; the main status line, import planning/progress, plan/mapping and Wave RAM screens share it, with orange `$warning` for attention and `$error` for warnings; unit and screen tests cover both classes |
+| A37 Cheap arm, visible BulkPr, verified refresh, fuller legend | done | orchestrator | uncommitted | arming an already-armed gate is instant, re-arming after a disarm reuses the existing backup, and `_fresh_safety` reuses the arm backup while the undo log is unchanged, so the normal `w` then import takes one full dump, not two; the plan screen polls BulkPr at mount and confirm, always shows a red `BulkPr: ON — press p` line (muted `off` otherwise) and refuses `ctrl+s` in place; each import write's read-back name is applied to the browser bank slots with the cursor kept, and the status says `read back and verified; browser refreshed`; the main browser uses a 4-line `BrowserLegend` with the command keys (import, library, dedupe, effects, send, store, wave, init, export, remote, ...); tests cover no-second-dump, fresh-after-writes, BulkPr refusal/turn-off, browser refresh and legend contents |
 
 ## Model ledger
 
@@ -101,6 +102,7 @@ A26c closes the run with the full gate and review ledger.
 | A34 | orchestrator | done |
 | A35 | orchestrator | done |
 | A36 | orchestrator | done |
+| A37 | orchestrator | done |
 
 ## Known constraints
 

@@ -30,6 +30,7 @@ from collections.abc import Sequence
 from vinsynlib.ui.hints import KeyHints, wrap_blocks
 
 __all__ = [
+    "BrowserLegend",
     "Legend",
     "LegendCapExceeded",
     "LegendWidget",
@@ -85,3 +86,15 @@ class Legend(KeyHints):
 
 # Alias for callers that expect the widget under a different name.
 LegendWidget = Legend
+
+
+class BrowserLegend(Legend):
+    """The main browser's legend: most command keys, still bounded.
+
+    The family keeps the short ``KEY_HINTS`` legend at two lines so a modal
+    does not lose half its height.  The browser is the one screen where the
+    user needs to see the command keys, so it is allowed four wrapped lines
+    and the full hint list; anything still cut ends with the ``?`` pointer.
+    """
+
+    MAX_LINES = 4

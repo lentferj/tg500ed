@@ -54,6 +54,11 @@ class ImportPlanScreen(ModalScreen[Any | None]):
     #import-plan-gate.locked {
         background: $error; color: $text; text-style: bold;
     }
+    #import-plan-protect { height: auto; padding: 0 1; }
+    #import-plan-protect.on {
+        background: $error; color: $text; text-style: bold;
+    }
+    #import-plan-protect.off { color: $text-muted; }
     #import-plan-table { height: 1fr; }
     #import-plan-notes { height: auto; color: $warning; }
     #import-plan-status {
@@ -102,17 +107,19 @@ class ImportPlanScreen(ModalScreen[Any | None]):
             yield Static(self._title, id="import-plan-title")
             yield Static("", id="import-plan-summary", markup=False)
             yield Static("", id="import-plan-gate", markup=False)
+            yield Static("", id="import-plan-protect", markup=False)
             yield DataTable(
                 id="import-plan-table", cursor_type="row", zebra_stripes=True
             )
             yield Static("", id="import-plan-notes", markup=False)
             yield Static("", id="import-plan-status", markup=False)
             yield Legend(
-                ("↑↓ move", "w arm", "ctrl+s import", "esc cancel"),
+                ("↑↓ move", "w arm", "p BulkPr off", "ctrl+s import", "esc cancel"),
                 cap=10,
             )
 
     def on_mount(self) -> None:
+        self._protect = self._protect_is_on()
         table = self.query_one("#import-plan-table", DataTable)
         for column in ("#", "kind", "source", "target", "role"):
             table.add_column(column)
@@ -164,6 +171,28 @@ class ImportPlanScreen(ModalScreen[Any | None]):
                 gate.add_class("locked")
         except Exception:
             pass
+        try:
+            protect = self.query_one("#import-plan-protect", Static)
+            if self._protect:
+                protect.update(
+                    "BulkPr: ON — bulk writes are ignored; press p to turn it off"
+                )
+                protect.remove_class("off")
+                protect.add_class("on")
+            else:
+                protect.update("BulkPr: off")
+                protect.remove_class("on")
+                protect.add_class("off")
+        except Exception:
+            pass
+
+    def _protect_is_on(self) -> bool:
+        if self._protect_check is None:
+            return False
+        try:
+            return bool(self._protect_check())
+        except Exception:
+            return False
 
     def _say(self, text: str, *, refused: bool = False) -> None:
         self._notice = str(text)
@@ -202,13 +231,17 @@ class ImportPlanScreen(ModalScreen[Any | None]):
         except Exception as exc:
             self._say(f"BulkPr: {exc}", refused=True)
             return
+        self._protect = self._protect_is_on()
         self._refresh_gate()
         self._say(
-            "BulkPr off" if ok else "BulkPr is still on; turn it off on the unit",
-            refused=not ok,
+            "BulkPr off"
+            if ok and not self._protect
+            else "BulkPr is still on; turn it off on the unit",
+            refused=not ok or self._protect,
         )
 
     def action_confirm(self) -> None:
+        self._protect = self._protect_is_on()
         self._refresh_gate()
         if self._protect:
             self._say(

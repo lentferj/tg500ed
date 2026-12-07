@@ -108,6 +108,33 @@ async def _ready(app: Tg500edApp, pilot: Any) -> None:
 
 
 @pytest.mark.asyncio
+async def test_main_legend_shows_the_command_keys(live_app: Tg500edApp) -> None:
+    from tg500ed.ui.legend import BrowserLegend
+
+    async with live_app.run_test() as pilot:
+        await pilot.pause()
+        legend = live_app.query_one(BrowserLegend)
+        blocks = legend.blocks
+        for hint in (
+            "I import",
+            "L library",
+            "D dedupe",
+            "x effects",
+            "s send",
+            "o store",
+            "W wave RAM",
+            "N init",
+            "ctrl+e export",
+            "E export bank",
+            "ctrl+o remote",
+            "/ search",
+            "? help",
+        ):
+            assert hint in blocks
+        assert legend.MAX_LINES >= 3
+
+
+@pytest.mark.asyncio
 async def test_key_L_reaches_library(
     live_app: Tg500edApp, monkeypatch: pytest.MonkeyPatch
 ) -> None:

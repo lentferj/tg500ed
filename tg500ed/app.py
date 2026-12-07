@@ -65,7 +65,7 @@ from tg500ed.screens.file_picker import FilePickerScreen, start_folder
 from tg500ed.screens.help import help_table
 from tg500ed.screens.remote import RemoteScreen
 from tg500ed.screens.undo import UndoScreen
-from tg500ed.ui.legend import Legend
+from tg500ed.ui.legend import BrowserLegend, Legend
 from tg500ed.ui.status import status_class
 from vinsynlib.favorites import Favorites
 from vinsynlib.midi import bidirectional_ports
@@ -132,6 +132,39 @@ KEY_HINTS: tuple[str, ...] = (
     "w gate",
     "b/R backup/restore",
     "/ search/S fields",
+    "? help",
+    "q quit",
+)
+
+#: The browser legend: most command keys, wrapped over several lines.
+MAIN_KEY_HINTS: tuple[str, ...] = (
+    "↑↓ move",
+    "⏎ select",
+    "e edit",
+    "f fav/* rate",
+    "t/n tag/note",
+    "v/V/C view",
+    "a auto",
+    "c/[ ] channel",
+    "w gate",
+    "z/Z undo",
+    "b/R backup/restore",
+    "r reload",
+    "W wave RAM",
+    "N init",
+    "I import",
+    "L library",
+    "D dedupe",
+    "x effects",
+    "s send",
+    "o store",
+    "g global",
+    "i device",
+    "ctrl+e export",
+    "E export bank",
+    "ctrl+o remote",
+    "S names",
+    "/ search",
     "? help",
     "q quit",
 )
@@ -618,6 +651,10 @@ class Tg500edApp(App):
         self.gate: Any = None
         self.session: Any = None
         self.backup: Any = None
+        #: Undo-log depth when the gate's safety backup was taken. An
+        #: operation that follows arming with no writes in between can reuse
+        #: that backup instead of dumping the whole unit again.
+        self._gate_backup_mark: int = 0
         self._restore_directory: str = ""
         self._restore_manifest: Any = None
         self.backup_screen = BackupScreen(
@@ -638,7 +675,7 @@ class Tg500edApp(App):
         yield Static("", id="detail")
         yield Input(placeholder="search", id="search")
         yield Static("", id="status")
-        yield Legend(KEY_HINTS, cap=_LEGEND_CAP)
+        yield BrowserLegend(MAIN_KEY_HINTS, cap=len(MAIN_KEY_HINTS))
 
     def on_mount(self) -> None:
         self._ui_thread = threading.get_ident()
@@ -2476,7 +2513,7 @@ class Tg500edApp(App):
         """
         self._arm_write_gate()
 
-    def _arm_write_gate(self) -> bool:  # noqa: C901
+    def _arm_write_gate(self) -> bool:  # noqa: C901, PLR0911 - one branch per refusal
         def say(text: str) -> None:
             try:
                 self._set_status(text)
@@ -2502,6 +2539,23 @@ class Tg500edApp(App):
             # armed. The gate lasts until the session ends.
             say("write gate is already armed; no new safety backup")
             return True
+        existing = gate.backup
+        if existing is not None:
+            # A previous arm already dumped the unit; re-arming from that
+            # backup is instant and sends nothing.
+            try:
+                gate.arm(existing)
+            except Exception:
+                pass
+            else:
+                session = self._shared_session(device, gate)
+                self.backup = existing
+                self._gate_backup_mark = len(session.log)
+                say(
+                    "write gate re-armed from the existing safety backup; "
+                    "no new unit dump"
+                )
+                return True
         try:
             import tempfile
             from pathlib import Path
@@ -2510,25 +2564,12 @@ class Tg500edApp(App):
             safety = backup.backup_all(device, destination)
             gate.arm(safety)
             self.backup = safety
-            try:
-                device.gate = gate  # type: ignore[attr-defined]
-            except Exception:
-                pass
             # One shared gate + session for editors, import, restore, undo.
-            if not isinstance(self.session, WriteSession) or (
-                getattr(self.session, "bridge", None) is not device
-            ):
-                self.session = WriteSession(device)
-            try:
-                self.session.bridge.gate = gate
-            except Exception:
-                pass
-            # Keep the undo view pointed at the shared session.
-            try:
-                self.undo_screen.session = self.session
-                self.undo_screen.log = self.session.log
-            except Exception:
-                pass
+            session = self._shared_session(device, gate)
+            # Remember the undo depth at arm time: an operation immediately
+            # after arming can reuse this backup instead of dumping the unit
+            # a second time.
+            self._gate_backup_mark = len(session.log)
             say(f"write gate armed; safety backup at {safety.directory}")
             return True
         except Exception as exc:
@@ -2643,7 +2684,30 @@ class Tg500edApp(App):
     def _fresh_safety(
         self, device: Any, gate: SessionGate, prefix: str, label: str
     ) -> backup.Backup | None:
-        """Fresh full ``backup_all`` first; re-arm ``gate`` on it."""
+        """A safety backup, reusing the gate's when nothing was written since.
+
+        ``w`` already takes a full ``backup_all`` and arms the gate on it. If
+        the very next operation is this one -- the normal import flow -- the
+        same dump is still the pre-write state, so dumping the whole unit a
+        second time is pure MIDI traffic. Once anything has been written
+        through the session, take a fresh backup so the fallback is current.
+        """
+        existing = self.backup
+        session = self.session
+        reusable = (
+            existing is not None
+            and getattr(gate, "backup", None) is existing
+            and isinstance(session, WriteSession)
+            and getattr(session, "bridge", None) is device
+            and len(session.log) == getattr(self, "_gate_backup_mark", -1)
+        )
+        if reusable:
+            try:
+                gate.arm(existing)
+            except Exception:
+                pass
+            else:
+                return existing
         destination = Path(tempfile.mkdtemp(prefix=prefix))
         try:
             safety = backup.backup_all(device, destination)  # type: ignore[arg-type]
@@ -2652,6 +2716,9 @@ class Tg500edApp(App):
             self._set_status(f"{label} refused: safety backup failed: {exc}")
             return None
         self.backup = safety
+        self._gate_backup_mark = (
+            len(session.log) if isinstance(session, WriteSession) else 0
+        )
         return safety
 
     # -- export (read-only; nothing is written to the unit) -----------------
@@ -4424,7 +4491,7 @@ class Tg500edApp(App):
             )
             self._import_progress_status(progress, "BulkPr is on")
             return False
-        self._import_progress_status(progress, "taking a full safety backup ...")
+        self._import_progress_status(progress, "checking the safety backup ...")
         safety = self._fresh_safety(device, gate, "pre-import-", "import")
         if safety is None:
             self._import_progress_status(progress, "safety backup failed")
@@ -4433,6 +4500,8 @@ class Tg500edApp(App):
         self._import_progress_status(progress, "writing records ...")
         self._import_progress_step(progress, 0, total)
         wrote = 0
+        #: ``(bank key, slot, name read back from the unit)`` for every write.
+        verified: list[tuple[str, int, str]] = []
         for position, step in enumerate(plan.steps, start=1):
             if self._import_cancelled:
                 self._set_status(
@@ -4464,7 +4533,7 @@ class Tg500edApp(App):
                 )
             )
             try:
-                session.write(
+                back = session.write(
                     record,
                     action=f"import {bank.label} {step.target.slot:03d}",
                 )
@@ -4474,6 +4543,9 @@ class Tg500edApp(App):
                     progress, f"write failed: {self._write_failure(exc)}"
                 )
                 return False
+            verified.append(
+                (str(step.target.bank), int(step.target.slot), str(back.name))
+            )
             wrote += 1
             self._import_progress_step(
                 progress,
@@ -4483,11 +4555,58 @@ class Tg500edApp(App):
                 step.source_name or step.kind,
             )
         self._import_plan = plan
-        self._set_status(
-            f"imported {wrote} record(s); safety backup at {safety.directory}"
-        )
+        # The session's read-back is the verification; push the names it
+        # actually saw into the browser so the main window shows the unit's
+        # new content without a full reload.
+        self._refresh_imported_banks(verified, str(safety.directory), total)
         self._import_progress_status(progress, f"imported {wrote} record(s)")
         return True
+
+    def _refresh_imported_banks(
+        self,
+        verified: list[tuple[str, int, str]],
+        safety_directory: str,
+        total: int,
+    ) -> None:
+        """Apply read-back names to the browser and refresh the main view."""
+        if threading.get_ident() != getattr(self, "_ui_thread", None):
+            try:
+                self.call_from_thread(
+                    self._refresh_imported_banks,
+                    verified,
+                    safety_directory,
+                    total,
+                )
+            except Exception:
+                pass
+            return
+        updated = 0
+        touched = False
+        for bank_key, slot, name in verified:
+            view = next((b for b in self.banks if b.key == bank_key), None)
+            if view is None or not (0 <= slot < len(view.slots)):
+                continue
+            view.slots[slot].name = name
+            updated += 1
+            if self.banks and self.banks[self.current_bank_index] is view:
+                touched = True
+        if touched:
+            try:
+                row = self.query_one("#slot-table", DataTable).cursor_row
+            except Exception:
+                row = 0
+            self._populate_slots()
+            try:
+                self.query_one("#slot-table", DataTable).move_cursor(
+                    row=max(0, min(row, len(self._filtered_slots()) - 1))
+                )
+            except Exception:
+                pass
+            self._update_detail()
+        self._set_status(
+            f"imported {updated}/{total} record(s); read back and verified; "
+            f"browser refreshed · safety backup at {safety_directory}"
+        )
 
     def _import_write(  # noqa: PLR0915, PLR0912, PLR0911, C901, PLR0913, PLR0917
         self,
@@ -4621,6 +4740,7 @@ class Tg500edApp(App):
         mapping: list[str] = []
         wrote = 0
         total = len(planned)
+        verified: list[tuple[str, int, str]] = []
         for position, (target, new_slot, record, old_name, source_name) in enumerate(
             planned, start=1
         ):
@@ -4633,18 +4753,22 @@ class Tg500edApp(App):
             if total > 1:
                 self._set_status(f"importing {position}/{total}: {source_name}")
             try:
-                session.write(record, action=f"import {target.label} {new_slot:03d}")
+                back = session.write(
+                    record, action=f"import {target.label} {new_slot:03d}"
+                )
             except Exception as exc:
                 self._set_status(f"import: write failed: {self._write_failure(exc)}")
                 return False
+            verified.append(
+                (str(getattr(target, "key", "")), int(new_slot), str(back.name))
+            )
             mapping.append(f"{old_name} -> {source_name}")
             wrote += 1
         self._import_source = source
-        msg = "imported {} record(s); {}; safety backup at {}".format(
-            wrote,
-            ", ".join(mapping),
-            safety.directory,
-        )
+        self._refresh_imported_banks(verified, str(safety.directory), total)
+        msg = (
+            "imported {} record(s); read back and verified; {}; safety backup at {}"
+        ).format(wrote, ", ".join(mapping), safety.directory)
         self._set_status(msg)
         return True
 
