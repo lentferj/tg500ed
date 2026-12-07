@@ -258,7 +258,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
     def _refresh(self) -> None:
         armed = bool(getattr(self.gate, "armed", False))
         gate = "ARMED" if armed else "locked"
-        suffix = "" if armed else " — press w to arm it"
+        suffix = "" if armed else " — press w to arm it (full safety backup)"
         protect = "ON — bulk writes are ignored" if self._protect else "off"
         try:
             self.query_one("#single-import-source", Static).update(

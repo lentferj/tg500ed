@@ -151,7 +151,9 @@ class ImportPlanScreen(ModalScreen[Any | None]):
     def _refresh_gate(self) -> None:
         armed = bool(getattr(self.gate, "armed", False))
         text = (
-            "Write gate: ARMED" if armed else ("Write gate: locked — press w to arm it")
+            "Write gate: ARMED"
+            if armed
+            else ("Write gate: locked — press w to arm it (full safety backup)")
         )
         try:
             gate = self.query_one("#import-plan-gate", Static)

@@ -135,7 +135,7 @@ async def test_w_arms_real_session_gate_with_backup(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_second_w_disarms_without_a_new_backup(
+async def test_second_w_keeps_the_gate_without_a_new_backup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bridge, _mem = _memory_bridge("Alpha")
@@ -152,11 +152,12 @@ async def test_second_w_disarms_without_a_new_backup(
         await pilot.pause()
         assert app._arm_write_gate() is True
         assert len(calls) == 1
-        # A second w toggles the gate closed; no second full backup.
-        assert app._arm_write_gate() is False
+        # A second w must not take another full backup, and must not drop a
+        # gate the user already armed.
+        assert app._arm_write_gate() is True
         assert len(calls) == 1
-        assert app.gate is not None and app.gate.armed is False
-        assert "disarmed" in _status(app).lower()
+        assert app.gate is not None and app.gate.armed is True
+        assert "already armed" in _status(app).lower()
 
 
 @pytest.mark.asyncio

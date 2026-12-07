@@ -2497,11 +2497,11 @@ class Tg500edApp(App):
             self.gate = SessionGate()
         gate = self.gate
         if gate.armed:
-            # ``w`` toggles: disarm without another full backup. Re-arming
-            # deliberately takes the safety backup again.
-            gate.disarm()
-            say("write gate disarmed")
-            return False
+            # ``w`` is idempotent: arming again must not take another full
+            # backup, and it must not silently drop a gate the user already
+            # armed. The gate lasts until the session ends.
+            say("write gate is already armed; no new safety backup")
+            return True
         try:
             import tempfile
             from pathlib import Path
