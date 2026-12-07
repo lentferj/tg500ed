@@ -218,8 +218,13 @@ the panel (or a future TG500 OS handler).
 - **IC101, 32 KB**: H8/532 internal mask ROM. Reset vector `0x000180`; the
   stub sets `BR=0xFF`, writes ports `0x88`/`0x89`, then `pjmp 0x0F00E8`,
   outside the 32 KB image. This is a boot/monitor ROM.
-- **IC114, 27C040 512 KB**: the actual TG500 OS, socketed. It is not in the
-  public DBWBP/Series Circuits archive, which only lists the IC101 mask ROM.
+- **IC114, 27C040 512 KB**: the actual TG500 OS, socketed. A **v1.20** image
+  is now available (`V.1.20 - IC114 066A (XK845A00) 27C040 Eprom 4M.bin`,
+  SHA-256 `ed3a1445…a770ac2f`). It maps at `0x080000`; the IC101 boot stub
+  jumps to the far-jump dispatch table at `0x0F00E8`, whose first entry
+  returns to the reset routine at `0x080000`. See 5.4 for the `0040WV`
+  question. The **v1.10** IC114 image is still not available, and v1.10 is
+  the version on this unit and most units in the wild.
 - **SY85 IC8 512 KB**: the SY85 OS ROM. It disassembles as H8/500 at `0x0`
   and contains a 10-byte bulk-format table at `0x70474` including `0040WV`;
   a dispatcher at `0x4660` compares the received name. The TG500's
@@ -268,9 +273,44 @@ three-sample waves, 0 for one-sample waves). Scripts and notes:
 ### 5.3 Waveform names
 
 The names remain `InitWave` except W01 (`Synth 2`). There is no MIDI name
-path: `0040WV` is ignored and `0040SA`'s name field is ignored. Automating
-the panel `1-3: Name` page would require thousands of `+1`/`-1` taps; it is
-cosmetic and left as a TODO.
+path on the tested **v1.10** unit: `0040WV` is ignored and `0040SA`'s name
+field is ignored. Automating the panel `1-3: Name` page would require
+thousands of `+1`/`-1` taps; it is cosmetic and left as a TODO.
+
+### 5.4 v1.20 IC114 firmware (2026-12-07)
+
+The v1.20 image is the first TG500 OS image available. It is H8/500 code and
+disassembles correctly with the patched Ghidra processor
+(`H8:BE:32:H8539F`) at base `0x080000`:
+
+- `0x080000`: reset/init (`ldc.w 0x700,SR`, `DP=4`, `TP=0`, `SP=0xFF7E`,
+  `BR=0xFF`, port setup).
+- `0x0F00E8`: far-jump dispatch table (`pjmp @0x080000`, then entries into
+  `0x08xxxx`/`0x0Cxxxx`). This is the target of the IC101 boot stub.
+- `0x0F372E`: a 296-entry, 8-byte name table (`C3sin_1k` … `BellWv2`,
+  including `Horn`, `Piano`, `SynBs1`…`SynBs10`, `DigiVox1`…`5`, `Pad 1`…`5`,
+  `EpWv1`…`6`). It is probably the factory voice/wave name list, but its
+  mapping to wave numbers is not yet verified.
+- `0x0FD440`: a table of 13-byte bulk message templates:
+  `"LM  " + 6-byte format + 3 unknown bytes`. It includes `0040WV` at
+  `0x0FD4A8` with the tail `7A 00 32`; the `0x0032` is a plausible 50-byte
+  payload length, matching the 50-byte record tried earlier. The tail's
+  meaning is not confirmed.
+- `0x0DEDCA`: a 6-byte message table (4-byte string pointer + 2-byte code).
+  Entry 46 is `"Waveform Bulk received"`; entry 58 is
+  `"Over Waveform number !"`. The Waveform Assign screen at `0x0DD57F`
+  displays message 46 when a flag at RAM `4:0xBEB8` equals `0xFF`.
+- `0x0CCC59` / message ID `0x2E` is that string; the Assign/Enable/Name
+  screens are at `0x0DD57F`, `0x0DD676`, `0x0DD72A`.
+
+**Caveat:** the presence of the format name and the success message does not
+prove the v1.20 MIDI receive path is wired. No receive parser that reads the
+`0040WV` payload was identified, and the v1.10 hardware test (`0040WV` dump
+and write both ignored) remains the authority for the target version. Treat
+`0040WV` as **v1.20-only and unverified**; do not make a v1.10 TUI feature
+depend on it. If a v1.20 unit is available, test a 50-byte record
+(name + From + To) before trusting the table.
+
 
 ## 6. Hardware results / current state
 
@@ -307,7 +347,10 @@ cosmetic and left as a TODO.
 ## 8. Open questions / next steps
 
 1. Waveform naming on the panel (all 26; cosmetic).
-2. IC114 dump or a 1.20 binary, to find the real `0040WV` handler/payload.
+2. v1.20 IC114 analyzed (5.4): it contains the `0040WV` template and a
+   "Waveform Bulk received" message, but no confirmed receive parser. The
+   target v1.10 unit still ignores `0040WV`. Only a hardware test on a v1.20
+   unit can settle whether 1.20 actually accepts the 50-byte payload.
 3. Source field 20 (`0x3F`) and 24 (`0x28`) in the 30-byte record: volume and
    pitch/key semantics are inferred, not fully documented.
 4. Sample 30's record field 5–6 (`0x200A`) differs from the original-key
