@@ -380,6 +380,66 @@ async def test_import_shows_progress_until_the_write_finishes(
 
 
 @pytest.mark.asyncio
+async def test_progress_popup_escapes_when_the_worker_is_done(
+    tmp_path: Path,
+) -> None:
+    from tg500ed.screens.import_progress import ImportProgressScreen
+
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = ImportProgressScreen(total=4)
+        app.push_screen(screen)
+        await pilot.pause()
+        app._import_running = False
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, ImportProgressScreen)
+
+
+@pytest.mark.asyncio
+async def test_planning_popup_consumes_w(tmp_path: Path) -> None:
+    from tg500ed.screens.import_planning import ImportPlanningScreen
+
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = ImportPlanningScreen("Resolving ...")
+        app.push_screen(screen)
+        await pilot.pause()
+        await pilot.press("w")
+        await pilot.pause()
+        assert app.gate is None
+        assert isinstance(app.screen, ImportPlanningScreen)
+        assert app.screen.query_one("#import-planning-status", Static).has_class(
+            "attention"
+        )
+
+
+@pytest.mark.asyncio
+async def test_progress_popup_colours_work_and_refusal(
+    tmp_path: Path,
+) -> None:
+    from tg500ed.screens.import_progress import ImportProgressScreen
+
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = ImportProgressScreen(total=4)
+        app.push_screen(screen)
+        await pilot.pause()
+        screen.set_status("taking a full safety backup ...")
+        status = screen.query_one("#import-progress-status", Static)
+        assert status.has_class("attention")
+        screen.set_status("BulkPr is on; bulk writes are ignored")
+        assert status.has_class("refused")
+        assert not status.has_class("attention")
+
+
+@pytest.mark.asyncio
 async def test_planning_popup_is_visible_while_the_plan_resolves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

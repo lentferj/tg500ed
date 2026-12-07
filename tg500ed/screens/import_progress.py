@@ -15,7 +15,7 @@ stays up until the worker actually finishes.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
@@ -24,6 +24,7 @@ from textual.screen import ModalScreen
 from textual.widgets import ProgressBar, Static
 
 from tg500ed.ui.legend import Legend
+from tg500ed.ui.status import status_class
 
 __all__ = ["ImportProgressScreen"]
 
@@ -34,6 +35,9 @@ class ImportProgressScreen(ModalScreen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "request_stop", "Cancel"),
         Binding("q", "request_stop", "Cancel"),
+        # Consume ``w``: arming/disarming during the write would take or drop
+        # the gate under the running worker.
+        Binding("w", "write_busy", "Please wait"),
     ]
 
     CSS = """
@@ -44,7 +48,13 @@ class ImportProgressScreen(ModalScreen[None]):
     #import-progress-title { height: auto; text-style: bold; }
     #import-progress-bar { height: auto; padding: 1 0; }
     #import-progress-current { height: auto; }
-    #import-progress-status { height: auto; color: $warning; padding-top: 1; }
+    #import-progress-status { height: auto; padding-top: 1; }
+    #import-progress-status.attention {
+        background: $warning; color: #101010; text-style: bold;
+    }
+    #import-progress-status.refused {
+        background: $error; color: $text; text-style: bold;
+    }
     """
 
     def __init__(
@@ -64,6 +74,7 @@ class ImportProgressScreen(ModalScreen[None]):
         self._on_stop = on_stop
         self._request_stop = False
         self._status = ""
+        self._watch_timer: Any = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="import-progress-dialog"):
@@ -79,6 +90,23 @@ class ImportProgressScreen(ModalScreen[None]):
 
     def on_mount(self) -> None:
         self._show()
+        # The worker may fail before it can post a dismissal (for example a
+        # BulkPr refusal).  The popup watches the app's running flag so it can
+        # never leave the shell stuck behind a dead progress dialog.
+        self._watch_timer = self.set_interval(0.4, self._watch_worker)
+
+    def on_unmount(self) -> None:
+        timer = self._watch_timer
+        self._watch_timer = None
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:
+                pass
+
+    def _watch_worker(self) -> None:
+        if not getattr(self.app, "_import_running", False):
+            self.dismiss(None)
 
     def _show(self) -> None:
         slot = "" if self.current_slot is None else f"{self.current_slot:03d} "
@@ -94,6 +122,11 @@ class ImportProgressScreen(ModalScreen[None]):
             if self.failures:
                 text = (text + " · " if text else "") + f"{self.failures} failure(s)"
             status.update(text)
+            kind = status_class(text)
+            status.remove_class("attention")
+            status.remove_class("refused")
+            if kind:
+                status.add_class(kind)
             bar = self.query_one("#import-progress-bar", ProgressBar)
             bar.update(total=max(self.total, 1), progress=self.done)
         except Exception:
@@ -120,7 +153,13 @@ class ImportProgressScreen(ModalScreen[None]):
         self._show()
 
     def action_request_stop(self) -> None:
+        # A finished worker leaves this dialog with nothing to stop; Esc/q
+        # must always be a way out, not a second request that nobody reads.
+        if not getattr(self.app, "_import_running", False):
+            self.dismiss(None)
+            return
         if self._request_stop:
+            self.dismiss(None)
             return
         self._request_stop = True
         self.set_status("cancelling after the current record ...")
@@ -129,6 +168,9 @@ class ImportProgressScreen(ModalScreen[None]):
                 self._on_stop()
             except Exception:
                 pass
+
+    def action_write_busy(self) -> None:
+        self.set_status("import is running; the write gate is unchanged")
 
     @property
     def should_stop(self) -> bool:

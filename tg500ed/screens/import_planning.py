@@ -33,6 +33,9 @@ class ImportPlanningScreen(ModalScreen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "wait", "Please wait"),
         Binding("q", "wait", "Please wait"),
+        # Consume ``w``: falling through to the app would take a full safety
+        # backup while the plan is still being resolved.
+        Binding("w", "wait", "Please wait"),
     ]
 
     CSS = """
@@ -43,6 +46,12 @@ class ImportPlanningScreen(ModalScreen[None]):
     #import-planning-title { height: auto; text-style: bold; }
     #import-planning-spinner { height: 3; }
     #import-planning-status { height: auto; color: $text-muted; }
+    #import-planning-status.attention {
+        background: $warning; color: #101010; text-style: bold;
+    }
+    #import-planning-status.refused {
+        background: $error; color: $text; text-style: bold;
+    }
     """
 
     def __init__(self, message: str = "Resolving the import plan ...") -> None:
@@ -53,7 +62,12 @@ class ImportPlanningScreen(ModalScreen[None]):
         with Vertical(id="import-planning-dialog"):
             yield Static("Import", id="import-planning-title")
             yield LoadingIndicator(id="import-planning-spinner")
-            yield Static(self._message, id="import-planning-status", markup=False)
+            yield Static(
+                self._message,
+                id="import-planning-status",
+                classes="attention",
+                markup=False,
+            )
             yield Legend(("please wait",), cap=10)
 
     def set_message(self, text: str) -> None:

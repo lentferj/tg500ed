@@ -135,6 +135,43 @@ async def test_w_arms_real_session_gate_with_backup(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_second_w_disarms_without_a_new_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge, _mem = _memory_bridge("Alpha")
+    app = _make_app(bridge, tmp_path)
+    calls: list[int] = []
+    real_backup = backup.backup_all
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return real_backup(*args, **kwargs)
+
+    monkeypatch.setattr(backup, "backup_all", counting)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        assert app._arm_write_gate() is True
+        assert len(calls) == 1
+        # A second w toggles the gate closed; no second full backup.
+        assert app._arm_write_gate() is False
+        assert len(calls) == 1
+        assert app.gate is not None and app.gate.armed is False
+        assert "disarmed" in _status(app).lower()
+
+
+@pytest.mark.asyncio
+async def test_w_is_ignored_while_an_import_is_running(tmp_path: Path) -> None:
+    bridge, _mem = _memory_bridge("Alpha")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_running = True
+        assert app._arm_write_gate() is False
+        assert app.gate is None
+        app._import_running = False
+
+
+@pytest.mark.asyncio
 async def test_w_in_demo_cannot_arm_sends_nothing(tmp_path: Path) -> None:
     app = Tg500edApp(
         device=DemoDevice(),

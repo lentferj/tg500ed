@@ -80,11 +80,19 @@ async def test_refused_status_has_the_alarm_class() -> None:
     app = Tg500edApp(device=DemoDevice(), demo=True)
     async with app.run_test() as pilot:
         await pilot.pause()
-        app._set_status("import refused: write gate is not armed", refused=True)
+        app._set_status("connecting to ESI ...", attention=True)
         status = app.query_one("#status", Static)
+        assert status.has_class("attention")
+        assert not status.has_class("refused")
+        app._set_status("import refused: write gate is not armed", refused=True)
+        assert status.has_class("refused")
+        assert not status.has_class("attention")
+        # The wording alone also classifies a refusal.
+        app._set_status("import refused: BulkPr is on")
         assert status.has_class("refused")
         app._set_status("ready")
         assert not status.has_class("refused")
+        assert not status.has_class("attention")
 
 
 @pytest.mark.asyncio

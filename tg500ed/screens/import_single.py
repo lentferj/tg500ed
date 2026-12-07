@@ -28,6 +28,7 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
 from tg500ed.ui.legend import Legend
+from tg500ed.ui.status import status_class
 
 __all__ = ["ImportSingleScreen", "SingleImportScreen"]
 
@@ -75,6 +76,9 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
     }
     #single-import-table { height: 1fr; }
     #single-import-status { height: auto; color: $warning; padding-top: 1; }
+    #single-import-status.attention {
+        background: $warning; color: #101010; text-style: bold;
+    }
     #single-import-status.refused {
         background: $error; color: $text; text-style: bold;
     }
@@ -277,10 +281,11 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         try:
             status = self.query_one("#single-import-status", Static)
             status.update(self._notice)
-            if refused:
-                status.add_class("refused")
-            else:
-                status.remove_class("refused")
+            kind = status_class(self._notice, refused=refused)
+            status.remove_class("attention")
+            status.remove_class("refused")
+            if kind:
+                status.add_class(kind)
         except Exception:
             pass
         self._refresh()

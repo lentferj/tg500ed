@@ -66,6 +66,7 @@ from tg500ed.screens.help import help_table
 from tg500ed.screens.remote import RemoteScreen
 from tg500ed.screens.undo import UndoScreen
 from tg500ed.ui.legend import Legend
+from tg500ed.ui.status import status_class
 from vinsynlib.favorites import Favorites
 from vinsynlib.midi import bidirectional_ports
 from vinsynlib.ui.confirm import ConfirmScreen
@@ -423,6 +424,9 @@ class Tg500edApp(App):
     #detail { height: auto; padding: 0 1; border-top: solid $panel; }
     #search { dock: bottom; }
     #status { height: auto; content-align: center middle; padding: 0 1; }
+    #status.attention {
+        background: $warning; color: #101010; text-style: bold;
+    }
     #status.refused { background: $error; color: $text; text-style: bold; }
     """
 
@@ -653,7 +657,7 @@ class Tg500edApp(App):
         self._restore_ui_state()
         bank_table.focus()
         if not self.demo and self.port and self.device is None:
-            self._set_status(f"connecting to {self.port} ...")
+            self._set_status(f"connecting to {self.port} ...", attention=True)
             self._load_device()
 
     @work(thread=True)
@@ -704,24 +708,36 @@ class Tg500edApp(App):
         if self.banks:
             self._maybe_load_bank_names(self.banks[self.current_bank_index])
 
-    def _set_status(self, text: str, *, refused: bool = False) -> None:
+    def _set_status(
+        self,
+        text: str,
+        *,
+        refused: bool = False,
+        attention: bool = False,
+    ) -> None:
         ui_thread = getattr(self, "_ui_thread", None)
         if ui_thread is not None and threading.get_ident() != ui_thread:
             # A worker (import) must never touch widgets; post to the UI loop.
             try:
-                self.call_from_thread(self._set_status_direct, text, refused)
+                self.call_from_thread(self._set_status_direct, text, refused, attention)
             except Exception:
                 pass
             return
-        self._set_status_direct(text, refused)
+        self._set_status_direct(text, refused, attention)
 
-    def _set_status_direct(self, text: str, refused: bool = False) -> None:
+    def _set_status_direct(
+        self,
+        text: str,
+        refused: bool = False,
+        attention: bool = False,
+    ) -> None:
         status = self.query_one("#status", Static)
         status.update(_literal(text))
-        if refused:
-            status.add_class("refused")
-        else:
-            status.remove_class("refused")
+        kind = status_class(text, refused=refused, attention=attention)
+        status.remove_class("attention")
+        status.remove_class("refused")
+        if kind:
+            status.add_class(kind)
 
     def _populate_banks(self) -> None:
         table = self.query_one("#bank-table", DataTable)
@@ -1218,7 +1234,7 @@ class Tg500edApp(App):
         if self.demo:
             self._set_status("demo mode: no ports to scan")
             return
-        self._set_status("scanning MIDI ports ...")
+        self._set_status("scanning MIDI ports ...", attention=True)
         self._scan_worker()
 
     @work(thread=True)
@@ -1263,7 +1279,9 @@ class Tg500edApp(App):
 
     def _scan_found(self, port: str, unit_name: str) -> None:
         self.port = port
-        self._set_status(f"found {unit_name} on {port}; reloading banks ...")
+        self._set_status(
+            f"found {unit_name} on {port}; reloading banks ...", attention=True
+        )
         try:
             self._load_device()
         except Exception as exc:  # pragma: no cover - worker failure
@@ -2468,6 +2486,9 @@ class Tg500edApp(App):
         if self.demo or not self.port or self.device is None:
             say("cannot arm write gate without a real MIDI port")
             return False
+        if getattr(self, "_import_running", False):
+            say("import is running; the write gate is unchanged")
+            return False
         device = self.device
         if isinstance(device, DemoDevice):
             say("cannot arm write gate without a real MIDI port")
@@ -2475,6 +2496,12 @@ class Tg500edApp(App):
         if self.gate is None or not isinstance(self.gate, SessionGate):
             self.gate = SessionGate()
         gate = self.gate
+        if gate.armed:
+            # ``w`` toggles: disarm without another full backup. Re-arming
+            # deliberately takes the safety backup again.
+            gate.disarm()
+            say("write gate disarmed")
+            return False
         try:
             import tempfile
             from pathlib import Path
@@ -4300,6 +4327,15 @@ class Tg500edApp(App):
             self._set_status("import cancelled")
             return
         if self._import_running:
+            return
+        # Preflight before opening the progress dialog: a locked gate or
+        # BulkPr cannot write, and a doomed progress screen is what stranded
+        # the import flow. Re-open the plan screen with the red reason.
+        gate = self.gate
+        if self._bulk_protect_on() or not (
+            isinstance(gate, SessionGate) and gate.armed
+        ):
+            self._confirm_import_plan(plan)
             return
         self._import_cancelled = False
         self._import_running = True

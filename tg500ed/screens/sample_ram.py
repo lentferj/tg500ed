@@ -36,6 +36,7 @@ from tg500 import dumps, sds, wvall
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.file_picker import FilePickerScreen
 from tg500ed.ui.legend import Legend
+from tg500ed.ui.status import status_class
 
 __all__ = [
     "SAMPLE_TABLE_ID",
@@ -289,7 +290,13 @@ class SampleRamScreen(ModalScreen[None]):
     #wave-ram-detail {
         height: 3; padding: 0 1; border-top: solid $panel;
     }
-    #wave-ram-status { height: auto; padding: 0 1; color: $warning; }
+    #wave-ram-status { height: auto; padding: 0 1; }
+    #wave-ram-status.attention {
+        background: $warning; color: #101010; text-style: bold;
+    }
+    #wave-ram-status.refused {
+        background: $error; color: $text; text-style: bold;
+    }
     """
 
     def __init__(  # noqa: PLR0913 - the read/probe seams are all optional
@@ -525,7 +532,13 @@ class SampleRamScreen(ModalScreen[None]):
 
     def _set_status(self, text: str) -> None:
         try:
-            self.query_one("#wave-ram-status", Static).update(text)
+            status = self.query_one("#wave-ram-status", Static)
+            status.update(text)
+            kind = status_class(text)
+            status.remove_class("attention")
+            status.remove_class("refused")
+            if kind:
+                status.add_class(kind)
         except Exception:
             pass
 
