@@ -18,6 +18,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from textual.app import ComposeResult
+from textual.widgets import Static
+
 from tg500ed.syxdblib import (
     AppWriteGate,
     Tg500CaptureSource,
@@ -26,8 +29,82 @@ from tg500ed.syxdblib import (
     autoplay_reader,
     row_note,
 )
+from tg500ed.ui.legend import BrowserLegend
+from vinsynlib.ui.library import LibraryScreen
 
-__all__ = ["build_library_screen"]
+__all__ = ["LIBRARY_KEY_HINTS", "Tg500LibraryScreen", "build_library_screen"]
+
+#: The library's own key hints. The shared screen has the bindings but no
+#: legend, and the application does not add Textual's native Footer.
+LIBRARY_KEY_HINTS: tuple[str, ...] = (
+    "↑↓ move",
+    "I import",
+    "c capture",
+    "i send",
+    "l preview",
+    "a/p auto",
+    "v view",
+    "s sort",
+    "/ search",
+    "f favourite",
+    "*/t/n rate/tags/note",
+    "V rating",
+    "w gate",
+    "D dedupe",
+    "E erase",
+    "esc/q close",
+)
+
+
+class _LibraryLegend(BrowserLegend):
+    """A library legend that fits the full screen; no ``?`` pointer."""
+
+    MORE = "…"
+
+
+class Tg500LibraryScreen(LibraryScreen):
+    """The shared library with the app's legend and an empty-state hint."""
+
+    CSS = """
+    Tg500LibraryScreen > Vertical#library-dialog { height: 1fr; }
+    Tg500LibraryScreen _LibraryLegend { height: auto; }
+    """
+
+    def compose(self) -> ComposeResult:
+        yield from super().compose()
+        yield _LibraryLegend(LIBRARY_KEY_HINTS, cap=len(LIBRARY_KEY_HINTS))
+
+    def _refresh_title(self) -> None:
+        super()._refresh_title()
+        if self._rows:
+            return
+        try:
+            title = self.query_one("#library-title", Static)
+            text = str(title.render())
+            if "empty" not in text.lower():
+                title.update(text + " — empty: I import / c capture")
+        except Exception:
+            pass
+
+    def _update_detail(self) -> None:
+        super()._update_detail()
+        if self._rows:
+            return
+        try:
+            total = len(self._library.list_records())
+        except Exception:
+            total = 0
+        if total == 0:
+            message = (
+                "No records. Press I to import a .syx/.mid/raw file, or "
+                "c to capture the unit's current edit buffer."
+            )
+        else:
+            message = "No record matches the current view, search or rating filter."
+        try:
+            self.query_one("#library-detail", Static).update(message)
+        except Exception:
+            pass
 
 
 def build_library_screen(
@@ -43,7 +120,6 @@ def build_library_screen(
     user's real library. No MIDI port is opened here.
     """
     from tg500 import config, syxdb
-    from vinsynlib.ui.library import LibraryScreen
 
     chosen = path if path is not None else app.library_path
     if chosen is None and getattr(app, "demo", False):
@@ -51,7 +127,7 @@ def build_library_screen(
     library = syxdb.SyxLibrary(chosen) if chosen is not None else syxdb.SyxLibrary()
 
     config_path = getattr(app, "_config_path", None)
-    return LibraryScreen(
+    return Tg500LibraryScreen(
         library=library,
         favorites=getattr(app, "favourites", None),
         import_source=import_source,

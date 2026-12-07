@@ -73,6 +73,12 @@ current bank → favourites in every bank of the current kind (all voice banks,
 all performance banks, and so on). The `Slot` column (`I1-00`, `P1-04`, …)
 tells the banks apart in the combined view.
 
+The sysex library (`L`) has its own legend: `I` import a file, `c` capture the
+edit buffer, `i` send, `l` preview, `a`/`p` auto-preview/auto-play, `v` view,
+`s` sort, `/` search, `f` favourite, `*`/`t`/`n` rating/tags/note, `V` rating
+filter, `w` gate, `D` dedupe, `E` erase, `esc`/`q` close. An empty library
+names those two ways to add the first record.
+
 Automatic safety copies (arming, import, init, send, store, restore, library
 send) are written under `backups/safety/`, not `/tmp`, so they survive a
 reboot. A whole-bank init (`Ctrl+N`) is not a single undo step: `z` restores

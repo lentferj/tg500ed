@@ -161,3 +161,46 @@ async def test_capture_carries_the_slot_favourite(tmp_path: Path) -> None:
         assert item.favourite is True
         assert item.rating == 4
         assert item.tags == "bright"
+
+
+@pytest.mark.asyncio
+async def test_library_shows_keys_and_an_empty_hint(tmp_path: Path) -> None:
+    from textual.widgets import Static
+
+    from tg500ed.ui.legend import BrowserLegend
+
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._open_library()
+        await pilot.pause()
+        screen = app.screen
+        legend = screen.query_one(BrowserLegend)
+        assert "I import" in legend.blocks
+        assert "c capture" in legend.blocks
+        assert legend.size.height > 0
+        detail = str(screen.query_one("#library-detail", Static).render())
+        assert "Press I" in detail and "capture" in detail
+        title = str(screen.query_one("#library-title", Static).render())
+        assert "empty" in title.lower()
+
+
+@pytest.mark.asyncio
+async def test_library_l_previews_instead_of_switching_panes(
+    tmp_path: Path,
+) -> None:
+    from textual.widgets import Static
+
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._open_library()
+        await pilot.pause()
+        screen = app.screen
+        # `l` is a priority next-pane binding on the app; inside the library
+        # it must reach the screen's preview action, not the pane switch.
+        await pilot.press("l")
+        await pilot.pause()
+        assert app.screen is screen
+        status = str(screen.query_one("#library-status", Static).render())
+        assert "no record selected" in status

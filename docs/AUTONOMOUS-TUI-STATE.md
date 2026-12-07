@@ -68,6 +68,7 @@ A26c closes the run with the full gate and review ledger.
 | A43 Import flow: q/Esc steps back one screen | done | orchestrator | uncommitted | the import choosers use `ImportChoiceScreen`, which binds `q` like `escape`, and each cancel now reopens the previous step instead of dropping to the browser: mapping → target bank → mode → source bank/file picker; the choosers preselect the previous bank/mode, and a cancelled plan reopens the mapping with the same assignments; tests cover mapping→target→mode→file picker, the preserved assignment on plan cancel, and the new `q` binding |
 | A44 Settings save keeps dotted keys quoted; the browser no longer sticks on Pre4 | done | orchestrator | uncommitted | `save_ui_state` used `vinsynlib.Settings.update`, which wrote the quoted `"import.folder"` key back unquoted; TOML read that as a table, every later save was refused, and `ui_bank` stayed at its last successful value (Pre4). A local `_update_config`/`_write_config` now uses `_toml_key` for every key, heals one legacy table via `repair_config`, and the tests cover repeated saves and migration. |
 | A45 F/v cycle: all → this bank's favourites → this kind's favourites | done | orchestrator | uncommitted | `VIEW_KIND_FAVS` collects the favourites of every present bank with the current bank's kind (all VCE banks, all PERF banks, ...), shown in the slot pane with the `Slot` column naming each bank; row-aware `_slot_bank`/`_row_target` make detail, select, editor, auto-load, favourite/rating/tags/note, export, store and init use the row's bank. `VIEW_NON_FAVS` remains readable for old state but is no longer in the cycle. Tests cover cross-bank aggregation, the dynamic label and the `F` key. |
+| A46 Sysex library legend and empty-state hint | done | orchestrator | uncommitted | the shared `LibraryScreen` has the bindings but no legend (the app adds no native Footer) and an empty store only said 'no records'; `Tg500LibraryScreen` adds a full-width `BrowserLegend` (`I import`, `c capture`, `i send`, `l preview`, `a/p auto`, `v view`, `s sort`, `/ search`, `f/*/t/n/V`, `w`, `D`, `E`, `esc/q`), an empty title/detail hint naming import and capture, and keeps the dialog at `1fr` so the legend stays visible; tests cover the legend, the empty hint and `l` reaching preview instead of the app's priority pane switch |
 
 ## Model ledger
 
@@ -119,6 +120,7 @@ A26c closes the run with the full gate and review ledger.
 | A43 | orchestrator | done |
 | A44 | orchestrator | done |
 | A45 | orchestrator | done |
+| A46 | orchestrator | done |
 ## Known constraints
 
 - No hardware writes in this run; read-only smoke only.
