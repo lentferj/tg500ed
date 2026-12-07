@@ -165,11 +165,13 @@ async def test_import_write_maps_records_and_keeps_undo(tmp_path: Path) -> None:
                 and messages.parse(frame).mn == record.mn
                 for frame in mem.sent[write_index + 1 :]
             )
-        assert app.backup is not None
+        backup = app.backup
+        assert backup is not None
         # The gate's arm backup was still current (nothing written since), so
         # it was reused rather than dumping the whole unit a second time.
-        assert app.backup is app.gate.backup
-        assert app.backup.directory.name.startswith("pre-arm-")
+        assert backup is app.gate.backup
+        assert backup is not None
+        assert backup.directory.name.startswith("pre-arm-")
         assert app.session is not None
         assert len(app.session.log) == 2
         assert app.session.log.last is not None
