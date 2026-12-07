@@ -524,11 +524,9 @@ class Tg500LibrarySender:
         self._app = app
 
     def send(self, bank: Any) -> None:  # noqa: C901, PLR0912, PLR0915
-        import tempfile
-        from pathlib import Path
-
         from tg500 import backup, dumps, messages
         from tg500.undo import WriteSession
+        from tg500ed.safety import new_safety_dir
 
         app = self._app
         rows = list(getattr(bank, "rows", ()) or ())
@@ -561,7 +559,7 @@ class Tg500LibrarySender:
 
         # full safety backup FIRST.
         gate = _gate(app)
-        destination = Path(tempfile.mkdtemp(prefix="pre-library-send-"))
+        destination = new_safety_dir("pre-library-send-")
         try:
             safety = backup.backup_all(device, destination)
         except Exception as exc:

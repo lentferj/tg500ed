@@ -61,6 +61,7 @@ A26c closes the run with the full gate and review ledger.
 | A36 One status palette: orange attention, red warning | done | orchestrator | uncommitted | `tg500ed/ui/status.py` classifies work-in-progress (connecting, scanning, reading, resolving, importing, probing, taking ...) as `attention` and refusals/failures (refused, locked, offline, BulkPr is on, mismatch ...) as `refused`; the main status line, import planning/progress, plan/mapping and Wave RAM screens share it, with orange `$warning` for attention and `$error` for warnings; unit and screen tests cover both classes |
 | A37 Cheap arm, visible BulkPr, verified refresh, fuller legend | done | orchestrator | uncommitted | arming an already-armed gate is instant, re-arming after a disarm reuses the existing backup, and `_fresh_safety` reuses the arm backup while the undo log is unchanged, so the normal `w` then import takes one full dump, not two; the plan screen polls BulkPr at mount and confirm, always shows a red `BulkPr: ON — press p` line (muted `off` otherwise) and refuses `ctrl+s` in place; each import write's read-back name is applied to the browser bank slots with the cursor kept, and the status says `read back and verified; browser refreshed`; the main browser uses a 4-line `BrowserLegend` with the command keys (import, library, dedupe, effects, send, store, wave, init, export, remote, ...); tests cover no-second-dump, fresh-after-writes, BulkPr refusal/turn-off, browser refresh and legend contents |
 | A38 Slot column, per-record init backup, `ctrl+n` init bank | done | orchestrator | uncommitted | the browser's first slot column shows the panel-style address (`I1-00`, `P1-04`, `P1-63`, `I1P-00`, `M-00`, `S-00`) using the profile bank's first memory number; `backup.backup_targets`/`backup_target` read only the named records, so `N` writes a one-record `pre-init-` safety copy instead of dumping every bank, and `ctrl+n` confirms and initialises the whole focused bank in a worker with the shared progress meter, a bank-sized `pre-init-bank-` backup, per-record read-back, undo entries, Esc cancel and a browser refresh; tests cover slot ids, no full dump for single init, all 64 performance slots for bank init, `ctrl+n` dispatch and help/KEY-MAP entries |
+| A39 Persistent safety copies and a bank-init warning | done | orchestrator | uncommitted | TUI safety copies (arm, import, init, bank init, send, store, restore, library send) moved from `/tmp` to the gitignored `backups/safety/` through `tg500ed/safety.py`, so they survive a reboot; the `ctrl+n` confirmation names the exact bank backup directory and says undo is per record (`z` one, `Z` whole session), that the history is in memory, and to restore the backup with `R` or by importing its `.syx` files; cancelling/failing early removes the empty directory; tests cover the safety root, the confirmation text/path and the cleanup |
 
 ## Model ledger
 
@@ -105,6 +106,7 @@ A26c closes the run with the full gate and review ledger.
 | A36 | orchestrator | done |
 | A37 | orchestrator | done |
 | A38 | orchestrator | done |
+| A39 | orchestrator | done |
 
 ## Known constraints
 

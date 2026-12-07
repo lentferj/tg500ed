@@ -306,6 +306,48 @@ async def test_init_backs_up_only_the_focused_record(
 
 
 @pytest.mark.asyncio
+async def test_ctrl_n_warns_per_record_undo_and_names_the_bank_backup(
+    tmp_path: Path,
+) -> None:
+    from tg500ed.app import _Bank, _Slot
+    from vinsynlib.ui.confirm import ConfirmScreen
+
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        app.banks = [
+            _Bank(
+                "Int1 performances",
+                "performance",
+                "int1-performances",
+                [_Slot(name=f"slot{index}") for index in range(64)],
+            )
+        ]
+        app.current_bank_index = 0
+        await pilot.press("ctrl+n")
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, ConfirmScreen)
+        text = screen.prompt_text
+        assert "not one step" in text
+        assert "z restores one record" in text
+        assert "Z undoes the whole session" in text
+        assert "Bank backup:" in text
+        line = next(
+            entry for entry in text.splitlines() if entry.startswith("Bank backup:")
+        )
+        backup_dir = Path(line.split(": ", 1)[1])
+        assert backup_dir.is_dir()
+        assert backup_dir.parent.name == "safety"
+        await pilot.press("n")
+        await pilot.pause()
+        # Cancelling removes the empty directory the confirmation named.
+        assert not backup_dir.exists()
+
+
+@pytest.mark.asyncio
 async def test_init_bank_writes_every_slot_and_refreshes_the_browser(
     tmp_path: Path,
 ) -> None:

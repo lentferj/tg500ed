@@ -68,6 +68,13 @@ restores bank, slot, view, rating and category filters from
 column shows `♥` for a favourite and `≠` when the printed catalog name differs
 from the live name read from the unit (case and spacing are ignored).
 
+Automatic safety copies (arming, import, init, send, store, restore, library
+send) are written under `backups/safety/`, not `/tmp`, so they survive a
+reboot. A whole-bank init (`Ctrl+N`) is not a single undo step: `z` restores
+one record and `Z` drains the whole session log. The confirmation shows the
+exact bank backup directory; restore it with `R` on that directory, or import
+its `.syx` files manually.
+
 Inside the editor / import preview, `[` and `]` step editor pages (voice osc/pitch/LFO/…,
 performance layer, multi part, drum key) and `Esc`/`q` close. Other pushed
 screens use their own bindings (`RemoteScreen`, `DedupeModal`, `BackupModal`,

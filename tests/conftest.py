@@ -41,9 +41,13 @@ def _keep_safety_backups_in_tmp(
 
     The app creates ``pre-arm-``/``pre-send-``/``pre-store-``/``pre-import-``/
     ``pre-init-``/``pre-restore-``/``pre-library-send-`` directories.  Tests
-    must not accumulate them in ``/tmp``; redirect every such mkdtemp into the
-    test's own ``tmp_path``.  Non-safety uses keep the normal location.
+    must not accumulate them in ``/tmp`` or the repo's ``backups/safety``;
+    point the safety root at the test's own ``tmp_path`` and redirect any
+    other ``pre-`` mkdtemp that did not pass an explicit directory.
     """
+    from tg500ed import safety
+
+    monkeypatch.setattr(safety, "SAFETY_BACKUP_ROOT", tmp_path / "safety")
     real_mkdtemp = tempfile.mkdtemp
 
     def mkdtemp(
@@ -52,8 +56,8 @@ def _keep_safety_backups_in_tmp(
         dir: str | PathLike[str] | None = None,
     ) -> str:
         used_prefix = prefix or ""
-        if used_prefix.startswith("pre-"):
-            return real_mkdtemp(suffix=suffix, prefix=prefix, dir=str(tmp_path))
+        if used_prefix.startswith("pre-") and dir is None:
+            dir = str(tmp_path)
         return real_mkdtemp(suffix=suffix, prefix=prefix, dir=dir)
 
     monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)

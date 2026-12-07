@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -451,9 +452,12 @@ async def test_planning_popup_is_visible_while_the_plan_resolves(
     from tg500ed.screens.import_planning import ImportPlanningScreen
 
     real_snapshot = importplan.snapshot
+    started = threading.Event()
+    release = threading.Event()
 
     def slow_snapshot(*args: Any, **kwargs: Any) -> Any:
-        time.sleep(0.25)
+        started.set()
+        release.wait(5)
         return real_snapshot(*args, **kwargs)
 
     monkeypatch.setattr(importplan, "snapshot", slow_snapshot)
@@ -467,11 +471,16 @@ async def test_planning_popup_is_visible_while_the_plan_resolves(
         await pilot.press("enter")  # Whole bank
         await pilot.pause()
         await pilot.press("enter")  # first target bank
-        for _ in range(200):
+        # Hold the resolver until the popup has certainly been seen; a fixed
+        # sleep made this flaky when the suite was busy.
+        for _ in range(500):
             await asyncio.sleep(0.01)
-            if isinstance(app.screen, ImportPlanningScreen):
+            if started.is_set():
                 break
+        assert started.is_set()
+        await pilot.pause()
         assert isinstance(app.screen, ImportPlanningScreen)
+        release.set()
         for _ in range(300):
             await asyncio.sleep(0.01)
             if isinstance(app.screen, ImportPlanScreen):

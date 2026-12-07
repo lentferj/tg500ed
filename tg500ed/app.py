@@ -21,7 +21,6 @@ import argparse
 import inspect
 import re
 import sys
-import tempfile
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -59,6 +58,7 @@ from tg500.bridge import (
 )
 from tg500.undo import SessionGate, UndoError, WriteSession
 from tg500ed.demo import DemoDevice
+from tg500ed.safety import new_safety_dir
 from tg500ed.screens.backup import BackupModal, BackupScreen
 from tg500ed.screens.editor import EditorScreen
 from tg500ed.screens.file_picker import FilePickerScreen, start_folder
@@ -458,6 +458,14 @@ def _source_to_record(source_record: Any) -> Any:
             getattr(source_record, "raw", b""),
         )
     )
+
+
+def _discard_empty_dir(path: Any) -> None:
+    """Remove a just-created safety directory if no backup used it yet."""
+    try:
+        Path(path).rmdir()
+    except OSError:
+        pass
 
 
 def _backup_records(directory: Path) -> list[dumps.Record]:
@@ -2608,10 +2616,7 @@ class Tg500edApp(App):
                 )
                 return True
         try:
-            import tempfile
-            from pathlib import Path
-
-            destination = Path(tempfile.mkdtemp(prefix="pre-arm-"))
+            destination = new_safety_dir("pre-arm-")
             safety = backup.backup_all(device, destination)
             gate.arm(safety)
             self.backup = safety
@@ -2759,7 +2764,7 @@ class Tg500edApp(App):
                 pass
             else:
                 return existing
-        destination = Path(tempfile.mkdtemp(prefix=prefix))
+        destination = new_safety_dir(prefix)
         try:
             safety = backup.backup_all(device, destination)  # type: ignore[arg-type]
             gate.arm(safety)
@@ -3405,27 +3410,52 @@ class Tg500edApp(App):
                 "init bank refused: setup has no documented initial record"
             )
             return
+        try:
+            bank_backup_dir = new_safety_dir("pre-init-bank-")
+        except OSError as exc:
+            self._set_status(
+                f"init bank refused: cannot create a safety backup directory: {exc}",
+                refused=True,
+            )
+            return
+        prompt = (
+            f"Initialise all {profile_bank.count} record(s) in "
+            f"{_literal(profile_bank.label)}?\n"
+            "This overwrites every stored record in the bank.\n\n"
+            "Undo is per record, not one step: z restores one record; "
+            "Z undoes the whole session.\n"
+            "The undo history is in memory; after a restart only the backup "
+            "remains.\n"
+            f"Bank backup: {bank_backup_dir}\n"
+            "Keep that directory; use R on it (or import its .syx files) "
+            "to restore the bank later."
+        )
         self.push_screen(
             ConfirmScreen(
-                f"Initialise all {profile_bank.count} record(s) in "
-                f"{_literal(profile_bank.label)}?\n"
-                "This overwrites every stored record in the bank.",
+                prompt,
                 confirm="Initialise bank",
                 cancel="Cancel",
                 danger=True,
             ),
-            lambda ok: self._init_bank_confirmed(ok, profile_bank),  # type: ignore[arg-type]
+            lambda ok: self._init_bank_confirmed(  # type: ignore[arg-type]
+                ok, profile_bank, bank_backup_dir
+            ),
         )
 
-    def _init_bank_confirmed(self, ok: bool | None, profile_bank: Any) -> None:
+    def _init_bank_confirmed(
+        self, ok: bool | None, profile_bank: Any, bank_backup_dir: Any
+    ) -> None:
         if not ok:
+            _discard_empty_dir(bank_backup_dir)
             self._set_status("init bank cancelled")
             return
         if self._import_running:
+            _discard_empty_dir(bank_backup_dir)
             self._set_status("a write is already running; please wait", refused=True)
             return
         gate = self.gate if isinstance(self.gate, SessionGate) else None
         if gate is None or not gate.armed:
+            _discard_empty_dir(bank_backup_dir)
             self._set_status(
                 "init bank refused: write gate is not armed (press w first)",
                 refused=True,
@@ -3443,20 +3473,28 @@ class Tg500edApp(App):
         )
         self._import_progress = progress
         self.push_screen(progress)
-        self._init_bank_worker(profile_bank)
+        self._init_bank_worker(profile_bank, bank_backup_dir)
 
     @work(thread=True)
-    def _init_bank_worker(self, profile_bank: Any) -> None:
+    def _init_bank_worker(self, profile_bank: Any, bank_backup_dir: Any) -> None:
         progress = self._import_progress
         try:
-            self._init_bank_write(profile_bank, progress=progress)
+            self._init_bank_write(
+                profile_bank, progress=progress, safety_dir=bank_backup_dir
+            )
         finally:
             self._import_running = False
             self._import_cancelled = False
             if progress is not None:
                 self.call_from_thread(self._dismiss_import_progress, progress)
 
-    def _init_bank_write(self, profile_bank: Any, *, progress: Any = None) -> bool:  # noqa: PLR0911
+    def _init_bank_write(  # noqa: PLR0911
+        self,
+        profile_bank: Any,
+        *,
+        progress: Any = None,
+        safety_dir: Any = None,
+    ) -> bool:
         """Initialise one whole bank through the shared gate and session."""
         device = self.device
         if (
@@ -3502,7 +3540,11 @@ class Tg500edApp(App):
         self._import_progress_status(
             progress, f"taking a bank safety backup ({count} record(s)) ..."
         )
-        destination = Path(tempfile.mkdtemp(prefix="pre-init-bank-"))
+        destination = (
+            Path(safety_dir)
+            if safety_dir is not None
+            else new_safety_dir("pre-init-bank-")
+        )
         try:
             safety = backup.backup_targets(device, destination, targets)  # type: ignore[arg-type]
         except Exception as exc:
@@ -3708,7 +3750,7 @@ class Tg500edApp(App):
 
         label = f"{profile_bank.label} {index:03d}"
         action = f"init {label}"
-        safety_destination = Path(tempfile.mkdtemp(prefix="pre-init-"))
+        safety_destination = new_safety_dir("pre-init-")
         slot_target = backup.BackupTarget(
             bank=profile_bank.key,
             index=index,
@@ -3902,7 +3944,7 @@ class Tg500edApp(App):
             self._set_status(f"restore refused: {exc}")
             return False
         # full safety backup of current memory FIRST.
-        destination = Path(tempfile.mkdtemp(prefix="pre-restore-"))
+        destination = new_safety_dir("pre-restore-")
         try:
             safety = backup.backup_all(device, destination)  # type: ignore[arg-type]
         except Exception as exc:
