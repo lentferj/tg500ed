@@ -216,7 +216,7 @@ class TestShell:
             await pilot.pause()
             await pilot.press("f")
             await pilot.pause()
-            assert slots.get_row_at(0)[1] == "♥"
+            assert slots.get_row_at(0)[2] == "♥"
 
     async def test_reload_keeps_the_browser_populated(self, app):
         async with app.run_test() as pilot:

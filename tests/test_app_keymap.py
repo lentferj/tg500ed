@@ -400,6 +400,18 @@ async def test_key_o_reaches_store(
         assert calls
 
 
+@pytest.mark.asyncio
+async def test_key_ctrl_n_reaches_init_bank(
+    live_app: Tg500edApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _spy(monkeypatch, live_app, "action_init_bank")
+    async with live_app.run_test() as pilot:
+        await _ready(live_app, pilot)
+        await pilot.press("ctrl+n")
+        await pilot.pause()
+        assert calls
+
+
 # --- import reaches its handler (A13/A16; listed for the A26b1 keymap) -----
 
 

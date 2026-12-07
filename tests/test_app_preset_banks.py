@@ -201,7 +201,7 @@ async def test_printed_catalog_names_fill_preset_slots_until_live_read(
         assert bank.slots[0].name == "P000"
         assert bank.slots[0].printed == "AP Grand"
         table = app.query_one("#slot-table", DataTable)
-        assert table.get_cell_at(Coordinate(0, 1)) == "≠"
+        assert table.get_cell_at(Coordinate(0, 2)) == "≠"
 
 
 class SlowBridge(FakeBridge):

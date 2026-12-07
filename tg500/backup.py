@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -71,6 +72,8 @@ __all__ = [
     "RestoreMismatchError",
     "RestoreReport",
     "backup_all",
+    "backup_target",
+    "backup_targets",
     "default_targets",
     "read_manifest",
     "restore_all",
@@ -311,8 +314,17 @@ def _document(backup: Backup) -> dict[str, object]:
 # --- backup -----------------------------------------------------------------
 
 
-def backup_all(bridge: Bridge, directory: Path | str) -> Backup:
-    """Read the default internal set and write ``.syx`` files plus a manifest."""
+def backup_targets(
+    bridge: Bridge,
+    directory: Path | str,
+    targets: Iterable[BackupTarget],
+) -> Backup:
+    """Read exactly ``targets`` and write ``.syx`` files plus a manifest.
+
+    A single-record write (init, store) needs the record it is about to
+    overwrite, not a dump of every bank.  The manifest has the same shape as
+    a full backup, so the result restores and verifies like any other.
+    """
     destination = Path(directory)
     if destination.exists():
         if not destination.is_dir():
@@ -324,7 +336,7 @@ def backup_all(bridge: Bridge, directory: Path | str) -> Backup:
     created = datetime.now(UTC).isoformat(timespec="seconds")
     entries: list[BackupEntry] = []
     skipped: list[BackupTarget] = []
-    for target in default_targets(bridge.profile):
+    for target in targets:
         try:
             record = bridge.read_record(target.fmt, target.mt, target.mn)
         except DumpChecksumError as exc:
@@ -373,6 +385,18 @@ def backup_all(bridge: Bridge, directory: Path | str) -> Backup:
             backup,
         )
     return backup
+
+
+def backup_target(
+    bridge: Bridge, directory: Path | str, target: BackupTarget
+) -> Backup:
+    """A one-record safety backup of the record about to be overwritten."""
+    return backup_targets(bridge, directory, (target,))
+
+
+def backup_all(bridge: Bridge, directory: Path | str) -> Backup:
+    """Read the default internal set and write ``.syx`` files plus a manifest."""
+    return backup_targets(bridge, directory, default_targets(bridge.profile))
 
 
 # --- manifest parsing -------------------------------------------------------

@@ -30,7 +30,7 @@ async def test_marker_shows_a_printed_live_disagreement() -> None:
         _use_catalog(app, {(app._favourite_bank_id(bank), 0): "Printed Voice 1"})
         app._populate_slots()
         table = app.query_one("#slot-table", DataTable)
-        assert table.get_cell_at(Coordinate(0, 1)) == "≠"
+        assert table.get_cell_at(Coordinate(0, 2)) == "≠"
 
 
 @pytest.mark.asyncio
@@ -42,7 +42,7 @@ async def test_marker_is_quiet_when_names_agree() -> None:
         _use_catalog(app, {(app._favourite_bank_id(bank), 0): "Demo Voice 1"})
         app._populate_slots()
         table = app.query_one("#slot-table", DataTable)
-        assert table.get_cell_at(Coordinate(0, 1)) == ""
+        assert table.get_cell_at(Coordinate(0, 2)) == ""
 
 
 @pytest.mark.asyncio
@@ -56,7 +56,7 @@ async def test_favourite_and_disagreement_combine() -> None:
         app.favourites.toggle(bank_id, 0, name=bank.slots[0].name)
         app._populate_slots()
         table = app.query_one("#slot-table", DataTable)
-        assert table.get_cell_at(Coordinate(0, 1)) == "♥≠"
+        assert table.get_cell_at(Coordinate(0, 2)) == "♥≠"
 
 
 @pytest.mark.asyncio
@@ -79,7 +79,7 @@ async def test_spacing_and_case_do_not_raise_the_marker(
         bank.slots[0].name = live
         app._populate_slots()
         table = app.query_one("#slot-table", DataTable)
-        assert table.get_cell_at(Coordinate(0, 1)) == ""
+        assert table.get_cell_at(Coordinate(0, 2)) == ""
 
 
 @pytest.mark.asyncio
@@ -92,4 +92,4 @@ async def test_a_real_name_difference_still_raises_the_marker() -> None:
         bank.slots[0].name = "BA Syn 12"
         app._populate_slots()
         table = app.query_one("#slot-table", DataTable)
-        assert table.get_cell_at(Coordinate(0, 1)) == "≠"
+        assert table.get_cell_at(Coordinate(0, 2)) == "≠"

@@ -5,7 +5,7 @@
 
 ``N`` initialises the focused slot with ``tg500.initial.initial_record``.  No
 port is opened; every test drives a fake in-memory transport.  A real armed
-``SessionGate`` is required; a fresh full safety backup is taken; writes go
+``SessionGate`` is required; a one-record safety backup is taken; writes go
 through the shared ``WriteSession`` with read-back; the previous record is kept
 as an undo inverse.  Names in tests are invented; no real Yamaha names.
 """
@@ -19,7 +19,7 @@ import pytest
 from fake_midi import FakeTransport
 from textual.widgets import DataTable
 
-from tg500 import backup, banks, dumps, messages
+from tg500 import backup, banks, dumps, initial, messages
 from tg500.bridge import Bridge
 from tg500.undo import SessionGate, WriteSession
 from tg500ed.app import Tg500edApp
@@ -220,11 +220,11 @@ async def test_init_writes_documented_record_readback_and_undo(  # noqa: PLR0913
         assert stored.name == name
         assert stored.data == rec.data
 
-        # fresh full safety backup BEFORE the write
+        # one-record safety backup BEFORE the write (not a full dump)
         assert app.backup is not None
         assert app.backup.manifest_path.is_file()
         assert "pre-init-" in app.backup.directory.name
-        assert app.backup.entries
+        assert len(app.backup.entries) == 1
 
         # shared session + undo inverse
         assert isinstance(app.session, WriteSession)
@@ -279,3 +279,63 @@ async def test_N_key_initialises_focused_slot(tmp_path: Path) -> None:
         assert len(app.session.log) == 1
         assert app.session.log.last.action == "init Int1 voices 000"
         assert dumps.parse_dump(mem.records[(dumps.FMT_VOICE, 0, 0)]).name == "Init Vce"
+
+
+@pytest.mark.asyncio
+async def test_init_backs_up_only_the_focused_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        assert app.gate is not None and app.gate.armed
+
+        def boom(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("init must not take a full unit backup")
+
+        monkeypatch.setattr(backup, "backup_all", boom)
+        assert (
+            app._do_init(kind="performance", bank_key="int1-performances", slot=3)
+            is True
+        )
+        assert app.backup is not None
+        assert len(app.backup.entries) == 1
+        assert app.backup.entries[0].index == 3
+
+
+@pytest.mark.asyncio
+async def test_init_bank_writes_every_slot_and_refreshes_the_browser(
+    tmp_path: Path,
+) -> None:
+    from tg500ed.app import _Bank, _Slot
+
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        view = _Bank(
+            "Int1 performances",
+            "performance",
+            "int1-performances",
+            [_Slot(name=f"slot{index}") for index in range(64)],
+        )
+        app.banks = [view]
+        app.current_bank_index = 0
+        app._populate_banks()
+        app._populate_slots()
+        profile_bank = banks.bank(banks.TG500, "int1-performances")
+        mem.sent.clear()
+        assert app._init_bank_write(profile_bank) is True
+        writes = [r for r in _writes(mem) if r.fmt == dumps.FMT_PERF]
+        assert len(writes) == 64
+        expected = initial.initial_record("performance", mt=0, mn=0).name
+        assert all(entry.name == expected for entry in view.slots)
+        assert app.backup is not None
+        assert len(app.backup.entries) == 64
+        status = str(app.query_one("#status").render())
+        assert "initialised 64/64" in status
+        assert "read back and verified" in status
+        assert "browser refreshed" in status

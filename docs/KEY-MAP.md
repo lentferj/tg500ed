@@ -45,6 +45,7 @@ this file mirrors the application shell, not every modal.
 | w | arm_write | Arm write |
 | W | wave_ram | Wave RAM / sample map (read-only) |
 | N | init | Init record |
+| Ctrl+N | init_bank | Init every record in the focused bank |
 | Ctrl+O | remote | Remote panel |
 | b | backup | Backup (`B` also works) |
 | R | restore | Restore |

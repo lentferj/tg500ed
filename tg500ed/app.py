@@ -152,6 +152,7 @@ MAIN_KEY_HINTS: tuple[str, ...] = (
     "r reload",
     "W wave RAM",
     "N init",
+    "ctrl+n init bank",
     "I import",
     "L library",
     "D dedupe",
@@ -246,6 +247,36 @@ def _demo_banks() -> list[_Bank]:
 def _normalised_init_kind(kind: str) -> str:
     """Treat the TUI's drum-kit label as the TG500 drum bank kind."""
     return banks.Kind.DRUM if kind == "drum kit" else kind
+
+
+def _bank_slot_prefix(bank: _Bank) -> str:
+    """The compact bank id in the browser's slot column.
+
+    The panel names its voice banks ``I I``/``I II``/``PI``..; the browser
+    writes the same idea as ``I1``, ``I2``, ``P1``.. so a row reads
+    ``I1-00``.  Drum slots keep the voice bank's prefix (the drum is voice
+    63 of that bank); performances get a trailing ``P`` so ``I1P-00`` is
+    never mistaken for voice ``I1-00``.  Unknown/SY85 keys fall back to
+    their first letter and trailing number.
+    """
+    key = str(getattr(bank, "key", "") or "")
+    head = key.split("-", 1)[0]
+    if head.startswith("int"):
+        group = "I"
+    elif head.startswith("pre"):
+        group = "P"
+    elif head.startswith("card"):
+        group = "C"
+    else:
+        group = (head[:1] or "?").upper()
+    number = head[-1] if head[-1:].isdigit() else ""
+    suffix = "P" if str(getattr(bank, "kind", "")) == "performance" else ""
+    return f"{group}{number}{suffix}"
+
+
+def _slot_id(bank: _Bank, number: int) -> str:
+    """``I1-00``-style identifier for one slot of ``bank``."""
+    return f"{_bank_slot_prefix(bank)}-{number:02d}"
 
 
 def _literal(text: object) -> str:
@@ -498,6 +529,7 @@ class Tg500edApp(App):
         Binding("w", "arm_write", "Arm write"),
         Binding("W", "wave_ram", "Wave RAM"),
         Binding("N", "init", "Init record"),
+        Binding("ctrl+n", "init_bank", "Init bank"),
         Binding("ctrl+o", "remote", "Remote panel"),
         Binding("ctrl+p", "preset_scan", "Read preset names", show=False),
         Binding(
@@ -682,6 +714,7 @@ class Tg500edApp(App):
         bank_table = self.query_one("#bank-table", DataTable)
         bank_table.add_column("Bank")
         slot_table = self.query_one("#slot-table", DataTable)
+        slot_table.add_column("Slot")
         slot_table.add_column("Name")
         slot_table.add_column("Marker")
         slot_table.add_column("PC")
@@ -982,8 +1015,10 @@ class Tg500edApp(App):
             markers: list[str] = []
             if slot.favourite:
                 markers.append(FAVOURITE_MARKER)
+            number = self._slot_number(bank, slot) if bank is not None else 0
+            slot_id = ""
             if bank is not None:
-                number = self._slot_number(bank, slot)
+                slot_id = _slot_id(bank, self._slot_memory_number(bank, number))
                 printed = self._printed_name(bank_id, number, slot)
                 if printed and slot.name and self._names_disagree(printed, slot.name):
                     # nanosyned marks a slot whose printed and live names
@@ -996,7 +1031,7 @@ class Tg500edApp(App):
                     selection = banks.selection(
                         self.profile_obj,
                         str(getattr(bank, "key", "") or ""),
-                        self._slot_number(bank, slot),
+                        number,
                     )
                 except (KeyError, ValueError):
                     pass
@@ -1005,6 +1040,7 @@ class Tg500edApp(App):
                     lsb = str(selection.cc32)
                     msb = str(selection.cc0)
             table.add_row(
+                _literal(slot_id),
                 _literal(slot.name),
                 _literal(marker),
                 _literal(program),
@@ -2138,6 +2174,21 @@ class Tg500edApp(App):
             if candidate is slot:
                 return number
         return 0
+
+    def _slot_memory_number(self, bank: Any, number: int) -> int:
+        """The unit's memory number for a slot-list index.
+
+        Voice/performance/multi banks start at 0, but the drum bank's one
+        slot is memory number 63; the browser's ``I1-63`` and its PC columns
+        must use the number the unit uses.
+        """
+        try:
+            profile_bank = banks.bank(
+                self.profile_obj, str(getattr(bank, "key", "") or "")
+            )
+        except (KeyError, ValueError):
+            return number
+        return profile_bank.first + number
 
     def _slot_rating(self, bank_id: str, number: int) -> int:
         fav = self.favourites.get(bank_id, number)
@@ -3326,6 +3377,187 @@ class Tg500edApp(App):
     action_init_record = action_init
     action_initialize = action_init
 
+    def action_init_bank(self) -> None:
+        """``ctrl+n``: initialise every record in the focused bank.
+
+        The whole bank is confirmed first, then written in a worker with the
+        same progress meter as an import; a bank backup is taken before the
+        first record.  ``Esc`` stops after the record in flight.
+        """
+        if self._import_running:
+            self._set_status("a write is already running; please wait", refused=True)
+            return
+        if self._armed_gate_for_write("init bank") is None:
+            return
+        if not self.banks:
+            self._set_status("init bank refused: no bank selected")
+            return
+        view = self.banks[self.current_bank_index]
+        try:
+            profile_bank = self._init_bank_for(
+                view, None, str(getattr(view, "key", "") or "")
+            )
+        except (ValueError, KeyError) as exc:
+            self._set_status(f"init bank refused: {exc}")
+            return
+        if profile_bank.kind == banks.Kind.SETUP:
+            self._set_status(
+                "init bank refused: setup has no documented initial record"
+            )
+            return
+        self.push_screen(
+            ConfirmScreen(
+                f"Initialise all {profile_bank.count} record(s) in "
+                f"{_literal(profile_bank.label)}?\n"
+                "This overwrites every stored record in the bank.",
+                confirm="Initialise bank",
+                cancel="Cancel",
+                danger=True,
+            ),
+            lambda ok: self._init_bank_confirmed(ok, profile_bank),  # type: ignore[arg-type]
+        )
+
+    def _init_bank_confirmed(self, ok: bool | None, profile_bank: Any) -> None:
+        if not ok:
+            self._set_status("init bank cancelled")
+            return
+        if self._import_running:
+            self._set_status("a write is already running; please wait", refused=True)
+            return
+        gate = self.gate if isinstance(self.gate, SessionGate) else None
+        if gate is None or not gate.armed:
+            self._set_status(
+                "init bank refused: write gate is not armed (press w first)",
+                refused=True,
+            )
+            return
+        self._import_cancelled = False
+        self._import_running = True
+        self._import_progress = None
+        from tg500ed.screens.import_progress import ImportProgressScreen
+
+        progress = ImportProgressScreen(
+            total=profile_bank.count,
+            on_stop=self._cancel_import,
+            verb="initialising",
+        )
+        self._import_progress = progress
+        self.push_screen(progress)
+        self._init_bank_worker(profile_bank)
+
+    @work(thread=True)
+    def _init_bank_worker(self, profile_bank: Any) -> None:
+        progress = self._import_progress
+        try:
+            self._init_bank_write(profile_bank, progress=progress)
+        finally:
+            self._import_running = False
+            self._import_cancelled = False
+            if progress is not None:
+                self.call_from_thread(self._dismiss_import_progress, progress)
+
+    def _init_bank_write(self, profile_bank: Any, *, progress: Any = None) -> bool:  # noqa: PLR0911
+        """Initialise one whole bank through the shared gate and session."""
+        device = self.device
+        if (
+            self.demo
+            or not self.port
+            or device is None
+            or isinstance(device, DemoDevice)
+        ):
+            self._set_status("init bank refused: no real MIDI port", refused=True)
+            self._import_progress_status(progress, "demo / no MIDI port")
+            return False
+        gate = self._armed_gate_for_write("init bank")
+        if gate is None:
+            self._import_progress_status(progress, "write gate is locked")
+            return False
+        memory_type = profile_bank.memory_type
+        if memory_type is None:
+            self._set_status(
+                f"init bank refused: {profile_bank.label} has no memory type",
+                refused=True,
+            )
+            return False
+        if self._bulk_protect_on():
+            self._set_status(
+                "init bank refused: BulkPr is on; bulk writes are ignored. "
+                "Turn it off (tg500cli protect off) and retry.",
+                refused=True,
+            )
+            self._import_progress_status(progress, "BulkPr is on")
+            return False
+        count = int(profile_bank.count)
+        targets = tuple(
+            backup.BackupTarget(
+                bank=profile_bank.key,
+                index=index,
+                fmt=profile_bank.format,
+                mt=memory_type,
+                mn=profile_bank.first + index,
+                label=f"{profile_bank.label} {index:03d}",
+            )
+            for index in range(count)
+        )
+        self._import_progress_status(
+            progress, f"taking a bank safety backup ({count} record(s)) ..."
+        )
+        destination = Path(tempfile.mkdtemp(prefix="pre-init-bank-"))
+        try:
+            safety = backup.backup_targets(device, destination, targets)  # type: ignore[arg-type]
+        except Exception as exc:
+            self._set_status(
+                f"init bank refused: bank safety backup failed: {exc}", refused=True
+            )
+            self._import_progress_status(progress, "bank safety backup failed")
+            return False
+        self.backup = safety
+        session = self._shared_session(device, gate)
+        verified: list[tuple[str, int, str]] = []
+        self._import_progress_step(progress, 0, count)
+        for index in range(count):
+            if self._import_cancelled:
+                self._set_status(
+                    f"init bank cancelled after {index} of {count} record(s); "
+                    "undo available for the writes already sent"
+                )
+                self._import_progress_status(
+                    progress, f"cancelled after {index} of {count} record(s)"
+                )
+                return False
+            try:
+                record = initial.initial_record(
+                    profile_bank.kind,
+                    mt=memory_type,
+                    mn=profile_bank.first + index,
+                )
+                written = session.write(
+                    record,
+                    action=f"init {profile_bank.label} {index:03d}",
+                )
+            except Exception as exc:
+                self._set_status(
+                    f"init bank failed: {self._write_failure(exc)}; "
+                    f"bank safety backup at {safety.directory}"
+                )
+                self._import_progress_status(
+                    progress, f"failed: {self._write_failure(exc)}"
+                )
+                return False
+            verified.append((str(profile_bank.key), index, str(written.name)))
+            self._import_progress_step(
+                progress,
+                index + 1,
+                count,
+                index,
+                str(written.name),
+            )
+        self._refresh_imported_banks(
+            verified, str(safety.directory), count, verb="initialised"
+        )
+        self._import_progress_status(progress, f"initialised {count} record(s)")
+        return True
+
     def _current_init_target(self) -> tuple[Any, int] | None:
         """The focused slot's bank and real slot number, if any."""
         try:
@@ -3477,10 +3709,20 @@ class Tg500edApp(App):
         label = f"{profile_bank.label} {index:03d}"
         action = f"init {label}"
         safety_destination = Path(tempfile.mkdtemp(prefix="pre-init-"))
+        slot_target = backup.BackupTarget(
+            bank=profile_bank.key,
+            index=index,
+            fmt=profile_bank.format,
+            mt=memory_type,
+            mn=profile_bank.first + index,
+            label=label,
+        )
         try:
-            safety = backup.backup_all(device, safety_destination)  # type: ignore[arg-type]
+            # One record is about to change; keep a one-record safety copy,
+            # not a dump of every bank. The gate itself was armed earlier
+            # with a complete backup, which stays its fallback.
+            safety = backup.backup_target(device, safety_destination, slot_target)  # type: ignore[arg-type]
             self.backup = safety
-            gate.arm(safety)
             try:
                 device.gate = gate  # type: ignore[attr-defined]
             except Exception:
@@ -4562,11 +4804,13 @@ class Tg500edApp(App):
         self._import_progress_status(progress, f"imported {wrote} record(s)")
         return True
 
-    def _refresh_imported_banks(
+    def _refresh_imported_banks(  # noqa: C901 - one small lookup walk
         self,
         verified: list[tuple[str, int, str]],
         safety_directory: str,
         total: int,
+        *,
+        verb: str = "imported",
     ) -> None:
         """Apply read-back names to the browser and refresh the main view."""
         if threading.get_ident() != getattr(self, "_ui_thread", None):
@@ -4576,17 +4820,27 @@ class Tg500edApp(App):
                     verified,
                     safety_directory,
                     total,
+                    verb=verb,
                 )
             except Exception:
                 pass
             return
         updated = 0
         touched = False
-        for bank_key, slot, name in verified:
+        for bank_key, number, name in verified:
             view = next((b for b in self.banks if b.key == bank_key), None)
-            if view is None or not (0 <= slot < len(view.slots)):
+            if view is None:
                 continue
-            view.slots[slot].name = name
+            index = number
+            try:
+                profile_bank = banks.bank(self.profile_obj, bank_key)
+            except KeyError:
+                pass
+            else:
+                index = number - profile_bank.first
+            if not (0 <= index < len(view.slots)):
+                continue
+            view.slots[index].name = name
             updated += 1
             if self.banks and self.banks[self.current_bank_index] is view:
                 touched = True
@@ -4604,7 +4858,7 @@ class Tg500edApp(App):
                 pass
             self._update_detail()
         self._set_status(
-            f"imported {updated}/{total} record(s); read back and verified; "
+            f"{verb} {updated}/{total} record(s); read back and verified; "
             f"browser refreshed · safety backup at {safety_directory}"
         )
 

@@ -170,7 +170,7 @@ class ImportProgressScreen(ModalScreen[None]):
                 pass
 
     def action_write_busy(self) -> None:
-        self.set_status("import is running; the write gate is unchanged")
+        self.set_status("a write is running; the write gate is unchanged")
 
     @property
     def should_stop(self) -> bool:

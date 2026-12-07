@@ -57,7 +57,7 @@ async def test_favourite_toggle_persists_across_apps(tmp_path: Path) -> None:
         await pilot.pause()
         bank_id = _bank_id(app)
         assert app.favourites.get(bank_id, 0) is not None
-        assert "♥" in str(table.get_row_at(0)[1])
+        assert "♥" in str(table.get_row_at(0)[2])
         assert "Favourite: yes" in _detail(app)
 
     reopened = _make_app(tmp_path)
@@ -65,7 +65,7 @@ async def test_favourite_toggle_persists_across_apps(tmp_path: Path) -> None:
         await pilot.pause()
         assert reopened.banks[0].slots[0].favourite is True
         assert "Favourite: yes" in _detail(reopened)
-        assert "♥" in str(reopened.query_one("#slot-table", DataTable).get_row_at(0)[1])
+        assert "♥" in str(reopened.query_one("#slot-table", DataTable).get_row_at(0)[2])
 
 
 @pytest.mark.asyncio
@@ -209,4 +209,4 @@ async def test_favouriting_keeps_the_slot_cursor() -> None:
         await pilot.pause()
         assert table.cursor_row == 2
         assert slot.favourite is True
-        assert "♥" in str(table.get_row_at(2)[1])
+        assert "♥" in str(table.get_row_at(2)[2])

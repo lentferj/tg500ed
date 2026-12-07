@@ -69,7 +69,8 @@ HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ),
             ("L", "sysex library browser"),
             ("D", "sysex library dedupe"),
-            ("N", "init voice/drum/performance/multi (needs w)"),
+            ("N", "init the focused voice/drum/performance/multi record (needs w)"),
+            ("ctrl+n", "init every record in the focused bank (needs w)"),
             (
                 "ctrl+o",
                 "remote panel: 12 panel switches (needs w; EXIT/cancel after each)",
