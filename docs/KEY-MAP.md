@@ -97,7 +97,9 @@ groups its rows by Yamaha kind (voices, performances, …), then both sources us
 the same source-bank → whole/append/single → target-bank → mapping flow. In the
 mapping table `F` cycles the source rows all → favourites → non-favourites
 (library rows carry their favourite flag; a file source reports that it has
-none). The import preview adds `i` to map and write the parsed records;
+none). For performances, the `non-ROM` column counts the active layers that
+address a non-ROM voice (internal or card); preset layers are ROM and are not
+counted. The import preview adds `i` to map and write the parsed records;
 `Esc`/`q` in the import flow steps back one screen (mapping → target bank →
 mode → source bank/file picker → File/Sysex source) without redoing the earlier
 choices; a running import reports `n/m` progress and `Esc` stops it between

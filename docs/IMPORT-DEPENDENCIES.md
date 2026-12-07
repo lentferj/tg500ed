@@ -57,7 +57,10 @@ per kind. It now pulls dependencies too:
    slots); cancelling returns to the mapping or target chooser.
 
 `SourceRecord.favourite` carries the library row's favourite flag, which the
-mapping table's `F` filter uses.
+mapping table's `F` filter uses. The mapping table's `non-ROM` column counts a
+performance's active layers that address a non-ROM voice (`int…`/`voice…` or
+`card…`), i.e. the dependencies an import can try to pull in; preset `pre…`
+layers are ROM and are not counted.
 
 ## The library `i` send
 

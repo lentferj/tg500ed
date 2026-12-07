@@ -181,6 +181,34 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             return "free"
         return f"used: {name}"
 
+    @staticmethod
+    def _non_rom_voice_count(record: Any) -> str:
+        """How many active layers address a non-ROM voice, or ``-``.
+
+        Preset voice banks (``pre…``) are ROM and cannot be copied; internal
+        (``int…``/``voice…``) and card banks are non-ROM.  The count is the
+        number of dependencies a performance import can try to pull in.
+        """
+        if str(getattr(record, "kind", "")) != "performance":
+            return "-"
+        from tg500 import bundle
+
+        profile = str(getattr(record, "source_profile", "") or "tg500")
+        try:
+            refs = bundle.performance_references(
+                bytes(getattr(record, "raw", b"") or b""), profile
+            )
+        except Exception:
+            return "?"
+        count = sum(
+            1
+            for reference in refs
+            if reference.active
+            and str(getattr(reference, "kind", "")) == "voice"
+            and not str(reference.bank).startswith("pre")
+        )
+        return str(count)
+
     def _target_now(self, index: int, record: Any) -> str:
         """The chosen target bank's current content at the same lot.
 
@@ -249,7 +277,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
 
     def on_mount(self) -> None:
         table = self.query_one("#single-import-table", DataTable)
-        for column in ("#", "name", "target", "state", "target now"):
+        for column in ("#", "name", "target", "state", "target now", "non-ROM"):
             table.add_column(column)
         self._check_protect()
         self._fill()
@@ -298,6 +326,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
                 target,
                 state,
                 self._target_now(index, record),
+                self._non_rom_voice_count(record),
             )
         if isinstance(previous, int) and self._visible_indices:
             try:

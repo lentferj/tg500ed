@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from tg500 import bundle, dumps, model
+from tg500 import banks, bundle, dumps, model
 
 sys.path.insert(0, "tests")
 from test_app_import_write import _make_app, _memory_bridge
@@ -235,3 +235,69 @@ async def test_missing_dependency_can_still_be_confirmed(tmp_path: Path) -> None
         await pilot.press("y")
         await pilot.pause()
         assert isinstance(app.screen, ImportPlanScreen)
+
+
+def _performance_with_rom_and_ram_refs() -> bytes:
+    data = bytearray(256)
+    data[dumps.NAME_SLICE] = dumps.encode_name("TwoRefs")
+    first = model.PERF_BINDINGS[1]
+    first.binding("layer_memory_bank").set(data, 0)
+    first.binding("layer_memory").set(data, 0)  # int1-voices (RAM)
+    first.binding("layer_voice_number").set(data, 3)
+    first.binding("layer_switch").set(data, 1)
+    second = model.PERF_BINDINGS[2]
+    second.binding("layer_memory_bank").set(data, 0)
+    second.binding("layer_memory").set(data, 1)  # pre1-voices (ROM)
+    second.binding("layer_voice_number").set(data, 4)
+    second.binding("layer_switch").set(data, 1)
+    return bytes(data)
+
+
+@pytest.mark.asyncio
+async def test_mapping_shows_the_non_rom_voice_count(tmp_path: Path) -> None:
+    from textual.widgets import DataTable
+
+    from tg500.importer import SourceRecord
+    from tg500ed.screens.import_single import ImportSingleScreen
+
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    target = banks.bank(banks.TG500, "int1-performances")
+    perf = SourceRecord(
+        index=0,
+        kind="performance",
+        name="TwoRefs",
+        raw=_performance_with_rom_and_ram_refs(),
+        fmt=dumps.FMT_PERF,
+        mt=None,
+        mn=None,
+        device=None,
+        source_bank="performance",
+        source_profile="tg500",
+    )
+    voice = SourceRecord(
+        index=1,
+        kind="voice",
+        name="ALibVoice",
+        raw=_voice(),
+        fmt=dumps.FMT_VOICE,
+        mt=None,
+        mn=None,
+        device=None,
+        source_bank="voice",
+        source_profile="tg500",
+    )
+    screen = ImportSingleScreen(
+        [perf, voice],
+        bank_key=target.key,
+        bank_label=target.label,
+        first=target.first,
+        count=target.count,
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.push_screen(screen)
+        await pilot.pause()
+        table = screen.query_one("#single-import-table", DataTable)
+        assert table.get_row_at(0)[5] == "1"
+        assert table.get_row_at(1)[5] == "-"
