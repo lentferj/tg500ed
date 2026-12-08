@@ -16,12 +16,23 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fake_midi import FakeTransport
 
-from tg500 import sampleexec, sampleplan, sds, wvall
+from tg500 import (
+    banks,
+    dumps,
+    importer,
+    importplan,
+    model,
+    sampleexec,
+    sampleplan,
+    sds,
+    wvall,
+)
 from tg500.bridge import DeviceError
 from tg500ed import cli
 
@@ -345,3 +356,138 @@ def test_sample_import_parser_rejects_a_bad_keymap_volume(
 
     assert code == 2
     assert "volume" in capsys.readouterr().err
+
+
+class _Session:
+    def __init__(self) -> None:
+        self.written: list[Any] = []
+
+    def write(self, record: Any, *, action: str) -> None:
+        self.written.append((record, action))
+
+
+def _source_records() -> importer.ImportSource:
+    voice_raw = bytearray(206)
+    voice_raw[dumps.NAME_SLICE] = dumps.encode_name("User")
+    voice_raw[sampleplan.VOICE_WAVE_BANK_OFFSET] = sampleplan.VOICE_WAVE_USER_BANK
+    voice_raw[sampleplan.VOICE_WAVE_NUMBER_OFFSET] = 0
+    voice_raw[sampleplan.VOICE_WAVE_NUMBER_OFFSET + 1] = 0
+    voice = importer.SourceRecord(
+        index=0,
+        kind=dumps.VOICE,
+        name="User",
+        raw=bytes(voice_raw),
+        fmt=dumps.FMT_VOICE,
+        mt=None,
+        mn=0,
+        device=None,
+        source_bank="voice1",
+        source_profile="sy85",
+    )
+    perf_raw = bytearray(256)
+    perf_raw[dumps.NAME_SLICE] = dumps.encode_name("Root")
+    bindings = model.PERF_BINDINGS[1]
+    bindings.binding("layer_switch").set(perf_raw, 1)
+    bindings.binding("layer_memory").set(perf_raw, 0)
+    bindings.binding("layer_memory_bank").set(perf_raw, 0)
+    bindings.binding("layer_voice_number").set(perf_raw, 0)
+    perf = importer.SourceRecord(
+        index=0,
+        kind=dumps.PERFORMANCE,
+        name="Root",
+        raw=bytes(perf_raw),
+        fmt=dumps.FMT_PERF,
+        mt=None,
+        mn=0,
+        device=None,
+        source_bank="perf1",
+        source_profile="sy85",
+    )
+    return importer.ImportSource(
+        path="synthetic.g01", container="synthetic", records=(perf, voice), device=None
+    )
+
+
+def test_sample_import_records_plans_samples_and_writes_records_after(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    image_path = tmp_path / "set.G01"
+    image_path.write_bytes(_image())
+    records_path = tmp_path / "set.syx"
+    records_path.write_bytes(b"synthetic")
+    samples_dir = tmp_path / "samples"
+    samples_dir.mkdir()
+    (samples_dir / "sample00.syx").write_bytes(sds.build_file(_sds_sample(0)))
+    adapter = _Adapter()
+    sessions: list[_Session] = []
+
+    def make_session(device: Any) -> _Session:
+        del device
+        session = _Session()
+        sessions.append(session)
+        return session
+
+    monkeypatch.setattr(cli.importer, "read_import", lambda path: _source_records())
+    monkeypatch.setattr(
+        cli.importplan,
+        "snapshot",
+        lambda device, profile: importplan.Destination.from_profile(banks.TG500, {}),
+    )
+    monkeypatch.setattr(cli, "_connect", lambda args: _Device())
+    monkeypatch.setattr(
+        sampleplan,
+        "inventory",
+        lambda device, *, timeout: [sampleplan.SampleSlot(number=n) for n in range(64)],
+    )
+    monkeypatch.setattr(
+        sampleexec,
+        "BridgeSampleExecutor",
+        lambda device, *, timeout, gap: adapter,
+    )
+    monkeypatch.setattr(cli, "WriteSession", make_session)
+    monkeypatch.setattr(
+        cli,
+        "_safety_gate",
+        lambda device, destination: SimpleNamespace(directory=destination),
+    )
+
+    code = cli.main(
+        [
+            "--allow-write",
+            "--yes",
+            "sample-import",
+            str(image_path),
+            "--records",
+            str(records_path),
+            "--to",
+            "int1-performances",
+            "--source-bank",
+            "perf1",
+            "--select",
+            "0",
+            "--samples",
+            str(samples_dir),
+            "--backup",
+            str(tmp_path / "backup"),
+            "--safety",
+            str(tmp_path / "safety"),
+        ]
+    )
+
+    assert code == 0
+    assert [sample.header.number for sample in adapter.sent] == [0]
+    assert [number for number, _payload in adapter.keymaps] == [0]
+    assert len(sessions) == 1
+    assert [record.fmt for record, _action in sessions[0].written] == [
+        dumps.FMT_VOICE,
+        dumps.FMT_PERF,
+    ]
+    voice_data = sessions[0].written[0][0].data
+    wave = sampleplan.parse_voice_wave(voice_data)
+    assert wave.bank == sampleplan.VOICE_WAVE_USER_BANK
+    assert wave.number == 0
+    out = capsys.readouterr().out
+    assert "records: 2 written" in out
+    assert "samples, keymaps and records are written" in out

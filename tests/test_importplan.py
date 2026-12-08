@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from tg500 import banks, bundle, dumps, importplan, model
+from tg500 import banks, bundle, dumps, importplan, model, sampleplan
 from tg500.importer import ImportSource, SourceRecord
 
 
@@ -79,6 +79,31 @@ def source(*records: SourceRecord) -> ImportSource:
 
 def empty() -> importplan.Destination:
     return importplan.Destination.from_profile(banks.TG500, {})
+
+
+def _user_voice(name: str, number: int = 0, wave: int = 0) -> SourceRecord:
+    record = voice(name, number)
+    data = bytearray(record.raw)
+    data[sampleplan.VOICE_WAVE_BANK_OFFSET] = sampleplan.VOICE_WAVE_USER_BANK
+    data[sampleplan.VOICE_WAVE_NUMBER_OFFSET] = (wave >> 7) & 0x7F
+    data[sampleplan.VOICE_WAVE_NUMBER_OFFSET + 1] = wave & 0x7F
+    from dataclasses import replace
+
+    return replace(record, raw=bytes(data))
+
+
+def test_apply_wave_remaps_rewrites_only_user_bank_voices() -> None:
+    image = source(_user_voice("User", 0, wave=1), voice("Preset", 1))
+    plan = importplan.Planner(image, empty()).plan_bank("voice1", "int1-voices")
+
+    assert importplan.unresolved_voice_waves(plan, {}) == (("voice1", 0, 1),)
+    assert importplan.unresolved_voice_waves(plan, {1: 9}) == ()
+    remapped = importplan.apply_wave_remaps(plan, {1: 9})
+
+    assert sampleplan.parse_voice_wave(remapped.steps[0].data) == (
+        sampleplan.VoiceWave(sampleplan.VOICE_WAVE_USER_BANK, 9)
+    )
+    assert remapped.steps[1].data == plan.steps[1].data
 
 
 def test_whole_voice_bank_keeps_the_slot_numbers() -> None:

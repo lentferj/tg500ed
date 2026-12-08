@@ -47,6 +47,7 @@ __all__ = [
     "plan_sample_voices",
     "plan_samples_for_records",
     "plan_waveform_samples",
+    "remap_voice_wave",
     "select_free_slots",
     "source_waveform",
     "voice_source_waveform",
@@ -164,6 +165,31 @@ def parse_voice_wave(payload: bytes) -> VoiceWave:
             f"voice wave number bytes 0x{high:02X} 0x{low:02X} do not fit 14 bits"
         )
     return VoiceWave(bank=bank, number=(high << 7) | low)
+
+
+def remap_voice_wave(payload: bytes, wave_number: int) -> bytes:
+    """Return ``payload`` with its wave reference set to user-RAM waveform.
+
+    A TG500 user waveform always lives in the internal/user bank (3), so the
+    bank byte is set rather than preserved.  ``wave_number`` is the planned
+    target waveform number, 0..63.  The rest of the voice payload is untouched.
+    Raises :class:`SamplePlanError` for a short payload or an out-of-range
+    target.
+    """
+    if len(payload) < VOICE_WAVE_FIELD_LENGTH:
+        raise SamplePlanError(
+            f"voice payload is {len(payload)} bytes; "
+            f"the wave bank/number need at least {VOICE_WAVE_FIELD_LENGTH}"
+        )
+    if not 0 <= wave_number <= 63:
+        raise SamplePlanError(
+            f"target waveform {wave_number} is outside the TG500 user range 0..63"
+        )
+    out = bytearray(payload)
+    out[VOICE_WAVE_BANK_OFFSET] = VOICE_WAVE_USER_BANK
+    out[VOICE_WAVE_NUMBER_OFFSET] = (wave_number >> 7) & 0x7F
+    out[VOICE_WAVE_NUMBER_OFFSET + 1] = wave_number & 0x7F
+    return bytes(out)
 
 
 def _plan_int(raw: dict[str, object], key: str) -> int:

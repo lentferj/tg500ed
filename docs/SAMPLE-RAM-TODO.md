@@ -173,7 +173,11 @@ Supplied archives (filenames; kept outside this repository):
   keymaps and dump-back verification; it never runs Wave Initialize.
   `tg500cli sample-import IMAGE --waveform N --samples DIR` plans free slots,
   renumbers the SDS headers and runs the executor; `--plan` is offline.
-  Real-unit result: source sample 47 appended to slot 52 and verified
+  `sample-import --records FILE --to BANK` derives the sample plan from the
+  resolved record steps, applies `importplan.apply_wave_remaps`, and writes
+  the voices/performance only after sample/keymap verification. Real-unit
+  results: source sample 47 appended to slot 52; performance `Proxima` plus
+  its voices and sample 31 appended to slot 53
   (`docs/SAMPLE-IMPORT-HARDWARE.md`).
 - UI: the import preview shows sample/keymap rows plus a red panel-assignment
   row; the `W` window builds a manifest from a loaded `.G01`/`SY85WVALL` and

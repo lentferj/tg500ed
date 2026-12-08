@@ -1,8 +1,8 @@
 # Sample-import handoff
 
 Date: 2026-12-08. Branch: `sample-import`. Base: `master` untouched.
-Status: **the no-panel sample/keymap path is implemented, tested and exercised
-on the unit; the panel assignment/name steps remain manual.**
+Status: **the sample/keymap and record path is one transaction, tested and
+exercised on the unit; only the panel assignment/name steps remain manual.**
 
 ## What was finished
 
@@ -23,6 +23,13 @@ on the unit; the panel assignment/name steps remain manual.**
     slots, which is required because the TG500 appends to the next free slot;
   - `samples_from_image` converts embedded WVALL PCM when no SDS directory is
     supplied.
+- Record integration:
+  - `tg500.importplan.apply_wave_remaps` rewrites user-bank wave references in
+    planned voice payloads;
+  - `importplan.unresolved_voice_waves` refuses a record plan that references
+    a user waveform the sample plan does not cover;
+  - the sample plan is derived from the *resolved* record steps, so a
+    performance pulls in exactly its dependency voices.
 
 ### CLI
 
@@ -30,6 +37,12 @@ on the unit; the panel assignment/name steps remain manual.**
 tg500cli sample-import IMAGE [--waveform N ...] [--samples DIR] [--period-ns N]
                              [--volume 0..127] [--backup DIR] [--gap 0.05]
                              [--timeout 2.0] [--plan]
+                             --allow-write --yes
+
+tg500cli sample-import IMAGE --records FILE --to BANK
+                             [--source-bank BANK] [--select N,...] [--append]
+                             [--allow-missing-samples] [--safety DIR]
+                             [--samples DIR] [--plan]
                              --allow-write --yes
 ```
 
@@ -41,7 +54,11 @@ tg500cli sample-import IMAGE [--waveform N ...] [--samples DIR] [--period-ns N]
   and files whose rates are already known work.
 - The command inventories the unit, plans free slots, renumbers the SDS
   headers, runs the executor and reports every phase.
-- It never writes records and never runs Wave Initialize.
+- With `--records`, it resolves the record plan first, derives the sample
+  plan from the records that will actually be written, applies the planned
+  wave-number remaps to the voice payloads, and writes the records only after
+  the sample/keymap verification passes.
+- It never runs Wave Initialize.
 
 ### Tests
 
@@ -49,11 +66,14 @@ tg500cli sample-import IMAGE [--waveform N ...] [--samples DIR] [--period-ns N]
   reuse, dedupe, missing waveform.
 - `tests/test_sampleexec.py`: keymap building, SDS retargeting, adapter backup
   marker and keymap verification.
+- `tests/test_importplan.py`: voice wave remap application and unresolved
+  user-wave detection.
 - `tests/test_cli_sample_import.py`: offline plan, full orchestrated run with a
   renumbered slot, image conversion, missing source sample, missing
-  `--period-ns`, write-gate refusal and volume validation.
+  `--period-ns`, write-gate refusal, volume validation, and a combined
+  record+sample run that writes the voice/perf only after verification.
 
-Gate: **1845 passed, 35 skipped**, `make check` green.
+Gate: **1850 passed, 35 skipped**, `make check` green.
 
 ## Real-unit results
 
@@ -72,6 +92,11 @@ Unit: TG500, port `ESI M4U XT:ESI M4U XT MIDI 4`, device number 15,
    Source sample 047 was renumbered to target slot 052; backup, samples,
    keymaps and verify all succeeded. `sample-info` confirms slot 052 matches
    source 047 (16-bit, 44,101 Hz, 300 frames, loop 3–286).
+3. Combined record + sample run on performance `Proxima`:
+   - sample 031 appended to slot 053 and keymap 053 verified;
+   - voice 056 (`Callisto`, wave 11) and voice 061 (`TriPad`) written;
+   - performance 063 (`Proxima`) written and its layers pointed at 056/061;
+   - original `CO Fire` performance and `Init Vce` voices restored afterwards.
 
 Samples 0–49 were untouched.  No Wave Initialize was run.  Details:
 `docs/SAMPLE-IMPORT-HARDWARE.md`.
@@ -86,15 +111,8 @@ Samples 0–49 were untouched.  No Wave Initialize was run.  Details:
 - Because samples 50–52 are test samples that are not assigned to a waveform,
   a voice using them cannot sound until the panel assignment is done.
 
-### Product gaps that need no panel but are not done
+### Product gaps that are not panel work
 
-- **Records and samples are still two transactions.**  `sample-import` writes
-  the sample/keymap half; `import` writes voices/performances.  The executor
-  supports a record phase, but no CLI path supplies a record plan and writer
-  yet.
-- **Wave-number remaps are planned but not applied** to imported voice
-  payloads.  A combined record+sample import needs a safe remap strategy
-  before it can be one command.
 - **Sample 32+ image conversion is refused.**  Use captured SDS files with
   `--samples` instead; the WVALL record layout for those samples is not
   trusted.
@@ -109,7 +127,7 @@ Samples 0–49 were untouched.  No Wave Initialize was run.  Details:
 - Confirm the branch stays on `sample-import`; do not merge to `master`.
 - Re-run `make check` (green at the recorded count above).
 - Review the real-unit state in `docs/SAMPLE-IMPORT-HARDWARE.md`.
-- Decide whether to continue with the record+sample transaction and wave
-  remap, or leave the sample/keymap executor as the shipped scope.
+- The record+sample transaction and wave remap are implemented; review the
+  combined CLI path and its real-unit result.
 - The panel worksheet for the current set is generated by
   `tg500cli g01-waves FILE --panel`.

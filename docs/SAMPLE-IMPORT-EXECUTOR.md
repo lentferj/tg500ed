@@ -31,8 +31,9 @@ given a `restore` callback.
 
 The record `WriteSession` stays separate from the SDS transfer: the executor
 does not wrap wave-RAM traffic in the record gate, and the record writer is
-the existing gated import path. There is **no Wave Initialize** anywhere in
-the executor.
+the existing gated import path. `sample-import --records` supplies that writer
+and only reaches it after the sample/keymap verification passes. There is
+**no Wave Initialize** anywhere in the executor.
 
 ## 2. Real-unit command mapping
 
@@ -40,7 +41,8 @@ Run these read-only/step commands in the order shown.
 
 | Step | Command | Notes |
 | --- | --- | --- |
-| One transaction | `tg500cli sample-import IMAGE --waveform N --samples DIR --allow-write --yes` | Plans free slots, renumbers the SDS headers, then runs the executor. `--plan` is offline and prints the plan. |
+| One sample transaction | `tg500cli sample-import IMAGE --waveform N --samples DIR --allow-write --yes` | Plans free slots, renumbers the SDS headers, then runs the executor. `--plan` is offline and prints the plan. |
+| Records + samples | `tg500cli sample-import IMAGE --records FILE --to BANK --source-bank BANK --select N --append --samples DIR --allow-write --yes` | Derives the sample plan from the resolved record steps, applies wave remaps, then writes records after verification. |
 | Inventory (read-only) | `tg500cli sample-info --first 0 --last 63 --json` | Number, bits, rate, frames, loop. Compare headers, not just slot numbers. |
 | Sample backup | `tg500cli sample-backup DIR --first 0 --last 63` | Writes `sampleNN.syx` plus `manifest.json` (header fields, SHA-256). Refuses a non-empty `DIR` unless `--force`. |
 | BulkPr off | `tg500cli --allow-write --yes protect off` | Sample Receive is blocked while bulk protect is on. |
@@ -53,8 +55,9 @@ Run these read-only/step commands in the order shown.
 `import` and `send` are record-only: they never touch wave RAM.
 
 `sample-import` performs the inventory, sample sends, keymap writes and the
-batch verification itself. The individual commands remain useful for
-diagnosis and for sends that are not one waveform selection.
+batch verification itself. With `--records` it also writes the resolved
+voices/performances after that verification. The individual commands remain
+useful for diagnosis and for sends that are not one waveform selection.
 
 Post-batch verification:
 

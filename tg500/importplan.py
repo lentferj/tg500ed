@@ -30,9 +30,10 @@ at a slot the destination does not have.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 
-from tg500 import banks, bundle, dumps, syxdb
+from tg500 import banks, bundle, dumps, sampleplan, syxdb
 from tg500.importer import ImportSource, SourceRecord
 
 __all__ = [
@@ -42,7 +43,9 @@ __all__ = [
     "Planner",
     "Step",
     "Target",
+    "apply_wave_remaps",
     "snapshot",
+    "unresolved_voice_waves",
 ]
 
 _VOICE = dumps.VOICE
@@ -206,6 +209,52 @@ def snapshot(device: object, profile: banks.Profile) -> Destination:
             slots[bank.first + index] = record.data
         records[bank.key] = slots
     return Destination.from_profile(profile, records)
+
+
+def apply_wave_remaps(plan: ImportPlan, remaps: Mapping[int, int]) -> ImportPlan:
+    """Rewrite user-RAM wave references in a plan's voice steps.
+
+    ``remaps`` maps a source waveform number to its planned target waveform
+    number.  Only voices whose wave bank is the internal/user bank (3) are
+    touched; preset and card references are left alone, and a user bank with
+    no remap is also left alone so the caller can report it as unresolved.
+    The record targets and dependency order are unchanged.
+    """
+    if not remaps:
+        return plan
+    steps: list[Step] = []
+    for step in plan.steps:
+        if step.kind == _VOICE:
+            wave = sampleplan.parse_voice_wave(step.data)
+            if wave.bank == sampleplan.VOICE_WAVE_USER_BANK and wave.number in remaps:
+                mapped = replace(
+                    step,
+                    data=sampleplan.remap_voice_wave(step.data, remaps[wave.number]),
+                )
+                steps.append(mapped)
+                continue
+        steps.append(step)
+    return ImportPlan(tuple(steps), plan.skipped, plan.warnings)
+
+
+def unresolved_voice_waves(
+    plan: ImportPlan, remaps: Mapping[int, int]
+) -> tuple[tuple[str, int, int], ...]:
+    """Voice steps whose user-RAM wave has no sample-plan remap.
+
+    Returns ``(source_bank, source_number, wave_number)`` for each such voice.
+    A caller that can prove the waveform already exists on the target may
+    choose to ignore these; otherwise writing the voice would leave it
+    pointing at a waveform the sample phase did not plan.
+    """
+    missing: list[tuple[str, int, int]] = []
+    for step in plan.steps:
+        if step.kind != _VOICE:
+            continue
+        wave = sampleplan.parse_voice_wave(step.data)
+        if wave.bank == sampleplan.VOICE_WAVE_USER_BANK and wave.number not in remaps:
+            missing.append((step.source_bank, step.source_number, wave.number))
+    return tuple(missing)
 
 
 class Planner:

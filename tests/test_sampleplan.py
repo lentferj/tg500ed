@@ -696,6 +696,30 @@ def test_plan_sample_voices_append_refuses_when_no_free_slot() -> None:
         )
 
 
+def test_remap_voice_wave_sets_the_user_bank_and_number() -> None:
+    payload = bytearray(_voice_payload(bank=0, number=12))
+    payload[0] = 0x5A
+    payload[-1] = 0xA5
+
+    remapped = sampleplan.remap_voice_wave(bytes(payload), 9)
+
+    assert remapped[0] == 0x5A
+    assert remapped[-1] == 0xA5
+    wave = sampleplan.parse_voice_wave(remapped)
+    assert wave.bank == sampleplan.VOICE_WAVE_USER_BANK
+    assert wave.number == 9
+
+
+def test_remap_voice_wave_refuses_a_target_over_63() -> None:
+    with pytest.raises(sampleplan.SamplePlanError, match="TG500 user range"):
+        sampleplan.remap_voice_wave(_voice_payload(), 64)
+
+
+def test_remap_voice_wave_refuses_a_short_payload() -> None:
+    with pytest.raises(sampleplan.SamplePlanError, match="at least"):
+        sampleplan.remap_voice_wave(bytes(10), 0)
+
+
 def test_plan_waveform_samples_selects_every_waveform_in_source_order() -> None:
     image = wvall.parse(_image())
 

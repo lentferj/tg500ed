@@ -162,29 +162,31 @@ The voice only stores a wave bank/number. To resolve its samples:
    voice's wave number must be remapped after that assignment.
 
 `tg500.sampleplan` implements steps 1–5 as a read-only plan
-(`parse_voice_wave`, `voice_source_waveform`, `plan_sample_voices`). The
-record write still writes the voice unchanged: the remap is planned but not
-applied, so a voice written while the target lacks the waveform points at
-nothing useful.
+(`parse_voice_wave`, `voice_source_waveform`, `plan_sample_voices`).
+`importplan.apply_wave_remaps` applies the planned target wave number to the
+voice payload, and `importplan.unresolved_voice_waves` refuses a record plan
+that references a user waveform the sample plan does not cover. The combined
+`sample-import --records` path uses both.
 
 ### 3. Performance → voices → samples
 
 The record plan already resolves the performance's layers to voice records
-and rewrites the layer pointers. The level below it is now produced read-only
-by `tg500.sampleplan.plan_samples_for_records`, deduplicated across the
-performance; the record importer does not write it.
+and rewrites the layer pointers. The level below it is produced by
+`tg500.sampleplan.plan_samples_for_records`, deduplicated across the
+performance. `sample-import --records` runs it on the *resolved* record steps,
+so a performance pulls in exactly its dependency voices.
 
 A faithful performance bundle therefore has three levels:
 
 ```text
 performance
   └─ layers → voices (planner: done)
-       └─ wave number → waveform → samples (planned, not written)
+       └─ wave number → waveform → samples (sent before the records)
 ```
 
-Without wiring that plan into the record write, the performance imports but
-its voices may reference a user waveform that is absent, unassigned or at a
-different wave number.
+The combined command writes the bundle in one transaction and only writes the
+voices/performance after the sample/keymap verification passes. The panel
+assignment of a new waveform is still a manual step.
 
 ## Implementation status by phase
 
@@ -219,9 +221,9 @@ samples 32+ are refused. No CLI subcommand. The corpus comparison test is
 
 ### Phase C — sample dependency planner
 
-Status: **Partial** — implemented in `tg500.sampleplan` (strict and append
-policies, dedupe, remaps); exposed by `plan_waveform_samples` and the
-`sample-import` CLI, but not wired into the record write.
+Status: **Done** — implemented in `tg500.sampleplan` (strict and append
+policies, dedupe, remaps), exposed by `plan_waveform_samples`, and wired into
+the `sample-import --records` path.
 
 For a selected voice or performance plan:
 
@@ -238,9 +240,10 @@ For a selected voice or performance plan:
 
 ### Phase D — two-phase executor
 
-Status: **Partial** — `BridgeSampleExecutor` and `tg500cli sample-import`
-realise the sample/keymap half on hardware; the record phase is still a
-separate `import` command. The exact real-unit command mapping is in
+Status: **Done for the sample/keymap/record transaction** —
+`BridgeSampleExecutor` and `tg500cli sample-import --records` run backup →
+samples → keymaps → verify → records on hardware. Only the panel assignment
+and names are outside it. The exact real-unit command mapping is in
 `docs/SAMPLE-IMPORT-EXECUTOR.md`.
 
 1. Run a **sample backup** (`sample-backup`) before any wave-RAM write when a
@@ -312,5 +315,6 @@ but its sample and keymap writes are not part of the record write. The honest
 status is:
 
 - records: dependency-aware;
-- samples: planned and converted in-library, sent by separate CLI automation;
-- full bundle: still not one transaction.
+- samples: planned, converted and sent before the records;
+- full bundle: one transaction with `sample-import --records`; panel
+  waveform assignment/names remain the only manual phase.

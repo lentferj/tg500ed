@@ -491,13 +491,13 @@ def _selected_slots(text: str | None) -> list[int] | None:
         ) from None
 
 
-def _cmd_import(  # noqa: C901, PLR0912 - the plan has several optional shapes
-    device: Bridge | None, args: argparse.Namespace
-) -> None:
-    source = importer.read_import(args.file)
-    source_bank = getattr(args, "source_bank", None)
-    selected = _selected_slots(getattr(args, "select", None))
-    preview = [
+def _preview_records(
+    source: importer.ImportSource,
+    source_bank: str | None,
+    selected: list[int] | None,
+) -> list[importer.SourceRecord]:
+    """The source records a selection names, before dependency resolution."""
+    return [
         record
         for record in source.records
         if (source_bank is None or record.source_bank == source_bank)
@@ -506,6 +506,14 @@ def _cmd_import(  # noqa: C901, PLR0912 - the plan has several optional shapes
             or (record.mn if record.mn is not None else record.index) in selected
         )
     ]
+
+
+def _print_import_plan(
+    source: importer.ImportSource,
+    preview: list[importer.SourceRecord],
+    plan: importplan.ImportPlan | None,
+) -> None:
+    """Print the source preview and, when available, the resolved steps."""
     rows = [
         [
             f"{record.index:03d}",
@@ -526,15 +534,36 @@ def _cmd_import(  # noqa: C901, PLR0912 - the plan has several optional shapes
     print(
         render.table(["#", "bank", "kind", "name", "format", "mt", "mn", "bytes"], rows)
     )
-    to_bank = getattr(args, "to", None)
-    if to_bank is None:
+    if plan is None:
         return
-    if device is None:
-        raise CliError("import --to needs a unit", code=2)
-    if not (args.allow_write and args.yes):
-        raise CliError(
-            "import --to writes to the unit; pass --allow-write and --yes", code=2
-        )
+    step_rows = [
+        [
+            f"{position:02d}",
+            "root" if step.root else "dependency",
+            step.kind,
+            f"{step.source_bank or '-'} {step.source_number:03d}",
+            step.source_name,
+            f"{step.target.bank} {step.target.slot:03d}",
+        ]
+        for position, step in enumerate(plan.steps, start=1)
+    ]
+    print(render.table(["#", "role", "kind", "source", "name", "target"], step_rows))
+    for warning in plan.warnings:
+        print(f"warning: {warning}")
+    for skipped in plan.skipped:
+        print(f"skipped: {skipped}")
+
+
+def _record_import_plan(  # noqa: PLR0913 - the selection is the call contract
+    device: Bridge,
+    args: argparse.Namespace,
+    source: importer.ImportSource,
+    *,
+    to_bank: str,
+    source_bank: str | None,
+    selected: list[int] | None,
+) -> tuple[importplan.ImportPlan, banks.Profile]:
+    """Resolve a record import selection without writing anything."""
     profile = _profile(args)
     target = _bank(args, to_bank)
     _require_writable_bank(target, profile)
@@ -567,27 +596,19 @@ def _cmd_import(  # noqa: C901, PLR0912 - the plan has several optional shapes
         plan = planner.plan_single(
             selections, to_bank, append=bool(getattr(args, "append", False))
         )
-    step_rows = [
-        [
-            f"{position:02d}",
-            "root" if step.root else "dependency",
-            step.kind,
-            f"{step.source_bank or '-'} {step.source_number:03d}",
-            step.source_name,
-            f"{step.target.bank} {step.target.slot:03d}",
-        ]
-        for position, step in enumerate(plan.steps, start=1)
-    ]
-    print(render.table(["#", "role", "kind", "source", "name", "target"], step_rows))
-    for warning in plan.warnings:
-        print(f"warning: {warning}")
-    for skipped in plan.skipped:
-        print(f"skipped: {skipped}")
-    if getattr(args, "plan", False):
-        return
-    if not plan.steps:
-        raise CliError("the plan is empty; nothing to import", code=2)
-    safety = _safety_gate(device, _safety_dir(args, "pre-import-"))
+    return plan, profile
+
+
+def _write_record_plan(
+    device: Bridge,
+    profile: banks.Profile,
+    plan: importplan.ImportPlan,
+    args: argparse.Namespace,
+    *,
+    prefix: str,
+) -> Path:
+    """Write every resolved step through the gated session; return the backup."""
+    safety = _safety_gate(device, _safety_dir(args, prefix))
     session = WriteSession(device)
     for step in plan.steps:
         bank = banks.bank(profile, step.target.bank)
@@ -599,7 +620,39 @@ def _cmd_import(  # noqa: C901, PLR0912 - the plan has several optional shapes
             )
         )
         session.write(record, action=f"import {bank.label} {step.target.slot:03d}")
-    print(f"imported {len(plan.steps)} record(s); safety backup at {safety.directory}")
+    return safety.directory
+
+
+def _cmd_import(device: Bridge | None, args: argparse.Namespace) -> None:
+    source = importer.read_import(args.file)
+    source_bank = getattr(args, "source_bank", None)
+    selected = _selected_slots(getattr(args, "select", None))
+    preview = _preview_records(source, source_bank, selected)
+    to_bank = getattr(args, "to", None)
+    if to_bank is None:
+        _print_import_plan(source, preview, None)
+        return
+    if device is None:
+        raise CliError("import --to needs a unit", code=2)
+    if not (args.allow_write and args.yes):
+        raise CliError(
+            "import --to writes to the unit; pass --allow-write and --yes", code=2
+        )
+    plan, profile = _record_import_plan(
+        device,
+        args,
+        source,
+        to_bank=to_bank,
+        source_bank=source_bank,
+        selected=selected,
+    )
+    _print_import_plan(source, preview, plan)
+    if getattr(args, "plan", False):
+        return
+    if not plan.steps:
+        raise CliError("the plan is empty; nothing to import", code=2)
+    directory = _write_record_plan(device, profile, plan, args, prefix="pre-import-")
+    print(f"imported {len(plan.steps)} record(s); safety backup at {directory}")
 
 
 def _cmd_export(_device: Bridge | None, args: argparse.Namespace) -> None:
@@ -1880,56 +1933,44 @@ def _print_sample_plan(plan: sampleplan.SamplePlan, *, empty_target: bool) -> No
             print(f"waveform remap: {source} -> {target}")
 
 
-def _cmd_sample_import(  # noqa: C901, PLR0912, PLR0915 - plan, send, report
-    device: Bridge | None, args: argparse.Namespace
-) -> None:
-    """Send selected WVALL waveforms and their keymaps, then stop."""
-    path = Path(args.image)
-    data = path.read_bytes()
-    image = wvall.parse(data)
-    selection = None if not args.waveform else set(args.waveform)
-    try:
-        preview = sampleplan.plan_waveform_samples(
-            image, waveforms=selection, policy="append"
-        )
-    except sampleplan.SamplePlanError as exc:
-        raise CliError(str(exc), code=2) from exc
-
-    if args.plan:
-        _print_sample_plan(preview, empty_target=True)
+def _print_wave_assignment(image: wvall.WaveImage, plan: sampleplan.SamplePlan) -> None:
+    """Print the target waveform, name and sample slots for the panel step."""
+    slots_by_wave: dict[int, list[int]] = {}
+    for entry in plan.samples:
+        slots_by_wave.setdefault(entry.waveform_number, []).append(entry.target_slot)
+    remap = dict(plan.remaps)
+    for source_wave, slots in slots_by_wave.items():
+        try:
+            waveform = sampleplan.source_waveform(image, source_wave)
+        except sampleplan.SamplePlanError:
+            continue
+        target = remap.get(source_wave, source_wave)
         print(
-            "plan only: no device was opened and no sample, keymap or record "
-            "was written"
+            f'panel W{target:02d} "{waveform.name}": '
+            f"samples {min(slots):02d}-{max(slots):02d}"
         )
-        return
-    if device is None:  # pragma: no cover - only --plan runs offline
-        raise CliError("sample-import needs a unit", code=2)
-    if not (args.allow_write and args.yes):
-        raise CliError(
-            "sample-import writes wave RAM; pass --allow-write and --yes", code=2
-        )
-    if args.samples is None and args.period_ns is None:
+
+
+def _sample_import_destination(args: argparse.Namespace) -> Path:
+    if args.backup:
+        return Path(args.backup)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    return Path(f"sample-import-{stamp}")
+
+
+def _sample_import_inputs(
+    args: argparse.Namespace,
+    data: bytes,
+    image: wvall.WaveImage,
+    plan: sampleplan.SamplePlan,
+) -> tuple[dict[int, sds.SdsSample], dict[int, bytes]]:
+    """Build the SDS samples and keymaps a sample plan needs."""
+    if plan.samples and args.samples is None and args.period_ns is None:
         raise CliError(
             "converting the image needs --period-ns; pass it explicitly or "
             "send captured SDS files with --samples DIR",
             code=2,
         )
-
-    _require_sds_writable(device)
-    slots = sampleplan.inventory(device, timeout=float(args.timeout))
-    occupied = {slot.number for slot in slots if slot.occupied}
-    try:
-        plan = sampleplan.plan_waveform_samples(
-            image,
-            waveforms=selection,
-            occupied=occupied,
-            policy="append",
-        )
-    except sampleplan.SamplePlanError as exc:
-        raise CliError(str(exc), code=1) from exc
-    if not plan.samples:
-        raise CliError("the selected waveforms need no sample sends", code=2)
-
     if args.samples is not None:
         source = _source_samples(Path(args.samples))
         try:
@@ -1947,13 +1988,21 @@ def _cmd_sample_import(  # noqa: C901, PLR0912, PLR0915 - plan, send, report
         keymaps = sampleexec.keymaps_for_plan(image, plan, volume=int(args.volume))
     except (sampleexec.SampleExecError, ValueError) as exc:
         raise CliError(str(exc), code=2) from exc
+    return samples, keymaps
 
-    _print_sample_plan(plan, empty_target=False)
-    destination = (
-        Path(args.backup)
-        if args.backup
-        else Path(f"sample-import-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}")
-    )
+
+def _run_sample_import(  # noqa: PLR0913 - the run needs its full context
+    device: Bridge,
+    args: argparse.Namespace,
+    plan: sampleplan.SamplePlan,
+    samples: dict[int, sds.SdsSample],
+    keymaps: dict[int, bytes],
+    *,
+    record_plan: importplan.ImportPlan | None = None,
+    record_writer: Callable[[object], None] | None = None,
+) -> sampleexec.ExecutionResult:
+    """Run the executor and print one line per phase."""
+    destination = _sample_import_destination(args)
     adapter = sampleexec.BridgeSampleExecutor(
         device, timeout=float(args.timeout), gap=float(args.gap)
     )
@@ -1963,6 +2012,8 @@ def _cmd_sample_import(  # noqa: C901, PLR0912, PLR0915 - plan, send, report
         backup_dir=destination,
         samples=samples,
         keymaps=keymaps,
+        record_plan=record_plan,
+        record_writer=record_writer,
         panel_assignment_confirmed=False,
     )
     for phase in result.phases:
@@ -1972,11 +2023,194 @@ def _cmd_sample_import(  # noqa: C901, PLR0912, PLR0915 - plan, send, report
     if result.failed:
         raise CliError(result.summary, code=1)
     print(f"backup directory: {result.backup_dir}")
+    return result
+
+
+def _cmd_sample_import_waves(
+    device: Bridge | None,
+    args: argparse.Namespace,
+    data: bytes,
+    image: wvall.WaveImage,
+) -> None:
+    """The waveform-selection path: samples and keymaps only."""
+    selection = None if not args.waveform else set(args.waveform)
+    try:
+        preview = sampleplan.plan_waveform_samples(
+            image, waveforms=selection, policy="append"
+        )
+    except sampleplan.SamplePlanError as exc:
+        raise CliError(str(exc), code=2) from exc
+    if args.plan:
+        _print_sample_plan(preview, empty_target=True)
+        _print_wave_assignment(image, preview)
+        print(
+            "plan only: no device was opened and no sample, keymap or record "
+            "was written"
+        )
+        return
+    if device is None:  # pragma: no cover - only --plan runs offline
+        raise CliError("sample-import needs a unit", code=2)
+    if not (args.allow_write and args.yes):
+        raise CliError(
+            "sample-import writes wave RAM; pass --allow-write and --yes", code=2
+        )
+    _require_sds_writable(device)
+    slots = sampleplan.inventory(device, timeout=float(args.timeout))
+    occupied = {slot.number for slot in slots if slot.occupied}
+    try:
+        plan = sampleplan.plan_waveform_samples(
+            image,
+            waveforms=selection,
+            occupied=occupied,
+            policy="append",
+        )
+    except sampleplan.SamplePlanError as exc:
+        raise CliError(str(exc), code=1) from exc
+    if not plan.samples:
+        raise CliError("the selected waveforms need no sample sends", code=2)
+    samples, keymaps = _sample_import_inputs(args, data, image, plan)
+    _print_sample_plan(plan, empty_target=False)
+    _print_wave_assignment(image, plan)
+    _run_sample_import(device, args, plan, samples, keymaps)
     print(
         "samples and keymaps are written; waveform Enable/From/To and names "
         "remain a panel step. No records were written."
     )
     print(f"panel worksheet: tg500cli g01-waves {args.image} --panel")
+
+
+def _cmd_sample_import_records(  # noqa: C901, PLR0915 - plan, send, record
+    device: Bridge | None,
+    args: argparse.Namespace,
+    data: bytes,
+    image: wvall.WaveImage,
+) -> None:
+    """The record path: resolve records, plan samples, then write both."""
+    if args.waveform:
+        raise CliError(
+            "--records chooses the waveforms from the record plan; "
+            "do not also pass --waveform",
+            code=2,
+        )
+    if not args.to:
+        raise CliError("--records needs --to BANK", code=2)
+    source = importer.read_import(args.records)
+    selected = _selected_slots(args.select)
+    preview = _preview_records(source, args.source_bank, selected)
+    if device is None:  # pragma: no cover - offline only without records
+        raise CliError("sample-import --records needs a unit", code=2)
+    if not (args.allow_write and args.yes):
+        raise CliError(
+            "sample-import writes wave RAM and records; pass --allow-write and --yes",
+            code=2,
+        )
+    try:
+        record_plan, profile = _record_import_plan(
+            device,
+            args,
+            source,
+            to_bank=args.to,
+            source_bank=args.source_bank,
+            selected=selected,
+        )
+    except importplan.PlanError as exc:
+        raise CliError(str(exc), code=1) from exc
+    _print_import_plan(source, preview, record_plan)
+
+    planned_keys = {
+        (step.source_bank, step.source_number) for step in record_plan.steps
+    }
+    by_key = {
+        (
+            record.source_bank or "",
+            record.mn if record.mn is not None else record.index,
+        ): record
+        for record in source.records
+    }
+    planned_records = [by_key[key] for key in planned_keys if key in by_key]
+    slots = sampleplan.inventory(device, timeout=float(args.timeout))
+    occupied = {slot.number for slot in slots if slot.occupied}
+    try:
+        plan = sampleplan.plan_samples_for_records(
+            planned_records,
+            source_image=image,
+            occupied=occupied,
+            policy="append",
+        )
+    except sampleplan.SamplePlanError as exc:
+        raise CliError(str(exc), code=1) from exc
+    remaps = dict(plan.remaps)
+    unresolved = importplan.unresolved_voice_waves(record_plan, remaps)
+    if unresolved and not args.allow_missing_samples:
+        lines = ", ".join(
+            f"{bank or 'source'} {number:03d} -> wave {wave:02d}"
+            for bank, number, wave in unresolved
+        )
+        raise CliError(
+            "voices reference user waveforms the source image does not plan: "
+            f"{lines}; pass --allow-missing-samples only if those waveforms "
+            "already exist on the target",
+            code=2,
+        )
+    if unresolved:
+        for bank, number, wave in unresolved:
+            print(
+                f"warning: {bank or 'source'} {number:03d} uses wave {wave:02d}, "
+                "which this run does not plan"
+            )
+    record_plan = importplan.apply_wave_remaps(record_plan, remaps)
+    _print_sample_plan(plan, empty_target=False)
+    _print_wave_assignment(image, plan)
+    if args.plan:
+        print("plan only: no sample, keymap or record was written")
+        return
+
+    samples: dict[int, sds.SdsSample] = {}
+    keymaps: dict[int, bytes] = {}
+    if plan.samples or plan.keymaps:
+        _require_sds_writable(device)
+        samples, keymaps = _sample_import_inputs(args, data, image, plan)
+
+    safety: dict[str, Path] = {}
+
+    def record_writer(plan_to_write: object) -> None:
+        safety["dir"] = _write_record_plan(
+            device,
+            profile,
+            plan_to_write,  # type: ignore[arg-type]
+            args,
+            prefix="pre-sample-import-",
+        )
+
+    result = _run_sample_import(
+        device,
+        args,
+        plan,
+        samples,
+        keymaps,
+        record_plan=record_plan,
+        record_writer=record_writer,
+    )
+    if result.record_written:
+        print(
+            f"records: {len(record_plan.steps)} written; "
+            f"safety backup at {safety.get('dir', '')}"
+        )
+    print(
+        "samples, keymaps and records are written; waveform Enable/From/To and "
+        "names remain a panel step."
+    )
+    print(f"panel worksheet: tg500cli g01-waves {args.image} --panel")
+
+
+def _cmd_sample_import(device: Bridge | None, args: argparse.Namespace) -> None:
+    """Send a source's samples/keymaps, optionally followed by its records."""
+    data = Path(args.image).read_bytes()
+    image = wvall.parse(data)
+    if args.records:
+        _cmd_sample_import_records(device, args, data, image)
+    else:
+        _cmd_sample_import_waves(device, args, data, image)
 
 
 def _cmd_sample_send(  # noqa: C901, PLR0912 - backup, wait, upload and verify
@@ -2431,7 +2665,9 @@ def _is_offline(args: argparse.Namespace) -> bool:
         args, "dry_run", False
     )
     if (args.command == "import" and getattr(args, "to", None) is None) or (
-        args.command == "sample-import" and getattr(args, "plan", False)
+        args.command == "sample-import"
+        and getattr(args, "plan", False)
+        and getattr(args, "records", None) is None
     ):
         offline = True
     elif args.command == "export":
@@ -2939,6 +3175,46 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     sp.add_argument("--gap", type=float, default=0.05)
     sp.add_argument("--timeout", type=float, default=2.0)
+    sp.add_argument(
+        "--records",
+        default=None,
+        metavar="FILE",
+        help="also import records from FILE after the sample/keymap phases",
+    )
+    sp.add_argument(
+        "--to",
+        default=None,
+        metavar="BANK",
+        help="record target bank (required with --records)",
+    )
+    sp.add_argument(
+        "--source-bank",
+        default=None,
+        metavar="BANK",
+        help="record source bank inside --records",
+    )
+    sp.add_argument(
+        "--select",
+        default=None,
+        metavar="N,...",
+        help="record source slots inside --records (needs --source-bank)",
+    )
+    sp.add_argument(
+        "--append",
+        action="store_true",
+        help="append --records to free slots instead of keeping slot numbers",
+    )
+    sp.add_argument(
+        "--allow-missing-samples",
+        action="store_true",
+        help="write records even when a user waveform is not in the sample plan",
+    )
+    sp.add_argument(
+        "--safety",
+        default=None,
+        metavar="DIR",
+        help="where to put the record phase's pre-write safety backup",
+    )
     sp.add_argument(
         "--plan",
         action="store_true",

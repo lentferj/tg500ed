@@ -73,14 +73,38 @@ are not required for recovery.
 - This exercises the inventory, free-slot plan, SDS renumbering, open-loop
   send, keymap write and post-batch dump-back verification in one command.
 
+### 6. Records + samples in one transaction — passed
+
+- Temporarily initialised `int1-performances` 63 (`CO Fire`) so the append
+  plan had a free performance slot, then ran:
+
+  ```text
+  tg500cli --allow-write --yes sample-import AMBTECNV.G01 \
+      --records AMBTECNV.G01 --to int1-performances \
+      --source-bank perf1 --select 1 --append --samples Samples
+  ```
+
+- The plan resolved performance `Proxima` (perf1 001), its dependency voices
+  `Callisto` (voice1 008, user waveform 11 / sample 31) and `TriPad`
+  (voice1 010, preset wave), then:
+  - sent sample 031 to appended slot 053;
+  - wrote keymap 053;
+  - verified the batch;
+  - wrote voice 056, voice 061 and performance 063 **after** verification.
+- Read-back: performance 063 `Proxima`; voices 056 `Callisto` and 061
+  `TriPad`; voice 056 wave reference bank 3 / number 11; performance 063
+  layers point at int1-voices 056 and 061. The sample keymap and data
+  verified by dump-back.
+- The original performance 063 `CO Fire` was restored from a saved record,
+  and voices 056/061 were initialised back to `Init Vce`. Sample 053 remains
+  appended (no per-sample delete).
+
 ## Not tested here
 
-- Records and samples in a single transaction: `sample-import` writes the
-  sample/keymap half, while `import` still writes records separately.
 - Waveform names and Enable/From/To are panel-only; `0040WV` is ignored and
   the target waveform table is not readable over MIDI.
-- Samples 50–52 are not assigned to a waveform, so a voice using them would
-  need the panel assignment before it can sound.
+- Samples 50–53 are not assigned to a waveform, so a voice using one of them
+  directly would need panel assignment before it can sound.
 - No Wave Initialize was run; samples 0–49 were not touched.
 - No full sample backup was taken; the adapter wrote a `NO-BACKUP.txt`
   marker, and the source files / SDS backup remain the recovery source.
@@ -89,7 +113,9 @@ are not required for recovery.
 
 - Samples 50 and 51: synthetic executor test samples/keymaps present.
 - Sample 52: copy of Ambient/Techno source sample 47 with its keymap.
+- Sample 53: copy of Ambient/Techno source sample 31 with its keymap.
 - Samples 0–49: unchanged.
-- `int1-voices` 56: `Init Vce`.
+- `int1-performances` 63: restored `CO Fire`.
+- `int1-voices` 56 and 61: restored `Init Vce`.
 - `int1-performances` 63: restored `CO Fire`.
 - `BulkPr`: off.
