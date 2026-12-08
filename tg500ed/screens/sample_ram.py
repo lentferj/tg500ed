@@ -570,22 +570,23 @@ class SampleRamScreen(ModalScreen[None]):
         mapped = sum(1 for row in rows if row.mapped)
         dumpable = sum(1 for row in rows if row.frames)
         seconds = sum(row.seconds or 0.0 for row in rows)
-        highest = max(
-            (row.number for row in rows if row.mapped or row.frames),
-            default=-1,
-        )
+        occupied = occupied_sample_numbers(rows)
+        used_kb = sum(max(0, row.frames) * 2 for row in rows) / 1024
         protect = (
             "unknown"
             if self._bulk_protect is None
             else ("on" if self._bulk_protect else "off")
         )
+        live = (
+            f"live: {len(occupied)}/64 slots used, {mapped} mapped, "
+            f"{dumpable} SDS-dumpable, {used_kb:.0f}/1024 KB; "
+            f"{seconds:.2f} s total"
+            if rows
+            else "live: sample slots not read yet"
+        )
         lines = [
             "64 sample slots · 64 user waveforms · 1 MB wave RAM (2x SYEMB06)",
-            (
-                f"live: {mapped} mapped, {dumpable} SDS-dumpable, "
-                f"{highest + 1 if highest >= 0 else 0} slot(s) in use; "
-                f"{seconds:.2f} s total"
-            ),
+            live,
             (
                 f"bulk protect: {protect} · 0040WV read-back: no · "
                 "waveform names/From/To: panel-only"
@@ -610,10 +611,6 @@ class SampleRamScreen(ModalScreen[None]):
                 f"{len(self._manifest.samples)} sample(s); panel assignment "
                 f"{self._manifest.panel_assignment}"
             )
-        if self._rows:
-            lines.append(free_slots_text(occupied_sample_numbers(self._rows)))
-        else:
-            lines.append("free sample slots: unknown (no 0040SA read)")
         try:
             self.query_one("#wave-ram-summary", Static).update("\n".join(lines))
         except Exception:

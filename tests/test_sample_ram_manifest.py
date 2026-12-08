@@ -136,7 +136,7 @@ async def test_load_source_builds_the_manifest_and_renders_it(
         text = str(screen.query_one(SUMMARY_ID, Static).render())
         assert "manifest:" in text
         assert "2 waveform(s), 4 sample(s)" in text
-        assert "free sample slots:" in text
+        assert "live: sample slots not read yet" in text
 
 
 @pytest.mark.asyncio
@@ -153,4 +153,4 @@ async def test_render_summary_is_safe_without_rows_or_manifest() -> None:
 
         text = str(screen.query_one(SUMMARY_ID, Static).render())
         assert "manifest: not built" in text
-        assert "free sample slots: unknown (no 0040SA read)" in text
+        assert "live: sample slots not read yet" in text
