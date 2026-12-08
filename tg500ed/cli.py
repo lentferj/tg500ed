@@ -2589,7 +2589,9 @@ def _cmd_panel_assign(device: Bridge | None, args: argparse.Namespace) -> None:
     image = wvall.parse(Path(args.file).read_bytes())
     selection = None if not args.waveform else set(args.waveform)
     try:
-        assignments = panelseq.waveform_assignments(image, selection)
+        assignments = panelseq.waveform_assignments(
+            image, selection, base=int(args.waveform_offset)
+        )
     except panelseq.PanelSequenceError as exc:
         raise CliError(str(exc), code=2) from exc
     if not assignments:

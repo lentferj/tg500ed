@@ -73,6 +73,14 @@ def test_single_sample_sequence_has_no_right_plus() -> None:
     assert len(steps) == 14
 
 
+def test_first_waveform_sequence_does_not_advance() -> None:
+    steps = panelseq.assignment_steps(0, advance=False)
+
+    assert len(steps) == 13
+    assert steps[:4] == ("exit", "exit", "exit", "enter")
+    assert steps[4] == "edit"
+
+
 def test_multi_sample_sequence_raises_to_by_extra() -> None:
     steps = panelseq.assignment_steps(2)
     assert steps[-3:] == ("right", "plus", "plus")

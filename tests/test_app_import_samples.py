@@ -516,7 +516,7 @@ async def test_panel_assignment_done_clears_the_pending_state(tmp_path: Path) ->
         app._panel_assignment_done()
 
     assert app._panel_assignment_pending is False
-    assert app._pending_panel_waves == ()
+    assert app._pending_panel_waves == (10, 9)
 
 
 @pytest.mark.asyncio

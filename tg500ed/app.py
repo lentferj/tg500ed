@@ -5860,10 +5860,10 @@ class Tg500edApp(App):
         except Exception:
             pass
 
-    def _offer_panel_assignment(self) -> None:
+    def _offer_panel_assignment(self, *, force: bool = False) -> None:
         """Offer the proven switch sequence after a successful import."""
         waves = self._pending_panel_waves
-        if not self._panel_assignment_pending or not waves:
+        if not waves or (not self._panel_assignment_pending and not force):
             return
         base = int(self._pending_panel_base)
         last = base + len(waves) - 1
@@ -5905,7 +5905,9 @@ class Tg500edApp(App):
             if image is None:
                 raise ValueError("no source image for the waveform assignment")
             assignments = panelseq.waveform_assignments(
-                image, list(self._pending_panel_waves)
+                image,
+                list(self._pending_panel_waves),
+                base=int(self._pending_panel_base),
             )
             device = self.device
             if device is None:
@@ -5920,7 +5922,6 @@ class Tg500edApp(App):
 
     def _panel_assignment_done(self) -> None:
         self._panel_assignment_pending = False
-        self._pending_panel_waves = ()
         self._set_status(
             "waveform assignment sequence sent; verify Enable/From/To on the panel"
         )
@@ -5929,10 +5930,10 @@ class Tg500edApp(App):
         self._set_status(f"waveform assignment failed: {message}", refused=True)
 
     def action_assign_waves(self) -> None:
-        if not self._panel_assignment_pending:
+        if not self._pending_panel_waves:
             self._set_status("no waveform assignment is pending")
             return
-        self._offer_panel_assignment()
+        self._offer_panel_assignment(force=True)
 
     def _run_sample_phase(self, device: Any, progress: Any) -> bool:
         """Send and verify the prepared sample/keymap phase before records."""

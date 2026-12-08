@@ -68,22 +68,22 @@ class PanelSequenceError(ValueError):
     """A waveform group cannot be assigned by the proven sequence."""
 
 
-def assignment_steps(extra: int) -> tuple[str, ...]:
-    """The switch names that assign the next waveform.
+def assignment_steps(extra: int, *, advance: bool = True) -> tuple[str, ...]:
+    """The switch names that assign the current or next waveform.
 
     ``extra`` is ``samples - 1``; zero is a single-sample waveform and skips
-    the ``right``/``plus`` pair.  The returned sequence starts on the previous
-    waveform's Assign screen and leaves the panel on the new waveform's Assign
-    screen.
+    the ``right``/``plus`` pair.  With ``advance`` the sequence starts on the
+    previous waveform's Assign screen and moves to the next waveform; without
+    it, it assigns the waveform the panel is already on.  The first target
+    waveform W0 has no previous screen, so its sequence must not advance.
     """
     if extra < 0:
         raise PanelSequenceError(f"extra sample count {extra} is negative")
+    prefix: tuple[str, ...] = ("exit", "exit", "exit", "enter")
+    if advance:
+        prefix += ("plus",)
     steps: tuple[str, ...] = (
-        "exit",
-        "exit",
-        "exit",
-        "enter",
-        "plus",
+        *prefix,
         "edit",
         "enter",
         "page",
@@ -100,7 +100,10 @@ def assignment_steps(extra: int) -> tuple[str, ...]:
 
 
 def waveform_assignments(
-    image: wvall.WaveImage, waveforms: Iterable[int] | None = None
+    image: wvall.WaveImage,
+    waveforms: Iterable[int] | None = None,
+    *,
+    base: int = 0,
 ) -> tuple[tuple[int, str, int, int, int, tuple[str, ...]], ...]:
     """The assignment sequence for each selected waveform, in source order.
 
@@ -121,11 +124,19 @@ def waveform_assignments(
             )
         wave_list = [available[number] for number in requested]
     result: list[tuple[int, str, int, int, int, tuple[str, ...]]] = []
-    for wave in wave_list:
+    for position, wave in enumerate(wave_list):
         first, last = wave.sample_range
         extra = len(wave.samples) - 1
+        advance = base != 0 or position > 0
         result.append(
-            (wave.index, wave.name, first, last, extra, assignment_steps(extra))
+            (
+                wave.index,
+                wave.name,
+                first,
+                last,
+                extra,
+                assignment_steps(extra, advance=advance),
+            )
         )
     return tuple(result)
 
