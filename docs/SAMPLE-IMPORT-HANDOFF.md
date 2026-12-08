@@ -52,8 +52,9 @@ A clean wave RAM is not enough by itself: each source set starts its waveform
 numbers at zero, so a second run would overwrite the first one's waveform
 references.
 
-- The TUI keeps a `next_waveform` counter in `wave_state.json` beside
-  `config.toml`.  It resets to 0 when the sample inventory is empty, and
+- The TUI keeps a `next_waveform` counter in `wave_state.json` under
+  `backups/` (or beside an absolute `config.toml`).  It resets to 0 when the
+  sample inventory is empty, and
   advances by the number of sampled waveforms after a successful sample
   phase.  The import plan warning names the target range and the exact
   `panel-assign` command, e.g.
@@ -61,8 +62,9 @@ references.
   W25 Assign`.
 - The CLI has the same explicit knob: `sample-import --waveform-offset N`
   and `panel-assign --waveform-offset N`.  The referenced waveforms are placed
-  in a **dense** block starting at `N` in source order, because the panel
-  sequence always enables consecutive waveform numbers.
+  in a **dense** block starting at `N` in the order the sample plan allocated
+  the samples, because the panel sequence always enables consecutive waveform
+  numbers and sets `From` to the next free sample.
 
 This is the intended clean-start flow:
 
@@ -117,7 +119,7 @@ tg500cli sample-import IMAGE --records FILE --to BANK
 - `tests/test_panelseq.py`: the proven assignment sequence, dry-run output and
   remote-switch frames.
 
-Gate: **1867 passed, 35 skipped**, `make check` green.
+Gate: **1870 passed, 35 skipped**, `make check` green.
 
 ## Real-unit results
 

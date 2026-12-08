@@ -705,6 +705,22 @@ def test_dense_wave_remaps_places_referenced_waveforms_consecutively() -> None:
     assert shifted.remaps == ((0, 26), (1, 27))
 
 
+def test_dense_wave_remaps_follows_the_sample_allocation_order() -> None:
+    image = wvall.parse(_image())
+    plan = sampleplan.SamplePlan(
+        samples=(
+            sampleplan.PlannedSampleSend(3, 0, 1),
+            sampleplan.PlannedSampleSend(0, 1, 0),
+        ),
+        remaps=((0, 0), (1, 0)),
+        policy="append",
+    )
+
+    shifted = sampleplan.dense_wave_remaps(plan, image, base=5)
+
+    assert shifted.remaps == ((0, 6), (1, 5))
+
+
 def test_dense_wave_remaps_refuses_a_target_over_63() -> None:
     image = wvall.parse(_image())
     plan = sampleplan.SamplePlan(remaps=((0, 0), (1, 0)), policy="append")
@@ -764,6 +780,15 @@ def test_plan_waveform_samples_selects_one_waveform_and_free_slots() -> None:
     assert [entry.source_number for entry in plan.samples] == [3]
     assert [entry.target_slot for entry in plan.samples] == [1]
     assert plan.remaps == ((1, 1),)
+
+
+def test_plan_waveform_samples_follows_the_requested_waveform_order() -> None:
+    image = wvall.parse(_image())
+
+    plan = sampleplan.plan_waveform_samples(image, waveforms=[1, 0], policy="append")
+
+    assert [entry.source_number for entry in plan.samples] == [3, 0, 1, 2]
+    assert [entry.target_slot for entry in plan.samples] == [0, 1, 2, 3]
 
 
 def test_plan_waveform_samples_dedupes_a_repeated_selection() -> None:

@@ -94,6 +94,26 @@ def test_waveform_assignments_carry_the_sample_range() -> None:
     assert steps[-3:] == ("right", "plus", "plus")
 
 
+def test_waveform_assignments_follow_the_requested_order() -> None:
+    image = wvall.parse(_image())
+    first = image.waveforms[0]
+    second = wvall.Waveform(
+        index=1,
+        name="Test 2",
+        samples=(wvall.Sample(1, 48, 1, 127, 0, 1, 3, 4, b""),),
+    )
+    image = wvall.WaveImage(
+        offset=image.offset,
+        names=image.names,
+        sample_flags=image.sample_flags,
+        waveforms=(first, second),
+    )
+
+    assignments = panelseq.waveform_assignments(image, [1, 0])
+
+    assert [entry[0] for entry in assignments] == [1, 0]
+
+
 def test_waveform_assignments_refuse_a_missing_waveform() -> None:
     image = wvall.parse(_image())
 

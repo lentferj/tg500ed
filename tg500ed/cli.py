@@ -2122,9 +2122,6 @@ def _cmd_sample_import_records(  # noqa: C901, PLR0912, PLR0915 - plan/send/reco
         raise CliError(str(exc), code=1) from exc
     _print_import_plan(source, preview, record_plan)
 
-    planned_keys = {
-        (step.source_bank, step.source_number) for step in record_plan.steps
-    }
     by_key = {
         (
             record.source_bank or "",
@@ -2132,7 +2129,16 @@ def _cmd_sample_import_records(  # noqa: C901, PLR0912, PLR0915 - plan/send/reco
         ): record
         for record in source.records
     }
-    planned_records = [by_key[key] for key in planned_keys if key in by_key]
+    planned_records: list[importer.SourceRecord] = []
+    seen_keys: set[tuple[str, int]] = set()
+    for step in record_plan.steps:
+        key = (step.source_bank, step.source_number)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        record = by_key.get(key)
+        if record is not None:
+            planned_records.append(record)
     slots = sampleplan.inventory(device, timeout=float(args.timeout))
     occupied = {slot.number for slot in slots if slot.occupied}
     try:
@@ -2564,10 +2570,10 @@ def _cmd_panel_assign(device: Bridge | None, args: argparse.Namespace) -> None:
             assignments
         ):
             print(f"W{offset + position:02d}: {' '.join(steps)}")
-        print(
-            "dry run: start on the Assign screen immediately before the first "
-            "waveform above; no switch was sent"
+        start = (
+            "W00 Assign (first block)" if offset == 0 else f"W{offset - 1:02d} Assign"
         )
+        print(f"dry run: start on {start}; no switch was sent")
         return
     if device is None:
         raise CliError("panel-assign needs a unit", code=2)
@@ -2576,10 +2582,8 @@ def _cmd_panel_assign(device: Bridge | None, args: argparse.Namespace) -> None:
             "panel-assign changes the waveform table; pass --allow-write and --yes",
             code=2,
         )
-    print(
-        "starting the blind assignment sequence; the unit must be on the "
-        "Assign screen immediately before the first waveform above"
-    )
+    start = "W00 Assign (first block)" if offset == 0 else f"W{offset - 1:02d} Assign"
+    print(f"starting the blind assignment sequence; put the unit on {start}")
     tapper = panelseq.PanelTapper(
         device,
         press=float(args.press),

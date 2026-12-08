@@ -27,6 +27,7 @@ config.toml.bak
 
 # Backups of the user's instrument, and raw dumps in general.
 backups/
+wave_state.json
 *.syx
 *.mid
 

@@ -807,13 +807,16 @@ def plan_waveform_samples(  # noqa: PLR0913
     if policy not in ("strict", "append"):
         raise SamplePlanError(f"unknown sample plan policy {policy!r}")
     available = {wave.index: wave for wave in source.waveforms}
-    selected = None if waveforms is None else set(waveforms)
-    if selected is not None:
-        missing = sorted(selected.difference(available))
+    if waveforms is None:
+        wave_list = list(source.waveforms)
+    else:
+        requested = list(dict.fromkeys(waveforms))
+        missing = sorted(set(requested).difference(available))
         if missing:
             raise SamplePlanError(
                 "source has no waveform(s) " + ", ".join(map(str, missing))
             )
+        wave_list = [available[number] for number in requested]
     occupied_set = set(occupied)
     planned_samples: list[PlannedSampleSend] = []
     planned_keymaps: list[PlannedSampleSend] = []
@@ -823,9 +826,7 @@ def plan_waveform_samples(  # noqa: PLR0913
     allocated: set[int] = set()
     voices: list[VoiceWave] = []
 
-    for wave in source.waveforms:
-        if selected is not None and wave.index not in selected:
-            continue
+    for wave in wave_list:
         waveform = source_waveform(source, wave.index)
         reused = _reusable_target_waveform(target_manifest, waveform)
         target_wave = reused.number if reused is not None else waveform.number
@@ -866,16 +867,25 @@ def dense_wave_remaps(
     """Map the plan's source waveforms to a dense target block.
 
     The panel assignment sequence always enables the **next** waveform
-    number, so a later import cannot simply add an offset to a source number
-    that has gaps: it must place the referenced waveforms at consecutive
-    target numbers.  The source order is the image's waveform order; the first
-    referenced waveform gets ``base``, the next ``base + 1`` and so on.
+    number and the TG500 sets ``From`` to the next free sample.  The target
+    waveform order must therefore follow the order in which the sample plan
+    allocated the samples, not the source image's waveform order.  The first
+    waveform that appears in ``plan.samples`` gets ``base``, the next
+    ``base + 1`` and so on.  Waveforms with no sample sends (a reused target)
+    follow in remap order.
     """
-    used = {source for source, _target in plan.remaps}
-    if not used:
+    order: list[int] = []
+    for entry in plan.samples:
+        source = int(getattr(entry, "waveform_number", -1))
+        if source >= 0 and source not in order:
+            order.append(source)
+    for source, _target in plan.remaps:
+        if source not in order:
+            order.append(source)
+    if not order:
         return plan
-    order = [wave.index for wave in image.waveforms if wave.index in used]
-    missing = sorted(used.difference(order))
+    known = {wave.index for wave in image.waveforms}
+    missing = sorted(set(order).difference(known))
     if missing:
         raise SamplePlanError(
             "source has no waveform(s) " + ", ".join(map(str, missing))

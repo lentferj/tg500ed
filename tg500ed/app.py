@@ -4701,7 +4701,10 @@ class Tg500edApp(App):
             return None
 
     def _wave_state_path(self) -> Path:
-        return Path(self._config_path).with_name("wave_state.json")
+        config_path = Path(self._config_path)
+        if config_path.is_absolute():
+            return config_path.with_name("wave_state.json")
+        return Path("backups") / "wave_state.json"
 
     def _load_waveform_base(self) -> int:
         if not getattr(self, "_persist_ui", False):
@@ -4863,14 +4866,13 @@ class Tg500edApp(App):
             warnings.append(f"sample plan unavailable: {exc}")
             self._pending_sample_warnings = warnings
             return plan
-        waveforms = {
-            int(getattr(entry, "waveform_number", 0))
-            for entry in getattr(sample_plan, "samples", ()) or ()
-        }
+        ordered_waves: list[int] = []
+        for entry in getattr(sample_plan, "samples", ()) or ():
+            wave_number = int(getattr(entry, "waveform_number", -1))
+            if wave_number >= 0 and wave_number not in ordered_waves:
+                ordered_waves.append(wave_number)
+        waveforms = set(ordered_waves)
         self._pending_waveform_count = len(waveforms)
-        ordered_waves = [
-            wave.index for wave in image.waveforms if wave.index in waveforms
-        ]
         try:
             sample_plan = sampleplan.dense_wave_remaps(
                 sample_plan, image, base=int(self._waveform_base)
@@ -4883,7 +4885,12 @@ class Tg500edApp(App):
         if ordered_waves:
             first_wave = self._waveform_base
             last_wave = first_wave + len(ordered_waves) - 1
-            start_wave = first_wave - 1
+            start_wave = max(first_wave - 1, 0)
+            start_text = (
+                "W00 Assign (first block)"
+                if first_wave == 0
+                else f"W{start_wave:02d} Assign"
+            )
             source_label = str(getattr(self._import_source, "path", "") or "")
             selections = " ".join(f"--waveform {number}" for number in ordered_waves)
             command = (
@@ -4894,7 +4901,7 @@ class Tg500edApp(App):
             )
             warnings.append(
                 f"panel targets W{first_wave:02d}-W{last_wave:02d}; run "
-                f"{command} starting on W{start_wave:02d} Assign"
+                f"{command} starting on {start_text}"
             )
         try:
             unresolved = importplan.unresolved_voice_waves(plan, remaps)

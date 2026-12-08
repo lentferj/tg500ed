@@ -109,18 +109,19 @@ def waveform_assignments(
     always advances to the next waveform number, so the panel must start on
     the Assign screen immediately before the first returned waveform.
     """
-    selected = None if waveforms is None else set(waveforms)
-    available = {wave.index for wave in image.waveforms}
-    if selected is not None:
-        missing = sorted(selected.difference(available))
+    available = {wave.index: wave for wave in image.waveforms}
+    if waveforms is None:
+        wave_list = list(image.waveforms)
+    else:
+        requested = list(dict.fromkeys(waveforms))
+        missing = sorted(set(requested).difference(available))
         if missing:
             raise PanelSequenceError(
                 "source has no waveform(s) " + ", ".join(map(str, missing))
             )
+        wave_list = [available[number] for number in requested]
     result: list[tuple[int, str, int, int, int, tuple[str, ...]]] = []
-    for wave in image.waveforms:
-        if selected is not None and wave.index not in selected:
-            continue
+    for wave in wave_list:
         first, last = wave.sample_range
         extra = len(wave.samples) - 1
         result.append(
