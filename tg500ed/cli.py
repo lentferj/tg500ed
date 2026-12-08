@@ -52,6 +52,8 @@ from tg500 import (
     messages,
     model,
     params,
+    sampleexec,
+    sampleplan,
     sds,
     syxdb,
     wvall,
@@ -1849,6 +1851,134 @@ def _cmd_sample_bank_send(device: Bridge | None, args: argparse.Namespace) -> No
     )
 
 
+def _source_samples(directory: Path) -> dict[int, sds.SdsSample]:
+    """Load a directory of captured SDS samples, keyed by source number."""
+    files = sorted(directory.glob("sample*.syx"))
+    if not files:
+        raise CliError(f"no sample*.syx files in {directory}", code=2)
+    samples: dict[int, sds.SdsSample] = {}
+    for path in files:
+        sample = sds.parse_file(path.read_bytes())
+        samples.setdefault(sample.header.number, sample)
+    return samples
+
+
+def _print_sample_plan(plan: sampleplan.SamplePlan, *, empty_target: bool) -> None:
+    """Print one line per planned sample and keymap."""
+    target_note = " (assumes an empty target)" if empty_target else ""
+    for entry in plan.samples:
+        print(
+            f"sample {entry.source_number:03d} -> slot {entry.target_slot:03d} "
+            f"(waveform {entry.waveform_number:02d})"
+        )
+    print(
+        f"{len(plan.samples)} sample(s), {len(plan.keymaps)} keymap(s), "
+        f"policy {plan.policy}{target_note}"
+    )
+    for source, target in plan.remaps:
+        if source != target:
+            print(f"waveform remap: {source} -> {target}")
+
+
+def _cmd_sample_import(  # noqa: C901, PLR0912, PLR0915 - plan, send, report
+    device: Bridge | None, args: argparse.Namespace
+) -> None:
+    """Send selected WVALL waveforms and their keymaps, then stop."""
+    path = Path(args.image)
+    data = path.read_bytes()
+    image = wvall.parse(data)
+    selection = None if not args.waveform else set(args.waveform)
+    try:
+        preview = sampleplan.plan_waveform_samples(
+            image, waveforms=selection, policy="append"
+        )
+    except sampleplan.SamplePlanError as exc:
+        raise CliError(str(exc), code=2) from exc
+
+    if args.plan:
+        _print_sample_plan(preview, empty_target=True)
+        print(
+            "plan only: no device was opened and no sample, keymap or record "
+            "was written"
+        )
+        return
+    if device is None:  # pragma: no cover - only --plan runs offline
+        raise CliError("sample-import needs a unit", code=2)
+    if not (args.allow_write and args.yes):
+        raise CliError(
+            "sample-import writes wave RAM; pass --allow-write and --yes", code=2
+        )
+    if args.samples is None and args.period_ns is None:
+        raise CliError(
+            "converting the image needs --period-ns; pass it explicitly or "
+            "send captured SDS files with --samples DIR",
+            code=2,
+        )
+
+    _require_sds_writable(device)
+    slots = sampleplan.inventory(device, timeout=float(args.timeout))
+    occupied = {slot.number for slot in slots if slot.occupied}
+    try:
+        plan = sampleplan.plan_waveform_samples(
+            image,
+            waveforms=selection,
+            occupied=occupied,
+            policy="append",
+        )
+    except sampleplan.SamplePlanError as exc:
+        raise CliError(str(exc), code=1) from exc
+    if not plan.samples:
+        raise CliError("the selected waveforms need no sample sends", code=2)
+
+    if args.samples is not None:
+        source = _source_samples(Path(args.samples))
+        try:
+            samples = sampleexec.retarget_samples(source, plan)
+        except sampleexec.SampleExecError as exc:
+            raise CliError(str(exc), code=2) from exc
+    else:
+        try:
+            samples = sampleexec.samples_from_image(
+                data, image, plan, period_ns=int(args.period_ns)
+            )
+        except (sampleexec.SampleExecError, ValueError) as exc:
+            raise CliError(str(exc), code=2) from exc
+    try:
+        keymaps = sampleexec.keymaps_for_plan(image, plan, volume=int(args.volume))
+    except (sampleexec.SampleExecError, ValueError) as exc:
+        raise CliError(str(exc), code=2) from exc
+
+    _print_sample_plan(plan, empty_target=False)
+    destination = (
+        Path(args.backup)
+        if args.backup
+        else Path(f"sample-import-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}")
+    )
+    adapter = sampleexec.BridgeSampleExecutor(
+        device, timeout=float(args.timeout), gap=float(args.gap)
+    )
+    result = sampleexec.execute_sample_import(
+        plan,
+        device=adapter,
+        backup_dir=destination,
+        samples=samples,
+        keymaps=keymaps,
+        panel_assignment_confirmed=False,
+    )
+    for phase in result.phases:
+        detail = f" ({phase.detail})" if phase.detail else ""
+        error = f": {phase.error}" if phase.error else ""
+        print(f"{phase.phase}: {phase.status}{detail}, {phase.count} step(s){error}")
+    if result.failed:
+        raise CliError(result.summary, code=1)
+    print(f"backup directory: {result.backup_dir}")
+    print(
+        "samples and keymaps are written; waveform Enable/From/To and names "
+        "remain a panel step. No records were written."
+    )
+    print(f"panel worksheet: tg500cli g01-waves {args.image} --panel")
+
+
 def _cmd_sample_send(  # noqa: C901, PLR0912 - backup, wait, upload and verify
     device: Bridge | None, args: argparse.Namespace
 ) -> None:
@@ -2248,6 +2378,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "sample-backup": _cmd_sample_backup,
     "sample-send": _cmd_sample_send,
     "sample-bank-send": _cmd_sample_bank_send,
+    "sample-import": _cmd_sample_import,
     "g01-info": _cmd_g01_info,
     "g01-waves": _cmd_g01_waves,
     "g01-keymap-send": _cmd_g01_keymap_send,
@@ -2285,6 +2416,7 @@ _WRITE_COMMANDS = {
     "db-capture",
     "db-send",
     "g01-keymap-send",
+    "sample-import",
     "set-fx",
     "set-pctable",
 }
@@ -2298,7 +2430,9 @@ def _is_offline(args: argparse.Namespace) -> bool:
     keymap_dry_run = args.command == "g01-keymap-send" and getattr(
         args, "dry_run", False
     )
-    if args.command == "import" and getattr(args, "to", None) is None:
+    if (args.command == "import" and getattr(args, "to", None) is None) or (
+        args.command == "sample-import" and getattr(args, "plan", False)
+    ):
         offline = True
     elif args.command == "export":
         offline = (
@@ -2764,6 +2898,52 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp.add_argument("--first", type=int, default=0)
     sp.add_argument("--last", type=int, default=99)
     sp.add_argument("--no-verify", action="store_true")
+
+    sp = sub.add_parser(
+        "sample-import",
+        help="send selected WVALL waveforms and keymaps, then stop",
+    )
+    sp.add_argument("image", help="path to the .G01 or SY85WVALL image")
+    sp.add_argument(
+        "--waveform",
+        type=int,
+        action="append",
+        default=None,
+        metavar="N",
+        help="source waveform number to send (repeatable; default all)",
+    )
+    sp.add_argument(
+        "--samples",
+        default=None,
+        metavar="DIR",
+        help="directory of captured sampleNN.syx files (default: convert the image)",
+    )
+    sp.add_argument(
+        "--period-ns",
+        type=int,
+        default=None,
+        metavar="N",
+        help="SDS sample period for converting image PCM; required without --samples",
+    )
+    sp.add_argument(
+        "--volume",
+        type=int,
+        default=wvall.DEFAULT_VOLUME,
+        help="keymap wire attenuation 0..127 (0 = panel volume 127)",
+    )
+    sp.add_argument(
+        "--backup",
+        default=None,
+        metavar="DIR",
+        help="destination for the executor's backup marker (default: timestamped)",
+    )
+    sp.add_argument("--gap", type=float, default=0.05)
+    sp.add_argument("--timeout", type=float, default=2.0)
+    sp.add_argument(
+        "--plan",
+        action="store_true",
+        help="print the plan and exit without opening the unit",
+    )
 
     sp = sub.add_parser("sample-send", help="send SDS samples to wave RAM")
     sp.add_argument("files", nargs="+")

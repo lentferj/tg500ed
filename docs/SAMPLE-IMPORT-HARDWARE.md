@@ -49,22 +49,47 @@ are not required for recovery.
 - `session.undo()` restored the old record; read-back was `CO Fire` and
   byte-identical to the pre-test data.
 
+### 5. Real-unit executor and `sample-import` — passed
+
+- First ran `tg500.sampleexec.BridgeSampleExecutor` directly with a synthetic
+  100-word sample numbered 51. The executor wrote its `NO-BACKUP.txt` marker,
+  sent the SDS sample, wrote the `0040SA` keymap and verified both by
+  dump-back. The unit appended it to slot 051.
+- Then ran the complete CLI path against the Ambient/Techno set:
+
+  ```text
+  tg500cli --allow-write --yes sample-import AMBTECNV.G01 \
+      --waveform 25 --samples Samples --backup /tmp/opencode/sample-import-hw-20261208
+  ```
+
+- Output: `sample 047 -> slot 052`; backup, samples, keymaps and verify all
+  `ok`; records `skipped` (no record plan).
+- The sample header was renumbered from source 047 to appended slot 052, and
+  the executor probed 052 rather than 047. `sample-info 47..54` afterwards:
+  - 047 unchanged: 16-bit, 44,101 Hz, 300 frames, loop 3–286 forward;
+  - 048 and 049 unchanged: 16-bit, 36,001 Hz, 50,160 frames;
+  - 052 new and byte-identical in its header to source 047;
+  - 050 and 051 still hold the earlier synthetic test samples.
+- This exercises the inventory, free-slot plan, SDS renumbering, open-loop
+  send, keymap write and post-batch dump-back verification in one command.
+
 ## Not tested here
 
-- The real-unit **end-to-end** sample executor is still fake-device only
-  (`tg500.sampleexec`); this run exercised the command mapping pieces above,
-  not a single executor call.
+- Records and samples in a single transaction: `sample-import` writes the
+  sample/keymap half, while `import` still writes records separately.
 - Waveform names and Enable/From/To are panel-only; `0040WV` is ignored and
   the target waveform table is not readable over MIDI.
-- Sample 50 is not assigned to a waveform, so a voice using it would need the
-  panel assignment before it can sound.
+- Samples 50–52 are not assigned to a waveform, so a voice using them would
+  need the panel assignment before it can sound.
 - No Wave Initialize was run; samples 0–49 were not touched.
-- No full sample backup was taken; the synthetic sample 50 remains in wave
-  RAM.
+- No full sample backup was taken; the adapter wrote a `NO-BACKUP.txt`
+  marker, and the source files / SDS backup remain the recovery source.
 
 ## Current unit state
 
-- Sample 50: synthetic test sample/keymap present.
+- Samples 50 and 51: synthetic executor test samples/keymaps present.
+- Sample 52: copy of Ambient/Techno source sample 47 with its keymap.
+- Samples 0–49: unchanged.
 - `int1-voices` 56: `Init Vce`.
 - `int1-performances` 63: restored `CO Fire`.
 - `BulkPr`: off.

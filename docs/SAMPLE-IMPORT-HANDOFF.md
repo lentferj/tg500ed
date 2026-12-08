@@ -1,0 +1,115 @@
+# Sample-import handoff
+
+Date: 2026-12-08. Branch: `sample-import`. Base: `master` untouched.
+Status: **the no-panel sample/keymap path is implemented, tested and exercised
+on the unit; the panel assignment/name steps remain manual.**
+
+## What was finished
+
+### Library
+
+- `tg500.sampleplan.plan_waveform_samples` — the no-voice entry point.  Select
+  whole WVALL waveforms, allocate append slots, dedupe samples, and record
+  waveform remaps.  Strict reuse and append policies are both covered.
+- `tg500.sampleexec.BridgeSampleExecutor` — the real `ExecutorDevice` over
+  `tg500.bridge.Bridge`:
+  - open-loop SDS sends with `--gap` pacing;
+  - `0040SA` keymap writes with a settle delay;
+  - post-batch sample dump-back and keymap dump-back verification;
+  - `NO-BACKUP.txt` marker unless a future adapter implements a real backup.
+- Executor input helpers:
+  - `keymaps_for_plan` builds `0040SA` payloads from the WVALL key ranges;
+  - `retarget_samples` renumbers captured SDS headers to the planned target
+    slots, which is required because the TG500 appends to the next free slot;
+  - `samples_from_image` converts embedded WVALL PCM when no SDS directory is
+    supplied.
+
+### CLI
+
+```text
+tg500cli sample-import IMAGE [--waveform N ...] [--samples DIR] [--period-ns N]
+                             [--volume 0..127] [--backup DIR] [--gap 0.05]
+                             [--timeout 2.0] [--plan]
+                             --allow-write --yes
+```
+
+- `--plan` is fully offline: it prints source sample → target slot and exits
+  without opening the unit.
+- Without `--samples`, embedded PCM is converted using the explicit
+  `--period-ns` (the WVALL rate identity still has no confirmed SDS mapping).
+- With `--samples DIR`, captured `sampleNN.syx` files are used, so samples 32+
+  and files whose rates are already known work.
+- The command inventories the unit, plans free slots, renumbers the SDS
+  headers, runs the executor and reports every phase.
+- It never writes records and never runs Wave Initialize.
+
+### Tests
+
+- `tests/test_sampleplan.py`: waveform selection, append allocation, strict
+  reuse, dedupe, missing waveform.
+- `tests/test_sampleexec.py`: keymap building, SDS retargeting, adapter backup
+  marker and keymap verification.
+- `tests/test_cli_sample_import.py`: offline plan, full orchestrated run with a
+  renumbered slot, image conversion, missing source sample, missing
+  `--period-ns`, write-gate refusal and volume validation.
+
+Gate: **1845 passed, 35 skipped**, `make check` green.
+
+## Real-unit results
+
+Unit: TG500, port `ESI M4U XT:ESI M4U XT MIDI 4`, device number 15,
+`BulkPr` off.
+
+1. Synthetic sample 51 sent through `BridgeSampleExecutor`; appended to slot
+   051, keymap written, both verified by dump-back.
+2. Full CLI run on waveform 25 of the Ambient/Techno set:
+
+   ```text
+   tg500cli --allow-write --yes sample-import AMBTECNV.G01 \
+       --waveform 25 --samples Samples --backup /tmp/opencode/sample-import-hw-20261208
+   ```
+
+   Source sample 047 was renumbered to target slot 052; backup, samples,
+   keymaps and verify all succeeded. `sample-info` confirms slot 052 matches
+   source 047 (16-bit, 44,101 Hz, 300 frames, loop 3–286).
+
+Samples 0–49 were untouched.  No Wave Initialize was run.  Details:
+`docs/SAMPLE-IMPORT-HARDWARE.md`.
+
+## Remaining work
+
+### Panel-only
+
+- Waveform Enable/From/To assignment.
+- Waveform names.  `0040WV` is ignored by the TG500 and the target waveform
+  table is not readable over MIDI.
+- Because samples 50–52 are test samples that are not assigned to a waveform,
+  a voice using them cannot sound until the panel assignment is done.
+
+### Product gaps that need no panel but are not done
+
+- **Records and samples are still two transactions.**  `sample-import` writes
+  the sample/keymap half; `import` writes voices/performances.  The executor
+  supports a record phase, but no CLI path supplies a record plan and writer
+  yet.
+- **Wave-number remaps are planned but not applied** to imported voice
+  payloads.  A combined record+sample import needs a safe remap strategy
+  before it can be one command.
+- **Sample 32+ image conversion is refused.**  Use captured SDS files with
+  `--samples` instead; the WVALL record layout for those samples is not
+  trusted.
+- **No per-sample delete.**  Wave RAM rollback is all-or-nothing: Wave
+  Initialize followed by re-send, or append-only cleanup by the operator.
+- **No real sample backup** in the adapter.  The marker is deliberate for this
+  run because the source files already exist; use `tg500cli sample-backup`
+  when a wave-RAM dump is wanted.
+
+## Review checklist
+
+- Confirm the branch stays on `sample-import`; do not merge to `master`.
+- Re-run `make check` (green at the recorded count above).
+- Review the real-unit state in `docs/SAMPLE-IMPORT-HARDWARE.md`.
+- Decide whether to continue with the record+sample transaction and wave
+  remap, or leave the sample/keymap executor as the shipped scope.
+- The panel worksheet for the current set is generated by
+  `tg500cli g01-waves FILE --panel`.

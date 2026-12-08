@@ -1,9 +1,10 @@
 # Sample-RAM imports: analysis and plan
 
-Status: the analysis is **implemented in the library plus a review-only UI**
-as of 2026-12-08 on branch `sample-import` (`tg500.wvall`,
-`tg500.sampleconvert`, `tg500.sampleplan`, `tg500.sampleexec`). Real-unit
-execution is still pending (W7), and panel assignment remains manual.
+Status: the analysis is **implemented in the library, a real-unit executor,
+the CLI and a review-only UI** as of 2026-12-08 on branch `sample-import`
+(`tg500.wvall`, `tg500.sampleconvert`, `tg500.sampleplan`,
+`tg500.sampleexec`). `tg500cli sample-import` ran end to end on the unit and
+panel assignment remains manual.
 
 ## Bottom line
 
@@ -15,12 +16,14 @@ execution is still pending (W7), and panel assignment remains manual.
   and a WVALL sample can be **converted to SDS** for samples 0..31
   (`tg500.sampleconvert`). Samples 32+ and undecodable fields are refused.
 - Sending a directory of SDS samples and the `0040SA` keymaps is automated in
-  the CLI (`sample-bank-send`, `g01-keymap-send`), but it is not part of the
-  TUI bank import and it is not a single transaction.
-- A **whole `.G01` bundle including samples** is still **not one
-  transaction**: the embedded `SY85WVALL` PCM can be converted for samples
-  0..31 but there is no CLI subcommand yet, and the record importer does not
-  send samples.
+  the CLI (`sample-bank-send`, `g01-keymap-send`), and `sample-import` runs
+  both phases plus verification as one transaction. It is not yet part of the
+  TUI bank import.
+- A **whole `.G01` bundle including records and samples** is still **not one
+  transaction**: the sample/keymap half is `sample-import`, the record half is
+  `import`, and the record importer does not send samples. The embedded PCM
+  can be converted for samples 0..31 with an explicit `--period-ns`; samples
+  32+ must come from captured SDS files.
 - The target's waveform table **cannot be read back over MIDI**, so the tool
   cannot verify which waveform number holds which samples.
 - Waveform names and the Enable/From/To assignment are **still panel-only**:
@@ -30,8 +33,9 @@ execution is still pending (W7), and panel assignment remains manual.
   waveform still needs panel assignment and name, and only then a voice
   wave-number remap.
 - A **performance → voices → samples** bundle is planned down to the
-  voice→waveform→sample level (`plan_samples_for_records`), but the sample
-  and keymap writes are not wired into the record write or a CLI command.
+  voice→waveform→sample level (`plan_samples_for_records`). The sample and
+  keymap half can be run with `sample-import`; the sample plan is still not
+  wired into the record write itself.
 
 ## What exists today
 
@@ -44,8 +48,8 @@ execution is still pending (W7), and panel assignment remains manual.
 - `tg500.sampleconvert`: `to_sds_sample(...)` builds an `sds.SdsSample` from
   a WVALL image, a sample number and an explicit `period_ns`. Only samples
   0..31 are converted (`VERIFIED_SAMPLE_LIMIT = 32`); samples 32 and later,
-  and every undecodable field, are refused with `SampleConvertError`. There
-  is no CLI subcommand yet.
+  and every undecodable field, are refused with `SampleConvertError`.
+  `sample-import` uses it when no captured SDS directory is supplied.
 - `tg500.sampleplan`:
   - `Manifest` (schema version 1, JSON round-trip, `panel_assignment`
     starting at `"unknown"`), `inventory`, `select_free_slots`,
@@ -53,19 +57,22 @@ execution is still pending (W7), and panel assignment remains manual.
   - `parse_voice_wave` (bank at payload offset 119, 14-bit wave number at
     120-121), `source_waveform`, `voice_source_waveform`;
   - `SamplePlan`/`PlannedSampleSend`, `plan_sample_voices`,
-    `plan_samples_for_records`;
+    `plan_samples_for_records`, `plan_waveform_samples` (the no-voice CLI
+    entry point);
   - a strict (reuse only) and an append (free slots) policy, sample and
     waveform deduplication, and wave-number remaps.
 - `tg500.sampleexec`: the phase/result model (`PhaseResult`,
   `ExecutionResult`, `PHASE_*`, `STATUS_*`) and `execute_sample_import`,
-  which drives an `ExecutorDevice` protocol. It is fake-device only: it
-  never opens MIDI and never runs Wave Initialize.
+  which drives an `ExecutorDevice` protocol. `BridgeSampleExecutor` is the
+  real adapter over `tg500.bridge.Bridge`; the executor itself never runs
+  Wave Initialize. `keymaps_for_plan`, `samples_from_image` and
+  `retarget_samples` build and renumber the executor's inputs.
 - UI: the import preview shows sample/keymap rows and a red "panel
   assignment required" row; the `W` Wave RAM window builds a source manifest
   and shows the free sample slots. The sample phase is review-only, and
   `ctrl+s` writes records only.
 - `docs/SAMPLE-IMPORT-EXECUTOR.md` maps the executor phases onto real CLI
-  commands for W7.
+  commands and records the real-unit result.
 
 ### Records
 
@@ -130,8 +137,9 @@ A "voice bank" and a "wave bank" are different things. What can be automated:
 
 What cannot be automated today:
 
-- extracting and sending PCM from an embedded `SY85WVALL` in one command (the
-  library converts samples 0..31; there is no CLI subcommand);
+- sending records and samples in one command (`sample-import` covers samples
+  and keymaps; `import` covers records);
+- converting embedded PCM for samples 32+ (captured SDS files still work);
 - waveform names and Enable/From/To (`0040WV` ignored);
 - verifying the target's waveform table (no readback);
 - tying the three stages into one transaction.
@@ -181,9 +189,9 @@ different wave number.
 ## Implementation status by phase
 
 A-D exist as library code with unit tests; E exists as a review-only UI;
-F is unit tests only, with hardware validation deferred to W7. None of the
-phases writes to a unit by itself, and the sample phase is not wired into the
-record write or a CLI command.
+F has unit tests plus a real-unit `sample-import` run. The CLI writes the
+sample/keymap phases as one transaction, but the sample phase is still not
+wired into the record write.
 
 ### Phase A — read-only inventory and manifest
 
@@ -212,7 +220,8 @@ samples 32+ are refused. No CLI subcommand. The corpus comparison test is
 ### Phase C — sample dependency planner
 
 Status: **Partial** — implemented in `tg500.sampleplan` (strict and append
-policies, dedupe, remaps); not wired into the record write or the CLI.
+policies, dedupe, remaps); exposed by `plan_waveform_samples` and the
+`sample-import` CLI, but not wired into the record write.
 
 For a selected voice or performance plan:
 
@@ -229,12 +238,15 @@ For a selected voice or performance plan:
 
 ### Phase D — two-phase executor
 
-Status: **Partial** — fake-device model and tests only; there is no real
-adapter. The exact real-unit command mapping is in
+Status: **Partial** — `BridgeSampleExecutor` and `tg500cli sample-import`
+realise the sample/keymap half on hardware; the record phase is still a
+separate `import` command. The exact real-unit command mapping is in
 `docs/SAMPLE-IMPORT-EXECUTOR.md`.
 
-1. Take a **sample backup** (`sample-backup`) before any wave-RAM write; the
-   record gate/backup does not cover wave RAM.
+1. Run a **sample backup** (`sample-backup`) before any wave-RAM write when a
+   dump is wanted; the record gate/backup does not cover wave RAM. The
+   current adapter writes a `NO-BACKUP.txt` marker because the operator had
+   the source files already.
 2. Send the planned samples (SDS, 0.05 pacing), then the planned `0040SA`
    keymaps; verify both after the batch.
 3. Only after sample/keymap verification, write the record plan (voices,
@@ -261,8 +273,9 @@ display are review-only; no sample or keymap writes come from the UI.
 
 ### Phase F — tests and hardware validation
 
-Status: **Partial** — unit tests exist; hardware validation is W7 and off by
-default (`SAMPLE_IMPORT_HARDWARE=1`).
+Status: **Partial** — unit tests exist and the no-panel `sample-import`
+path has run on hardware. The record-plus-sample transaction and the panel
+steps remain open.
 
 1. Unit tests: WVALL PCM extraction against the known SDS files; key-range
    mapping; dependency planner deduplication and remaps.

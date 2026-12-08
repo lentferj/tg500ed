@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fake_midi import FakeTransport
 
-from tg500 import sampleexec, sampleplan, sds
+from tg500 import messages, sampleexec, sampleplan, sds, wvall
 
 
 def _sample(number: int) -> sds.SdsSample:
@@ -624,3 +625,104 @@ def test_execution_result_summary_falls_back_to_detail_then_failed() -> None:
 
     assert detail.summary == "samples: short send"
     assert bare.summary == "samples: failed"
+
+
+def test_keymaps_for_plan_uses_the_source_key_range() -> None:
+    source = wvall.Sample(
+        index=3,
+        original_key=60,
+        low_key=1,
+        high_key=90,
+        base=0,
+        loop_start=0,
+        loop_end=99,
+        frames=100,
+        raw=b"",
+    )
+    image = wvall.WaveImage(
+        offset=0,
+        names=(),
+        sample_flags=b"",
+        waveforms=(wvall.Waveform(index=1, name="Test", samples=(source,)),),
+    )
+    plan = sampleplan.SamplePlan(
+        keymaps=(sampleplan.PlannedSampleSend(3, 0, 1),), policy="append"
+    )
+
+    payloads = sampleexec.keymaps_for_plan(image, plan)
+
+    decoded = wvall.parse_keymap_payload(payloads[3])
+    assert decoded.original_key == 60
+    assert decoded.low_code == wvall.key_code(1)
+    assert decoded.high_code == wvall.key_code(90)
+
+
+def test_retarget_samples_renumbers_the_dump_header() -> None:
+    source = _sample(3)
+    plan = sampleplan.SamplePlan(
+        samples=(sampleplan.PlannedSampleSend(3, 5, 1),), policy="append"
+    )
+
+    retargeted = sampleexec.retarget_samples({3: source}, plan)
+
+    assert retargeted[3].header.number == 5
+    assert retargeted[3].header.frames == source.header.frames
+    assert retargeted[3].words == source.words
+
+
+def test_retarget_samples_refuses_a_missing_source() -> None:
+    plan = sampleplan.SamplePlan(
+        samples=(sampleplan.PlannedSampleSend(3, 5, 1),), policy="append"
+    )
+
+    with pytest.raises(sampleexec.SampleExecError, match="no SDS sample"):
+        sampleexec.retarget_samples({}, plan)
+
+
+class _KeymapBridge:
+    def __init__(self, payload: bytes) -> None:
+        self.transport = FakeTransport()
+        self.device_number = 15
+        self.timeout = 2.0
+        self.sent: list[bytes] = []
+        self.reply = messages.bulk_dump(15, "0040SA", 0, 50, payload)
+
+    def send(self, frame: bytes) -> None:
+        self.sent.append(bytes(frame))
+
+    def read_bulk_frame(self, fmt: str, mt: int, mn: int) -> bytes:
+        assert (fmt, mt, mn) == ("0040SA", 0, 50)
+        return self.reply
+
+
+def _keymap_payload() -> bytes:
+    sample = wvall.Sample(
+        index=50,
+        original_key=60,
+        low_key=1,
+        high_key=127,
+        base=0,
+        loop_start=0,
+        loop_end=99,
+        frames=100,
+        raw=b"",
+    )
+    return wvall.keymap_payload(sample, volume=63)
+
+
+def test_bridge_executor_backup_marker_and_keymap_verify(tmp_path: Path) -> None:
+    payload = _keymap_payload()
+    bridge = _KeymapBridge(payload)
+    adapter = sampleexec.BridgeSampleExecutor(bridge, keymap_settle=0)
+    adapter.backup_samples(tmp_path / "backup")
+    assert (tmp_path / "backup" / "NO-BACKUP.txt").is_file()
+    adapter.send_keymap(50, payload)
+    assert bridge.sent and bridge.sent[0][:4] == bytes((0xF0, 0x43, 0x0F, 0x7A))
+    assert adapter.verify_keymaps([(50, payload)]) == []
+
+
+def test_bridge_executor_refuses_a_pretend_backup(tmp_path: Path) -> None:
+    bridge = _KeymapBridge(_keymap_payload())
+    adapter = sampleexec.BridgeSampleExecutor(bridge, take_backup=True)
+    with pytest.raises(sampleexec.SampleExecError):
+        adapter.backup_samples(tmp_path / "backup")

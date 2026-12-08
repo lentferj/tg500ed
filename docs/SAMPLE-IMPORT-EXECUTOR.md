@@ -1,17 +1,21 @@
 # Sample-import executor: real-unit command mapping
 
-Status: **W4 is fake-device only** (2026-12-08).
-`tg500.sampleexec.execute_sample_import` has not been run against a unit; this
-file maps its phases onto the existing CLI so W7 (and later work) can execute
-them. Nothing here is a promise that the command sequence has been exercised
-end to end.
+Status: **real adapter and CLI, exercised end to end** (2026-12-08).
+`tg500.sampleexec.BridgeSampleExecutor` implements the executor device over a
+`tg500.bridge.Bridge`, and `tg500cli sample-import` drives the whole
+backup → samples → keymaps → verify sequence. The real run sent source sample
+47 to appended slot 52 and verified it; details are in
+`docs/SAMPLE-IMPORT-HARDWARE.md`. This file maps every phase onto the existing
+CLI commands and records the remaining limits.
 
 ## 1. Ordering contract
 
 The executor follows this fixed order and never reorders it:
 
-1. **Sample backup** — the record gate/backup does not cover wave RAM, so a
-   full `sample-backup` is taken first.
+1. **Sample backup** — the phase exists because the record backup does not
+   cover wave RAM. `BridgeSampleExecutor` writes a `NO-BACKUP.txt` marker by
+   default; run `tg500cli sample-backup DIR` first if a dump is wanted, and
+   pass `take_backup=True` only to an adapter that actually implements it.
 2. **SDS sample sends** — open-loop, in sample-number order.
 3. **`0040SA` keymap sends** — after the samples they describe.
 4. **Batch verification** — samples by header/dump-back, keymaps by dump-back,
@@ -36,6 +40,7 @@ Run these read-only/step commands in the order shown.
 
 | Step | Command | Notes |
 | --- | --- | --- |
+| One transaction | `tg500cli sample-import IMAGE --waveform N --samples DIR --allow-write --yes` | Plans free slots, renumbers the SDS headers, then runs the executor. `--plan` is offline and prints the plan. |
 | Inventory (read-only) | `tg500cli sample-info --first 0 --last 63 --json` | Number, bits, rate, frames, loop. Compare headers, not just slot numbers. |
 | Sample backup | `tg500cli sample-backup DIR --first 0 --last 63` | Writes `sampleNN.syx` plus `manifest.json` (header fields, SHA-256). Refuses a non-empty `DIR` unless `--force`. |
 | BulkPr off | `tg500cli --allow-write --yes protect off` | Sample Receive is blocked while bulk protect is on. |
@@ -46,6 +51,10 @@ Run these read-only/step commands in the order shown.
 | Validated SysEx | `tg500cli send FILE --allow-write --yes` | Alternative when `FILE` is already a validated dump; validates targets, takes a safety backup, writes through `WriteSession`. |
 
 `import` and `send` are record-only: they never touch wave RAM.
+
+`sample-import` performs the inventory, sample sends, keymap writes and the
+batch verification itself. The individual commands remain useful for
+diagnosis and for sends that are not one waveform selection.
 
 Post-batch verification:
 
@@ -100,15 +109,17 @@ waveform table is not readable over MIDI, so the tool cannot verify the
 grouping itself. `g01-keymap-send` covers the per-sample key range, pitch,
 loop and volume; it does not assign a sample to a waveform.
 
-## 6. What W4 does not do
+## 6. What the adapter does not do
 
-W4 is documentation plus fake-device code. It does **not**:
+The real adapter does **not**:
 
-- open MIDI, call a device or touch hardware;
-- pace packets (the CLI's `--gap 0.05` and settle delays own that);
+- take a full sample backup (it writes a `NO-BACKUP.txt` marker; the operator
+  for this run already had the source files and declined a wave-RAM dump);
+- restore wave RAM on a failed send (it reports `samples_remain` instead);
 - automate panel switches or waveform assignment;
 - run Wave Initialize;
-- perform any write of any kind.
+- write voices or performances.
 
-W7 is the only wave that runs these commands on a unit, and only with
-`SAMPLE_IMPORT_HARDWARE=1`.
+`sample-import` writes wave RAM only when both `--allow-write` and `--yes`
+are passed; `--plan` never opens the unit. No command here runs Wave
+Initialize or writes a record.

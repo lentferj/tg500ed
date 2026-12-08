@@ -25,11 +25,11 @@ already confirmed it.  It never runs a Wave Initialize.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol, cast
 
-from tg500 import sampleplan, sds
+from tg500 import messages, sampleconvert, sampleplan, sds, wvall
 
 __all__ = [
     "PHASE_BACKUP",
@@ -40,11 +40,15 @@ __all__ = [
     "STATUS_FAILED",
     "STATUS_OK",
     "STATUS_SKIPPED",
+    "BridgeSampleExecutor",
     "ExecutionResult",
     "ExecutorDevice",
     "PhaseResult",
     "SampleExecError",
     "execute_sample_import",
+    "keymaps_for_plan",
+    "retarget_samples",
+    "samples_from_image",
 ]
 
 #: The phase that backs up the target before anything is written.
@@ -256,6 +260,191 @@ def _verify_batch(
     failures = list(device.verify_samples(samples))
     failures.extend(device.verify_keymaps(keymaps))
     return failures
+
+
+def _samples_by_number(image: wvall.WaveImage) -> dict[int, wvall.Sample]:
+    """Index every source sample by its WVALL sample number."""
+    return {
+        sample.index: sample
+        for waveform in image.waveforms
+        for sample in waveform.samples
+    }
+
+
+def keymaps_for_plan(
+    image: wvall.WaveImage,
+    plan: sampleplan.SamplePlan,
+    *,
+    volume: int = wvall.DEFAULT_VOLUME,
+    loop_mode: int = wvall.LOOP_FORWARD,
+) -> dict[int, bytes]:
+    """Build the ``0040SA`` keymap payloads a plan's keymap steps need.
+
+    The payload is keyed by the planned *source* number, exactly as
+    :func:`execute_sample_import` looks it up.  The sample's own key range,
+    original key and pitch come from the WVALL image; ``volume`` and
+    ``loop_mode`` match the ``g01-keymap-send`` knobs.  Planning only: no
+    frame is sent here.
+    """
+    by_number = _samples_by_number(image)
+    payloads: dict[int, bytes] = {}
+    for entry in plan.keymaps:
+        sample = by_number.get(entry.source_number)
+        if sample is None:
+            raise SampleExecError(
+                f"planned keymap {entry.source_number} is not in the source image"
+            )
+        payloads[entry.source_number] = wvall.keymap_payload(
+            sample, volume=volume, loop_mode=loop_mode
+        )
+    return payloads
+
+
+def retarget_samples(
+    samples: Mapping[int, sds.SdsSample],
+    plan: sampleplan.SamplePlan,
+) -> dict[int, sds.SdsSample]:
+    """Renumber planned SDS samples from their source to their target slot.
+
+    The TG500 appends a received sample to the next free slot rather than
+    honouring the header's requested number.  A planned target slot is only
+    correct when it is that next free slot, so the dump header must carry the
+    target number; the read-back check then probes the slot the sample landed
+    in instead of the old source slot.
+    """
+    retargeted: dict[int, sds.SdsSample] = {}
+    for entry in plan.samples:
+        sample = samples.get(entry.source_number)
+        if sample is None:
+            raise SampleExecError(
+                f"planned sample {entry.source_number} has no SDS sample"
+            )
+        if sample.header.number == entry.target_slot:
+            retargeted[entry.source_number] = sample
+            continue
+        retargeted[entry.source_number] = sds.SdsSample(
+            header=replace(sample.header, number=entry.target_slot),
+            words=sample.words,
+        )
+    return retargeted
+
+
+def samples_from_image(
+    data: bytes,
+    image: wvall.WaveImage,
+    plan: sampleplan.SamplePlan,
+    *,
+    period_ns: int,
+) -> dict[int, sds.SdsSample]:
+    """Convert a plan's source samples from a WVALL image to target SDS.
+
+    ``period_ns`` is explicit because the WVALL record's rate identity has no
+    confirmed SDS period mapping.  Samples outside the verified layout and
+    undecodable fields propagate :class:`sampleconvert.SampleConvertError`;
+    nothing is guessed.  The returned dump headers carry the planned target
+    slots, so the caller can stream them without a second renumbering step.
+    """
+    converted = {
+        entry.source_number: sampleconvert.to_sds_sample(
+            data, entry.source_number, period_ns=period_ns
+        )
+        for entry in plan.samples
+    }
+    return retarget_samples(converted, plan)
+
+
+class BridgeSampleExecutor:
+    """A real-unit :class:`ExecutorDevice` over a :class:`tg500.bridge.Bridge`.
+
+    The adapter owns the SDS client, the open-loop pacing, the ``0040SA``
+    keymap frames and the post-batch dump-back checks.  The executor still owns
+    the phase order and the result model.
+
+    ``backup_samples`` writes a ``NO-BACKUP.txt`` marker instead of dumping
+    wave RAM: the operator for this run explicitly declined a sample backup
+    because the source files already exist.  Set ``take_backup=True`` in a
+    future adapter that implements a full manifest backup.
+    """
+
+    def __init__(  # noqa: PLR0913 - adapter tuning seams
+        self,
+        bridge: Any,
+        *,
+        channel: int = 0,
+        timeout: float = 2.0,
+        gap: float = 0.05,
+        keymap_settle: float = 0.2,
+        take_backup: bool = False,
+    ) -> None:
+        self._bridge = bridge
+        self._client = sds.SdsClient(bridge.transport, channel=channel, timeout=timeout)
+        self._gap = float(gap)
+        self._keymap_settle = float(keymap_settle)
+        self._take_backup = bool(take_backup)
+        try:
+            bridge.timeout = float(timeout)
+        except Exception:
+            pass
+
+    def backup_samples(self, destination: Path) -> None:
+        path = Path(destination)
+        path.mkdir(parents=True, exist_ok=True)
+        if self._take_backup:
+            raise SampleExecError(
+                "full sample backup is not implemented by this adapter; "
+                "use tg500cli sample-backup first"
+            )
+        (path / "NO-BACKUP.txt").write_text(
+            "sample backup declined by the operator; source files already exist\n",
+            encoding="utf-8",
+        )
+
+    def send_sample(self, sample: sds.SdsSample) -> None:
+        self._client.upload_open_loop(sample, gap=self._gap)
+
+    def send_keymap(self, number: int, payload: bytes) -> None:
+        frame = messages.bulk_dump(
+            self._bridge.device_number, "0040SA", 0, number, payload
+        )
+        self._bridge.send(frame)
+        if self._keymap_settle:
+            import time
+
+            time.sleep(self._keymap_settle)
+
+    def verify_samples(self, samples: Sequence[sds.SdsSample]) -> Sequence[str]:
+        failures: list[str] = []
+        for sample in samples:
+            number = sample.header.number
+            header = self._client.probe(number)
+            if header is None or header.frames == 0:
+                failures.append(f"sample {number:03d}: not dumpable")
+                continue
+            try:
+                got = self._client.download(number, header=header)
+            except Exception as exc:
+                failures.append(f"sample {number:03d}: {exc}")
+                continue
+            if not got.matches(sample):
+                failures.append(f"sample {number:03d}: read-back differs")
+        return failures
+
+    def verify_keymaps(self, items: Sequence[tuple[int, bytes]]) -> Sequence[str]:
+        failures: list[str] = []
+        for number, payload in items:
+            try:
+                frame = self._bridge.read_bulk_frame("0040SA", 0, number)
+            except Exception as exc:
+                failures.append(f"keymap {number:03d}: {exc}")
+                continue
+            if len(frame) < 56:
+                failures.append(f"keymap {number:03d}: short reply")
+                continue
+            got = wvall.parse_keymap_payload(frame[32:56])
+            want = wvall.parse_keymap_payload(payload)
+            if not got.matches(want):
+                failures.append(f"keymap {number:03d}: read-back differs")
+        return failures
 
 
 def execute_sample_import(  # noqa: PLR0913 - the contract fixes this keyword API.

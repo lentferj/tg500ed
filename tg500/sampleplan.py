@@ -46,6 +46,7 @@ __all__ = [
     "parse_voice_wave",
     "plan_sample_voices",
     "plan_samples_for_records",
+    "plan_waveform_samples",
     "select_free_slots",
     "source_waveform",
     "voice_source_waveform",
@@ -743,6 +744,88 @@ def plan_sample_voices(  # noqa: PLR0913
 
     return SamplePlan(
         voices=voice_list,
+        samples=tuple(planned_samples),
+        keymaps=tuple(planned_keymaps),
+        remaps=tuple(remaps),
+        policy=policy,
+    )
+
+
+# Same flat keyword API as the other planners: callers pass the image plus the
+# waveform selection, target manifest, occupied slots, limit and policy by name.
+def plan_waveform_samples(  # noqa: PLR0913
+    source: wvall.WaveImage,
+    *,
+    waveforms: Iterable[int] | None = None,
+    target_manifest: Manifest | None = None,
+    occupied: Iterable[int] = (),
+    limit: int = 64,
+    policy: str = "append",
+) -> SamplePlan:
+    """Plan sample sends and keymaps for whole source waveforms.
+
+    This is the no-voice entry point: an operator can select one or more
+    user-RAM waveforms by number (``None`` selects every waveform) without
+    importing a voice or performance record.  Waveforms are visited in source
+    order, so the plan is deterministic.  Samples that repeat across selected
+    waveforms are planned once.
+
+    A waveform is reusable when ``target_manifest`` holds a waveform with the
+    same name and sample tuple; it then contributes a wave-number remap but no
+    send.  In ``strict`` policy a non-reusable waveform is refused.  In
+    ``append`` policy every sample of a non-reusable waveform gets the next
+    free target slot.  Planning only: nothing here writes to a device, and a
+    waveform assignment still has to be completed on the panel.
+    """
+    if policy not in ("strict", "append"):
+        raise SamplePlanError(f"unknown sample plan policy {policy!r}")
+    available = {wave.index: wave for wave in source.waveforms}
+    selected = None if waveforms is None else set(waveforms)
+    if selected is not None:
+        missing = sorted(selected.difference(available))
+        if missing:
+            raise SamplePlanError(
+                "source has no waveform(s) " + ", ".join(map(str, missing))
+            )
+    occupied_set = set(occupied)
+    planned_samples: list[PlannedSampleSend] = []
+    planned_keymaps: list[PlannedSampleSend] = []
+    remaps: list[tuple[int, int]] = []
+    seen_samples: set[int] = set()
+    seen_remaps: set[tuple[int, int]] = set()
+    allocated: set[int] = set()
+    voices: list[VoiceWave] = []
+
+    for wave in source.waveforms:
+        if selected is not None and wave.index not in selected:
+            continue
+        waveform = source_waveform(source, wave.index)
+        reused = _reusable_target_waveform(target_manifest, waveform)
+        target_wave = reused.number if reused is not None else waveform.number
+        remap = (waveform.number, target_wave)
+        if remap not in seen_remaps:
+            seen_remaps.add(remap)
+            remaps.append(remap)
+        if reused is not None:
+            continue
+        if policy == "strict":
+            raise SamplePlanError(
+                f"waveform {waveform.number} ({waveform.name!r}) has no reusable "
+                "target manifest match and strict mode does not allocate slots"
+            )
+        planned = _allocate_waveform_samples(
+            waveform,
+            occupied=occupied_set,
+            allocated=allocated,
+            seen_samples=seen_samples,
+            limit=limit,
+        )
+        planned_samples.extend(planned)
+        planned_keymaps.extend(planned)
+        voices.append(VoiceWave(bank=VOICE_WAVE_USER_BANK, number=waveform.number))
+
+    return SamplePlan(
+        voices=tuple(voices),
         samples=tuple(planned_samples),
         keymaps=tuple(planned_keymaps),
         remaps=tuple(remaps),

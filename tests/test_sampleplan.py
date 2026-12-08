@@ -696,6 +696,82 @@ def test_plan_sample_voices_append_refuses_when_no_free_slot() -> None:
         )
 
 
+def test_plan_waveform_samples_selects_every_waveform_in_source_order() -> None:
+    image = wvall.parse(_image())
+
+    plan = sampleplan.plan_waveform_samples(image, occupied=(), policy="append")
+
+    assert [entry.source_number for entry in plan.samples] == [0, 1, 2, 3]
+    assert [entry.target_slot for entry in plan.samples] == [0, 1, 2, 3]
+    assert [(entry.source_number, entry.target_slot) for entry in plan.keymaps] == [
+        (0, 0),
+        (1, 1),
+        (2, 2),
+        (3, 3),
+    ]
+    assert [voice.number for voice in plan.voices] == [0, 1]
+    assert plan.remaps == ((0, 0), (1, 1))
+
+
+def test_plan_waveform_samples_selects_one_waveform_and_free_slots() -> None:
+    image = wvall.parse(_image())
+
+    plan = sampleplan.plan_waveform_samples(
+        image, waveforms=[1], occupied={0, 2}, policy="append"
+    )
+
+    assert [entry.source_number for entry in plan.samples] == [3]
+    assert [entry.target_slot for entry in plan.samples] == [1]
+    assert plan.remaps == ((1, 1),)
+
+
+def test_plan_waveform_samples_dedupes_a_repeated_selection() -> None:
+    image = wvall.parse(_image())
+
+    plan = sampleplan.plan_waveform_samples(
+        image, waveforms=[1, 1], occupied=(), policy="append"
+    )
+
+    assert [entry.source_number for entry in plan.samples] == [3]
+    assert plan.remaps == ((1, 1),)
+
+
+def test_plan_waveform_samples_reuses_a_target_waveform() -> None:
+    image = wvall.parse(_image())
+    target_manifest = sampleplan.Manifest(
+        waveforms=(
+            sampleplan.WaveformPlan(
+                number=9, name="Test 2", samples=(3,), low_key=1, high_key=127
+            ),
+        )
+    )
+
+    plan = sampleplan.plan_waveform_samples(
+        image,
+        waveforms=[1],
+        target_manifest=target_manifest,
+        policy="strict",
+    )
+
+    assert plan.samples == ()
+    assert plan.keymaps == ()
+    assert plan.remaps == ((1, 9),)
+
+
+def test_plan_waveform_samples_strict_refuses_without_reuse() -> None:
+    image = wvall.parse(_image())
+
+    with pytest.raises(sampleplan.SamplePlanError):
+        sampleplan.plan_waveform_samples(image, waveforms=[1], policy="strict")
+
+
+def test_plan_waveform_samples_refuses_a_missing_waveform() -> None:
+    image = wvall.parse(_image())
+
+    with pytest.raises(sampleplan.SamplePlanError, match="no waveform"):
+        sampleplan.plan_waveform_samples(image, waveforms=[7])
+
+
 def _perf_payload_voice_refs(*refs: tuple[int, int, int]) -> bytes:
     """Build a minimal SY85 performance payload with active voice layer refs.
 

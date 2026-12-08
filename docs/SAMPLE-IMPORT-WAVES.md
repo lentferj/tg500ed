@@ -1,8 +1,10 @@
 # Sample-import autonomous waves
 
-Status: run plan for branch `sample-import` (2026-12-07). The analysis and
-design are in `docs/SAMPLE-IMPORT-PLAN.md`; this file is the small-task
-breakdown the wave orchestrator executes.
+Status: **historical run plan** for branch `sample-import` (2026-12-07),
+completed on 2026-12-08. The real executor and `sample-import` CLI now exist
+and have run on the unit; the analysis and current status are in
+`docs/SAMPLE-IMPORT-PLAN.md`. This file is kept as the small-task breakdown
+the wave orchestrator executed.
 
 ## Run rules
 

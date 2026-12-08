@@ -1,10 +1,10 @@
 # Sample RAM, wave memory and SY85 disk images — TODO
 
-Status: **library complete, no CLI yet** (2026-12-08). On branch
-`sample-import` the `SY85WVALL` PCM decode and a sample conversion, planning
-and executor model now exist as library APIs. There is still no CLI subcommand
-for WVALL→SDS, no real-device executor adapter, and waveform assignment and
-names remain panel-only.
+Status: **sample path complete, panel-only steps remain** (2026-12-08). On
+branch `sample-import` the `SY85WVALL` PCM decode, sample conversion, planning
+and executor now exist as library APIs plus the `sample-import` CLI command
+and a real-unit `BridgeSampleExecutor`. Waveform assignment and names remain
+panel-only.
 
 ## What is known
 
@@ -159,18 +159,22 @@ Supplied archives (filenames; kept outside this repository):
 - Conversion: `tg500.sampleconvert.to_sds_sample` builds an `sds.SdsSample`
   (header fields, loop carried through, `sds.build_file`/`parse_file`
   round-trip tested). Samples 0..31 only; sample >=32 and undecodable fields
-  raise `SampleConvertError`. There is no CLI command for this yet;
-  `sample-bank-send` still consumes existing SDS files.
+  raise `SampleConvertError`. `sample-import` uses it when no captured SDS
+  directory is supplied; `sample-bank-send` still consumes existing files.
 - Inventory/manifest: `tg500.sampleplan` provides `Manifest` (schema v1,
   JSON), `inventory` (SDS headers + `0040SA`, tolerant), `manifest_from_image`,
   free-slot selection/report, `parse_voice_wave` (bank offset 119, 14-bit wave
   number at 120-121), `source_waveform`/`voice_source_waveform`, and
-  `plan_sample_voices`/`plan_samples_for_records` (strict reuse vs append;
-  dedupe; wave-number remaps).
+  `plan_sample_voices`/`plan_samples_for_records`/`plan_waveform_samples`
+  (strict reuse vs append; dedupe; wave-number remaps).
 - Executor: `tg500.sampleexec.execute_sample_import` models backup → samples →
-  keymaps → batch verify → records with `PhaseResult`/`ExecutionResult`;
-  fake-device only, never opens MIDI, never runs Wave Initialize. Real command
-  mapping is in `docs/SAMPLE-IMPORT-EXECUTOR.md`.
+  keymaps → batch verify → records with `PhaseResult`/`ExecutionResult`.
+  `BridgeSampleExecutor` drives a real `Bridge` with open-loop SDS, `0040SA`
+  keymaps and dump-back verification; it never runs Wave Initialize.
+  `tg500cli sample-import IMAGE --waveform N --samples DIR` plans free slots,
+  renumbers the SDS headers and runs the executor; `--plan` is offline.
+  Real-unit result: source sample 47 appended to slot 52 and verified
+  (`docs/SAMPLE-IMPORT-HARDWARE.md`).
 - UI: the import preview shows sample/keymap rows plus a red panel-assignment
   row; the `W` window builds a manifest from a loaded `.G01`/`SY85WVALL` and
   shows free sample slots. Both are read-only; `ctrl+s` writes records only.
@@ -186,7 +190,10 @@ Supplied archives (filenames; kept outside this repository):
    per-voice files. SYTG does not remap performance→voice references, so some
    performances may need a different VCE bank.
 2. Load that SysEx with `tg500cli send` (bulk gate, fresh backup, read-back).
-3. Send the set's `Samples/*.syx` via SDS in the unit's Sample Receive mode.
+3. Send the set's `Samples/*.syx` via SDS. `tg500cli sample-import IMAGE
+   --samples Samples --waveform N --allow-write --yes` does the samples, the
+   keymaps and the batch verification in one command; `sample-bank-send` is
+   the lower-level batch sender.
 4. Send the per-sample keymaps with `tg500cli g01-keymap-send FILE` (all 48
    were verified on hardware). The 26 `Enable`/`From`/`To` assignments were
    done with the panel switch automation. The only remaining task is the
@@ -320,8 +327,9 @@ banks.
 - Keep the original `.syx` files untouched; write only new backups.
 - Wave assignments cannot be restored by MIDI, so a sample backup without the
   annotation sidecar is incomplete by design; say so in the UI.
-- The branch executor is fake-device only: no command in it opens MIDI or
-  writes wave RAM, and the record UI write never sends samples or keymaps.
+- The record UI write never sends samples or keymaps. `sample-import` writes
+  wave RAM only when both `--allow-write` and `--yes` are passed; `--plan`
+  never opens the unit, and no path runs Wave Initialize.
 
 ## Embedded `SY85WVALL` in a `.G01`
 
