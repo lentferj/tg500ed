@@ -191,7 +191,9 @@ class ImportPlanScreen(ModalScreen[Any | None]):
                 id="import-plan-table", cursor_type="row", zebra_stripes=True
             )
             yield Static("", id="import-plan-notes", markup=False)
-            yield Static("Sample phase", id="import-plan-samples-title")
+            yield Static(
+                "Sample phase (sent before records)", id="import-plan-samples-title"
+            )
             yield DataTable(
                 id="import-plan-samples", cursor_type="row", zebra_stripes=True
             )
@@ -281,8 +283,8 @@ class ImportPlanScreen(ModalScreen[Any | None]):
         panel = self.query_one("#import-plan-panel", Static)
         if self._panel_assignment_required and rows:
             panel.update(
-                "panel assignment required: confirm waveform "
-                "Enable/From/To and names on the panel"
+                "panel step after this import: waveform Enable/From/To "
+                "(tg500cli panel-assign) and names"
             )
             panel.add_class("required")
         else:

@@ -49,7 +49,9 @@ from tg500 import (
     model,
     params,
     presetnames,
+    sampleexec,
     sampleplan,
+    sds,
     wvall,
 )
 from tg500.bridge import (
@@ -703,6 +705,13 @@ class Tg500edApp(App):
         self._import_mode: str | None = None
         self._import_source_slot: int | None = None
         self._import_plan: Any = None
+        #: The sample/keymap phase prepared with the record plan.
+        self._pending_sample_plan: Any = None
+        self._pending_sample_image: Any = None
+        self._pending_sample_inputs: tuple[Any, Any] | None = None
+        self._pending_sample_warnings: list[str] = []
+        self._pending_sample_prepared: bool = False
+        self._pending_sample_done: bool = False
         #: The explicit map the single/multiple screen returned, kept so a
         #: cancelled plan can reopen the same assignments.
         self._single_mapping_result: list[tuple[Any, int]] | None = None
@@ -4688,12 +4697,22 @@ class Tg500edApp(App):
         except Exception:
             return None
 
-    def _sample_plan_for_import(self) -> tuple[Any, Any, list[str]]:
-        """Build the read-only sample phase for the current import selection.
+    def _sample_inventory_occupied(self) -> tuple[set[int], str]:
+        """Read the target sample slots, or assume empty in demo mode."""
+        if self.demo or self.device is None or isinstance(self.device, DemoDevice):
+            return set(), "demo mode: sample slots are assumed empty"
+        try:
+            slots = sampleplan.inventory(self.device, timeout=2.0)
+        except Exception as exc:
+            return set(), f"sample inventory unavailable: {exc}"
+        return {slot.number for slot in slots if slot.occupied}, ""
 
-        Returns ``(sample_plan_or_None, image_or_None, warnings)``.  The plan
-        only describes what the sample phase would do; nothing here writes to
-        a device and the record write never sends samples or keymaps.
+    def _sample_plan_for_import(self) -> tuple[Any, Any, list[str]]:
+        """Build the sample phase for the current raw selection.
+
+        This fallback is used when no resolved record plan was prepared.  The
+        normal import worker calls :meth:`_prepare_sample_phase` with the
+        resolved steps so the target slots are real.
         """
         image = self._import_wave_image()
         if image is None:
@@ -4701,26 +4720,168 @@ class Tg500edApp(App):
         records = list(self._import_records())
         if not records:
             return None, image, []
+        occupied, inventory_warning = self._sample_inventory_occupied()
+        warnings: list[str] = []
+        if inventory_warning:
+            warnings.append(inventory_warning)
         try:
             plan = sampleplan.plan_samples_for_records(
                 records,
                 source_image=image,
                 target_manifest=None,
-                occupied=(),
+                occupied=occupied,
                 limit=64,
                 policy="append",
             )
         except Exception as exc:
             return None, image, [f"sample plan unavailable: {exc}"]
-        warnings: list[str] = []
         if plan.samples or plan.keymaps:
             warnings.append(
-                "sample phase is review-only in this build; the record write "
-                "does not send samples or keymaps"
+                "samples and keymaps will be sent and verified before the records"
             )
         else:
             warnings.append("no user-RAM voices in this selection need samples")
         return plan, image, warnings
+
+    def _source_sds_samples(self, image: Any) -> dict[int, Any]:
+        """Load captured SDS samples stored beside the source file."""
+        source = self._import_source
+        path = str(getattr(source, "path", "") or "")
+        if not path or not Path(path).is_file():
+            return {}
+        parent = Path(path).parent
+        for directory in (parent / "Samples", parent / "samples"):
+            if not directory.is_dir():
+                continue
+            samples: dict[int, Any] = {}
+            for file in sorted(directory.glob("sample*.syx")):
+                try:
+                    sample = sds.parse_file(file.read_bytes())
+                except Exception:
+                    continue
+                samples.setdefault(sample.header.number, sample)
+            if samples:
+                return samples
+        return {}
+
+    def _prepare_sample_phase(  # noqa: C901, PLR0912, PLR0915 - plan, inventory, inputs
+        self, plan: Any
+    ) -> Any:
+        """Attach the sample phase to a resolved record plan.
+
+        Runs in the planning worker.  It derives the sample plan from the
+        records the record plan will actually write, reads the target sample
+        inventory, applies wave remaps and loads the SDS inputs.  Returns the
+        record plan with remapped voices; the sample state is kept on the app
+        for the plan screen and the write worker.
+        """
+        self._pending_sample_plan = None
+        self._pending_sample_image = None
+        self._pending_sample_inputs = None
+        self._pending_sample_warnings = []
+        self._pending_sample_prepared = True
+        self._pending_sample_done = False
+
+        image = self._import_wave_image()
+        if image is None:
+            self._pending_sample_warnings = [
+                "no SY85WVALL image in the source; records only"
+            ]
+            return plan
+
+        source = self._import_source
+        if source is None:
+            self._pending_sample_warnings = ["no import source; records only"]
+            return plan
+        by_key = {
+            (
+                str(getattr(record, "source_bank", "") or ""),
+                record.mn if getattr(record, "mn", None) is not None else record.index,
+            ): record
+            for record in getattr(source, "records", ()) or ()
+        }
+        planned_records: list[Any] = []
+        seen: set[tuple[str, int]] = set()
+        for step in getattr(plan, "steps", ()) or ():
+            key = (str(getattr(step, "source_bank", "") or ""), step.source_number)
+            if key in seen:
+                continue
+            seen.add(key)
+            record = by_key.get(key)
+            if record is not None:
+                planned_records.append(record)
+        if not planned_records:
+            self._pending_sample_warnings = ["no planned records need samples"]
+            return plan
+
+        occupied, inventory_warning = self._sample_inventory_occupied()
+        warnings: list[str] = []
+        if inventory_warning:
+            warnings.append(inventory_warning)
+        try:
+            sample_plan = sampleplan.plan_samples_for_records(
+                planned_records,
+                source_image=image,
+                target_manifest=None,
+                occupied=occupied,
+                limit=64,
+                policy="append",
+            )
+        except Exception as exc:
+            warnings.append(f"sample plan unavailable: {exc}")
+            self._pending_sample_warnings = warnings
+            return plan
+        remaps = dict(getattr(sample_plan, "remaps", ()) or ())
+        try:
+            unresolved = importplan.unresolved_voice_waves(plan, remaps)
+        except Exception as exc:
+            unresolved = ()
+            warnings.append(f"wave remap check unavailable: {exc}")
+        if unresolved:
+            described = ", ".join(
+                f"{bank or 'source'} {number:03d} -> wave {wave:02d}"
+                for bank, number, wave in unresolved
+            )
+            warnings.append(
+                "voices reference user waveforms not in the sample plan: "
+                f"{described}; their wave numbers are left unchanged"
+            )
+        plan = importplan.apply_wave_remaps(plan, remaps)
+
+        if sample_plan.samples or sample_plan.keymaps:
+            captured = self._source_sds_samples(image)
+            missing = [
+                entry.source_number
+                for entry in sample_plan.samples
+                if entry.source_number not in captured
+            ]
+            if missing:
+                warnings.append(
+                    "SDS samples are missing for "
+                    + ", ".join(f"{number:02d}" for number in missing)
+                    + "; the sample phase is unavailable. Put a Samples/ "
+                    "directory beside the source file or use the CLI with "
+                    "--period-ns."
+                )
+            else:
+                try:
+                    samples = sampleexec.retarget_samples(captured, sample_plan)
+                    keymaps = sampleexec.keymaps_for_plan(image, sample_plan)
+                except Exception as exc:
+                    warnings.append(f"sample inputs unavailable: {exc}")
+                else:
+                    self._pending_sample_inputs = (samples, keymaps)
+                    warnings.append(
+                        f"samples and keymaps will be sent before the "
+                        f"records ({len(samples)} sample(s))"
+                    )
+        else:
+            warnings.append("no user-RAM voices in this plan need samples")
+
+        self._pending_sample_plan = sample_plan
+        self._pending_sample_image = image
+        self._pending_sample_warnings = warnings
+        return plan
 
     def _choose_import_target_bank(self) -> None:
         records = self._import_records()
@@ -5028,6 +5189,7 @@ class Tg500edApp(App):
     def _single_plan_worker(self, result: list[tuple[Any, int]]) -> None:
         try:
             plan = self._build_single_plan(result)
+            plan = self._prepare_sample_phase(plan)
         except Exception as exc:
             self.call_from_thread(self._g01_plan_failed, str(exc))
             return
@@ -5274,6 +5436,7 @@ class Tg500edApp(App):
     def _g01_plan_worker(self, bank_key: str, slot: int) -> None:
         try:
             plan = self._build_g01_plan(bank_key, slot)
+            plan = self._prepare_sample_phase(plan)
         except Exception as exc:
             self.call_from_thread(self._g01_plan_failed, str(exc))
             return
@@ -5386,7 +5549,12 @@ class Tg500edApp(App):
             return
         from tg500ed.screens.import_plan import ImportPlanScreen
 
-        sample_plan, image, sample_warnings = self._sample_plan_for_import()
+        if self._pending_sample_prepared:
+            sample_plan = self._pending_sample_plan
+            image = self._pending_sample_image
+            sample_warnings = list(self._pending_sample_warnings)
+        else:
+            sample_plan, image, sample_warnings = self._sample_plan_for_import()
         self.push_screen(
             ImportPlanScreen(
                 plan,
@@ -5512,7 +5680,57 @@ class Tg500edApp(App):
         except Exception:
             pass
 
-    def _import_plan_write(self, plan: Any, *, progress: Any = None) -> bool:  # noqa: PLR0911
+    def _run_sample_phase(self, device: Any, progress: Any) -> bool:
+        """Send and verify the prepared sample/keymap phase before records."""
+        sample_plan = self._pending_sample_plan
+        needs_samples = sample_plan is not None and (
+            bool(getattr(sample_plan, "samples", ()))
+            or bool(getattr(sample_plan, "keymaps", ()))
+        )
+        if not needs_samples:
+            return True
+        inputs = self._pending_sample_inputs
+        if inputs is None:
+            reason = next(
+                (
+                    warning
+                    for warning in self._pending_sample_warnings
+                    if "unavailable" in warning or "missing" in warning
+                ),
+                "sample inputs are unavailable",
+            )
+            self._set_status(f"import refused: {reason}", refused=True)
+            self._import_progress_status(progress, reason)
+            return False
+        samples, keymaps = inputs
+        text = f"sending {len(samples)} sample(s) and keymaps ..."
+        self._import_progress_status(progress, text)
+        self._set_status(f"import: {text}")
+        try:
+            adapter = sampleexec.BridgeSampleExecutor(device, timeout=3.0, gap=0.05)
+            sample_result = sampleexec.execute_sample_import(
+                sample_plan,
+                device=adapter,
+                backup_dir=new_safety_dir("pre-import-samples-"),
+                samples=samples,
+                keymaps=keymaps,
+                panel_assignment_confirmed=False,
+            )
+        except Exception as exc:
+            reason = self._write_failure(exc)
+            self._set_status(f"import: sample phase failed: {reason}", refused=True)
+            self._import_progress_status(progress, f"sample failed: {reason}")
+            return False
+        if sample_result.failed:
+            reason = sample_result.summary
+            self._set_status(f"import: sample phase failed: {reason}", refused=True)
+            self._import_progress_status(progress, f"sample failed: {reason}")
+            return False
+        self._pending_sample_done = True
+        self._import_progress_status(progress, "samples verified; writing records ...")
+        return True
+
+    def _import_plan_write(self, plan: Any, *, progress: Any = None) -> bool:  # noqa: C901, PLR0911
         """Write one resolved plan through the shared gate and session."""
         device = self.device
         demo = self.demo or not self.port
@@ -5538,6 +5756,10 @@ class Tg500edApp(App):
         safety = self._fresh_safety(device, gate, "pre-import-", "import")
         if safety is None:
             self._import_progress_status(progress, "safety backup failed")
+            return False
+        if not self._pending_sample_done and not self._run_sample_phase(
+            device, progress
+        ):
             return False
         session = self._shared_session(device, gate)
         self._import_progress_status(progress, "writing records ...")

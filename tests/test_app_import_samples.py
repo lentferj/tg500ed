@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from textual.widgets import DataTable, Static
 
-from tg500 import dumps, wvall
+from tg500 import dumps, importplan, sampleexec, sampleplan, sds, wvall
 from tg500ed.app import Tg500edApp
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.import_plan import ImportPlanScreen
@@ -131,7 +132,7 @@ async def test_sample_plan_for_import_plans_a_user_ram_voice(tmp_path: Path) -> 
     assert plan.samples[0].waveform_number == 1
     assert image is not None
     assert [wave.index for wave in image.waveforms] == [0, 1]
-    assert any("review-only" in warning for warning in warnings)
+    assert any("samples and keymaps will be sent" in warning for warning in warnings)
 
 
 @pytest.mark.asyncio
@@ -189,7 +190,7 @@ async def test_confirm_import_plan_passes_the_sample_phase(
     app._sample_plan_for_import = lambda: (  # type: ignore[method-assign]
         sample_plan,
         image,
-        ["review-only"],
+        ["sample phase prepared"],
     )
     plan = SimpleNamespace(
         steps=[
@@ -238,7 +239,7 @@ async def test_sample_phase_warning_and_escape_reopen_the_same_map(
     app._sample_plan_for_import = lambda: (  # type: ignore[method-assign]
         sample_plan,
         None,
-        ["review-only"],
+        ["sample phase prepared"],
     )
     record_plan = SimpleNamespace(
         steps=[
@@ -261,7 +262,7 @@ async def test_sample_phase_warning_and_escape_reopen_the_same_map(
         screen = app.screen
         assert isinstance(screen, ImportPlanScreen)
         notes = str(screen.query_one("#import-plan-notes", Static).render())
-        assert "sample: review-only" in notes
+        assert "sample: sample phase prepared" in notes
         table = screen.query_one("#import-plan-samples", DataTable)
         assert table.row_count >= 1
 
@@ -322,3 +323,123 @@ async def test_sample_phase_rows_are_not_written_on_cancel(tmp_path: Path) -> No
         assert not any(
             isinstance(pushed, ImportProgressScreen) for pushed in app.screen_stack
         )
+
+
+def _resolved_voice_plan() -> Any:
+    record = _voice_record()
+    return importplan.ImportPlan(
+        steps=(
+            importplan.Step(
+                kind=dumps.VOICE,
+                target=importplan.Target("int1-voices", 3),
+                data=record.raw,
+                source_bank="voice1",
+                source_number=1,
+                source_name="Alpha",
+                root=True,
+            ),
+        ),
+        warnings=(),
+        skipped=(),
+    )
+
+
+def _write_sds(directory: Path, number: int) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    header = sds.SampleHeader(
+        channel=0,
+        number=number,
+        bits=16,
+        period_ns=45351,
+        frames=4,
+        loop_start=1,
+        loop_end=3,
+        loop_type=sds.LOOP_FORWARD,
+    )
+    sample = sds.SdsSample(header=header, words=(1, 2, 3, 4))
+    (directory / f"sample{number:02d}.syx").write_bytes(sds.build_file(sample))
+
+
+@pytest.mark.asyncio
+async def test_prepare_sample_phase_uses_sibling_sds_and_remaps(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "set.G01"
+    path.write_bytes(_image())
+    _write_sds(tmp_path / "Samples", 3)
+    app = _app(tmp_path)
+    app._import_source = SimpleNamespace(
+        path=str(path), container="g01", records=(_voice_record(),), device=None
+    )
+    app._import_records = lambda: [_voice_record()]  # type: ignore[method-assign]
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        plan = app._prepare_sample_phase(_resolved_voice_plan())
+
+    assert app._pending_sample_plan is not None
+    assert [entry.source_number for entry in app._pending_sample_plan.samples] == [3]
+    assert app._pending_sample_inputs is not None
+    samples, keymaps = app._pending_sample_inputs
+    assert samples[3].header.number == 0
+    assert len(keymaps[3]) == wvall.KEYMAP_PAYLOAD_LENGTH
+    wave = sampleplan.parse_voice_wave(plan.steps[0].data)
+    assert (wave.bank, wave.number) == (3, 1)
+
+
+@pytest.mark.asyncio
+async def test_prepare_sample_phase_without_sds_blocks_the_write(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "set.G01"
+    path.write_bytes(_image())
+    app = _app(tmp_path)
+    app._import_source = SimpleNamespace(
+        path=str(path), container="g01", records=(_voice_record(),), device=None
+    )
+    app._import_records = lambda: [_voice_record()]  # type: ignore[method-assign]
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._prepare_sample_phase(_resolved_voice_plan())
+        assert app._pending_sample_inputs is None
+        ok = app._run_sample_phase(SimpleNamespace(), None)
+
+    assert ok is False
+    assert any(
+        "SDS samples are missing" in warning for warning in app._pending_sample_warnings
+    )
+
+
+@pytest.mark.asyncio
+async def test_run_sample_phase_marks_the_phase_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _app(tmp_path)
+    app._pending_sample_plan = SimpleNamespace(
+        samples=[SimpleNamespace(source_number=3, target_slot=0, waveform_number=1)],
+        keymaps=[SimpleNamespace(source_number=3, target_slot=0, waveform_number=1)],
+        policy="append",
+    )
+    app._pending_sample_inputs = ({3: object()}, {3: b"x"})
+    calls: list[Any] = []
+
+    class _Adapter:
+        def __init__(self, device: Any, *, timeout: float, gap: float) -> None:
+            del device, timeout, gap
+
+    def fake_execute(plan: Any, **kwargs: Any) -> Any:
+        calls.append((plan, kwargs))
+        return SimpleNamespace(failed=False, summary="ok")
+
+    monkeypatch.setattr(sampleexec, "BridgeSampleExecutor", _Adapter)
+    monkeypatch.setattr(sampleexec, "execute_sample_import", fake_execute)
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        ok = app._run_sample_phase(SimpleNamespace(), None)
+
+    assert ok is True
+    assert app._pending_sample_done is True
+    assert len(calls) == 1
+    assert set(calls[0][1]["samples"]) == {3}

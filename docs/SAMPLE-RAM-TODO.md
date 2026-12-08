@@ -181,7 +181,8 @@ Supplied archives (filenames; kept outside this repository):
   (`docs/SAMPLE-IMPORT-HARDWARE.md`).
 - UI: the import preview shows sample/keymap rows plus a red panel-assignment
   row; the `W` window builds a manifest from a loaded `.G01`/`SY85WVALL` and
-  shows free sample slots. Both are read-only; `ctrl+s` writes records only.
+  shows free sample slots. The import plan sends the prepared samples and
+  keymaps, verifies them, then writes the records.
 - Tests: `tests/test_wvall.py`, `test_sampleconvert.py`,
   `test_sampleconvert_corpus.py`, `test_sampleplan.py`, `test_sampleexec.py`,
   `test_import_plan_samples.py`, `test_sample_ram_manifest.py`,
@@ -309,7 +310,8 @@ banks.
 7. **Library/set integration**
    - Import a sample set (SDS folder + metadata), show it in the library, and
      batch-send as one operation with a progress line and cancel.
-   - not implemented; the import-preview sample phase is review-only.
+   - partially done: the TUI import plan sends the sample/keymap phase from
+     a sibling `Samples/` directory; a full library-managed sample set is not.
 8. **Firmware / undocumented bulk**
    - done: IC101 is the H8/532 mask-ROM boot image; the TG500 OS is the
      socketed IC114 27C040, which is not in the public archive.

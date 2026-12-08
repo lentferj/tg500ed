@@ -31,6 +31,21 @@ exercised on the unit; only the panel assignment/name steps remain manual.**
   - the sample plan is derived from the *resolved* record steps, so a
     performance pulls in exactly its dependency voices.
 
+### TUI
+
+The import plan screen no longer says "review-only".  The planning worker now:
+
+- derives the sample plan from the resolved record steps;
+- reads the target sample inventory so target slots start after occupied ones;
+- loads `Samples/sampleNN.syx` beside the source file;
+- applies wave remaps to the record plan;
+- shows the sample/keymap rows and why the phase is unavailable, if it is.
+
+On `ctrl+s` the write worker sends and verifies the samples/keymaps through
+`BridgeSampleExecutor`, then writes the records through the existing gated
+`WriteSession`.  A failed sample phase aborts before any record is written.
+The sample phase is not repeated if only the record phase is retried.
+
 ### CLI
 
 ```text
@@ -75,7 +90,7 @@ tg500cli sample-import IMAGE --records FILE --to BANK
 - `tests/test_panelseq.py`: the proven assignment sequence, dry-run output and
   remote-switch frames.
 
-Gate: **1857 passed, 35 skipped**, `make check` green.
+Gate: **1860 passed, 35 skipped**, `make check` green.
 
 ## Real-unit results
 

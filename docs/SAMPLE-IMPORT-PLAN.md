@@ -1,7 +1,7 @@
 # Sample-RAM imports: analysis and plan
 
 Status: the analysis is **implemented in the library, a real-unit executor,
-the CLI and a review-only UI** as of 2026-12-08 on branch `sample-import`
+the CLI and the TUI import plan** as of 2026-12-08 on branch `sample-import`
 (`tg500.wvall`, `tg500.sampleconvert`, `tg500.sampleplan`,
 `tg500.sampleexec`). `tg500cli sample-import` ran end to end on the unit and
 panel assignment remains manual.
@@ -69,8 +69,8 @@ panel assignment remains manual.
   `retarget_samples` build and renumber the executor's inputs.
 - UI: the import preview shows sample/keymap rows and a red "panel
   assignment required" row; the `W` Wave RAM window builds a source manifest
-  and shows the free sample slots. The sample phase is review-only, and
-  `ctrl+s` writes records only.
+  and shows the free sample slots. The import plan now sends the prepared
+  samples/keymaps before the records; `ctrl+s` runs both phases.
 - `docs/SAMPLE-IMPORT-EXECUTOR.md` maps the executor phases onto real CLI
   commands and records the real-unit result.
 
@@ -191,7 +191,8 @@ assignment of a new waveform is still a manual step.
 
 ## Implementation status by phase
 
-A-D exist as library code with unit tests; E exists as a review-only UI;
+A-D exist as library code with unit tests; E sends the sample phase from the
+import plan;
 F has unit tests plus a real-unit `sample-import` run. The CLI writes the
 sample/keymap phases as one transaction, but the sample phase is still not
 wired into the record write.
@@ -265,7 +266,8 @@ and names are outside it. The exact real-unit command mapping is in
 ### Phase E — UI
 
 Status: **Partial** — sample rows, the panel warning and the free-slot
-display are review-only; no sample or keymap writes come from the UI.
+display are part of the write path: the import plan sends the prepared
+samples and keymaps before it writes the records.
 
 - Extend the import plan with a sample section: sample number, rate/frames,
   keymap, target slot, waveform name/number, and a red “panel assignment
