@@ -571,7 +571,7 @@ class SampleRamScreen(ModalScreen[None]):
         dumpable = sum(1 for row in rows if row.frames)
         seconds = sum(row.seconds or 0.0 for row in rows)
         occupied = occupied_sample_numbers(rows)
-        used_kb = sum(max(0, row.frames) * 2 for row in rows) / 1024
+        used_kb = sum(max(0, row.frames or 0) * 2 for row in rows) / 1024
         protect = (
             "unknown"
             if self._bulk_protect is None
