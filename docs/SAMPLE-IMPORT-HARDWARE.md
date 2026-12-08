@@ -99,6 +99,22 @@ are not required for recovery.
   and voices 056/061 were initialised back to `Init Vce`. Sample 053 remains
   appended (no per-sample delete).
 
+### 7. Clean-state re-import after the waveform-order fix — passed
+
+- Wave Initialize cleared every SDS sample and every `0040SA` keymap (all 64
+  slots empty).  `Int1 voices` were already all `Init Vce`.
+- Re-imported Ambient/Techno source voices `voice1` 000, 002 and 004 to
+  `int1-voices` 000, 001 and 002.
+- Read-back:
+  - voice 000 `WormMelo`: byte-identical to source with wave `3/0`;
+  - voice 001 `RoundPad`: byte-identical; preset wave `0/94`, no samples;
+  - voice 002 `BlueWave`: byte-identical to source with wave `3/1`.
+- Target samples 000–003 dump back exactly as source samples 030, 027, 028
+  and 029, with matching keymaps (org/range/pitch/loop/volume 63).
+- Target waveform order for the panel: W0 = sample 000 (`MelloOrc`), W1 =
+  samples 001–003 (`Synth 10`).
+- `backups/wave_state.json` advanced to `next_waveform: 2`.
+
 ## Not tested here
 
 - Waveform names are panel-only; `0040WV` is ignored and the target waveform
