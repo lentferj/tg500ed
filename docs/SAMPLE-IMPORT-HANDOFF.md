@@ -18,7 +18,8 @@ exercised on the unit; only the panel assignment/name steps remain manual.**
   - post-batch sample dump-back and keymap dump-back verification;
   - `NO-BACKUP.txt` marker unless a future adapter implements a real backup.
 - Executor input helpers:
-  - `keymaps_for_plan` builds `0040SA` payloads from the WVALL key ranges;
+  - `keymaps_for_plan` builds `0040SA` payloads from the WVALL key ranges at
+    full volume (wire attenuation 0);
   - `retarget_samples` renumbers captured SDS headers to the planned target
     slots, which is required because the TG500 appends to the next free slot;
   - `samples_from_image` converts embedded WVALL PCM when no SDS directory is

@@ -3292,8 +3292,8 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp.add_argument(
         "--volume",
         type=int,
-        default=wvall.DEFAULT_VOLUME,
-        help="keymap wire attenuation 0..127 (0 = panel volume 127)",
+        default=0,
+        help="keymap wire attenuation 0..127 (0 = full volume; default 0)",
     )
     sp.add_argument(
         "--backup",
@@ -3424,8 +3424,8 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp.add_argument(
         "--volume",
         type=int,
-        default=wvall.DEFAULT_VOLUME,
-        help="wire attenuation 0..127 (0 = panel volume 127, 127 = silence)",
+        default=0,
+        help="wire attenuation 0..127 (0 = full volume, 127 = silence)",
     )
     sp.add_argument("--no-verify", action="store_true")
     sp.add_argument("--timeout", type=float, default=2.0)

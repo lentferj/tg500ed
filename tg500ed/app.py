@@ -4954,17 +4954,9 @@ class Tg500edApp(App):
                 if first_wave == 0
                 else f"W{start_wave:02d} Assign"
             )
-            source_label = str(getattr(self._import_source, "path", "") or "")
-            selections = " ".join(f"--waveform {number}" for number in ordered_waves)
-            command = (
-                f"tg500cli panel-assign {source_label} "
-                f"--waveform-offset {self._waveform_base} {selections}"
-                if source_label
-                else "tg500cli panel-assign"
-            )
             warnings.append(
-                f"panel targets W{first_wave:02d}-W{last_wave:02d}; run "
-                f"{command} starting on {start_text}"
+                f"panel targets W{first_wave:02d}-W{last_wave:02d}; after the "
+                f"import choose Assign waveforms (A) starting on {start_text}"
             )
         try:
             unresolved = importplan.unresolved_voice_waves(plan, remaps)

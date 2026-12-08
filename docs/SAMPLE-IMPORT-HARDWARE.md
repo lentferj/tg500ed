@@ -110,7 +110,8 @@ are not required for recovery.
   - voice 001 `RoundPad`: byte-identical; preset wave `0/94`, no samples;
   - voice 002 `BlueWave`: byte-identical to source with wave `3/1`.
 - Target samples 000–003 dump back exactly as source samples 030, 027, 028
-  and 029, with matching keymaps (org/range/pitch/loop/volume 63).
+  and 029, with matching keymaps (org/range/pitch/loop; the initial import
+  used volume 63, later normalised to wire attenuation 0 = full volume).
 - Target waveform order for the panel: W0 = sample 000 (`MelloOrc`), W1 =
   samples 001–003 (`Synth 10`).
 - `backups/wave_state.json` advanced to `next_waveform: 2`.

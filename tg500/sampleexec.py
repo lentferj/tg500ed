@@ -275,7 +275,7 @@ def keymaps_for_plan(
     image: wvall.WaveImage,
     plan: sampleplan.SamplePlan,
     *,
-    volume: int = wvall.DEFAULT_VOLUME,
+    volume: int = 0,
     loop_mode: int = wvall.LOOP_FORWARD,
 ) -> dict[int, bytes]:
     """Build the ``0040SA`` keymap payloads a plan's keymap steps need.

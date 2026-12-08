@@ -655,6 +655,7 @@ def test_keymaps_for_plan_uses_the_source_key_range() -> None:
     assert decoded.original_key == 60
     assert decoded.low_code == wvall.key_code(1)
     assert decoded.high_code == wvall.key_code(90)
+    assert decoded.volume == 0
 
 
 def test_retarget_samples_renumbers_the_dump_header() -> None:
