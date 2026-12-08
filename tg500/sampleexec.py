@@ -381,12 +381,14 @@ class BridgeSampleExecutor:
         keymap_settle: float = 0.2,
         take_backup: bool = False,
         sample_verify: str = "full",
+        cancel: Callable[[], bool] | None = None,
     ) -> None:
         self._bridge = bridge
         self._client = sds.SdsClient(bridge.transport, channel=channel, timeout=timeout)
         self._gap = float(gap)
         self._keymap_settle = float(keymap_settle)
         self._take_backup = bool(take_backup)
+        self._cancel = cancel
         if sample_verify not in ("full", "headers", "off"):
             raise SampleExecError(f"unknown sample verification mode {sample_verify!r}")
         self._sample_verify = sample_verify
@@ -394,6 +396,11 @@ class BridgeSampleExecutor:
             bridge.timeout = float(timeout)
         except Exception:
             pass
+
+    def _check_cancel(self) -> None:
+        """Raise when the caller's cancel callback asks to stop between steps."""
+        if self._cancel is not None and self._cancel():
+            raise SampleExecError("sample phase cancelled")
 
     def backup_samples(self, destination: Path) -> None:
         path = Path(destination)
@@ -409,9 +416,11 @@ class BridgeSampleExecutor:
         )
 
     def send_sample(self, sample: sds.SdsSample) -> None:
+        self._check_cancel()
         self._client.upload_open_loop(sample, gap=self._gap)
 
     def send_keymap(self, number: int, payload: bytes) -> None:
+        self._check_cancel()
         frame = messages.bulk_dump(
             self._bridge.device_number, "0040SA", 0, number, payload
         )
@@ -423,9 +432,11 @@ class BridgeSampleExecutor:
 
     def verify_samples(self, samples: Sequence[sds.SdsSample]) -> Sequence[str]:
         if self._sample_verify == "off":
+            self._check_cancel()
             return []
         failures: list[str] = []
         for sample in samples:
+            self._check_cancel()
             number = sample.header.number
             try:
                 header = self._client.probe(number)

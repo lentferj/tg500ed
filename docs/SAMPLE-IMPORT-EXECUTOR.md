@@ -69,6 +69,7 @@ Post-batch verification:
   keymap fields.
 - `sample-bank-send` already dumps each sample back and compares headers and
   data; treat "not dumpable" as a failure for a planned slot.
+- sample-verify full (dump PCM + header), headers (probe header/frames/rate/loop only), off (skip sample probe; keymaps still dump-back checked).
 
 Compare header fields and frames, not just slot numbers: a wrong slot in the
 append order still answers on a probe.
@@ -136,5 +137,10 @@ The real adapter does **not**:
 - write voices or performances.
 
 `sample-import` writes wave RAM only when both `--allow-write` and `--yes`
-are passed; `--plan` never opens the unit. No command here runs Wave
-Initialize or writes a record.
+are passed; `--plan` never opens the unit. `sample-import --records` writes
+the resolved voices/performances after sample/keymap verification passes.
+No command here runs Wave Initialize or writes a record directly.
+
+`--wave-disk2 FILE` appends the Disk2 PCM at `0x400` for 1 MB two-disk sets
+(Ambient/Techno style). Keymap volume defaults to 0 (full volume, wire
+attenuation 0).

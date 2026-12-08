@@ -770,3 +770,87 @@ def test_bridge_executor_refuses_a_pretend_backup(tmp_path: Path) -> None:
     adapter = sampleexec.BridgeSampleExecutor(bridge, take_backup=True)
     with pytest.raises(sampleexec.SampleExecError):
         adapter.backup_samples(tmp_path / "backup")
+
+
+class _CancelAfter:
+    """A cancel callback that turns true after a number of checks."""
+
+    def __init__(self, allowed: int) -> None:
+        self._allowed = allowed
+        self.checks = 0
+
+    def __call__(self) -> bool:
+        self.checks += 1
+        return self.checks > self._allowed
+
+
+def test_bridge_executor_cancels_before_a_sample_send() -> None:
+    bridge = _KeymapBridge(_keymap_payload())
+    cancel = _CancelAfter(allowed=0)
+    adapter = sampleexec.BridgeSampleExecutor(bridge, cancel=cancel)
+
+    with pytest.raises(sampleexec.SampleExecError, match="cancelled"):
+        adapter.send_sample(_sample(50))
+
+    assert cancel.checks == 1
+    assert bridge.transport.sent == []
+
+
+def test_bridge_executor_cancels_between_keymap_sends() -> None:
+    payload = _keymap_payload()
+    bridge = _KeymapBridge(payload)
+    cancel = _CancelAfter(allowed=1)
+    adapter = sampleexec.BridgeSampleExecutor(bridge, keymap_settle=0, cancel=cancel)
+
+    adapter.send_keymap(50, payload)
+    with pytest.raises(sampleexec.SampleExecError, match="cancelled"):
+        adapter.send_keymap(50, payload)
+
+    assert cancel.checks == 2
+    assert len(bridge.sent) == 1
+
+
+def test_bridge_executor_cancels_during_verification() -> None:
+    adapter = sampleexec.BridgeSampleExecutor(
+        _KeymapBridge(_keymap_payload()), cancel=_CancelAfter(allowed=1)
+    )
+    expected = _sample(50)
+    probed: list[int] = []
+
+    def probe(number: int) -> Any:
+        probed.append(number)
+        return expected.header
+
+    adapter._client = SimpleNamespace(  # type: ignore[assignment]
+        probe=probe,
+        download=lambda *args, **kwargs: pytest.fail("downloaded sample data"),
+    )
+    adapter._sample_verify = "headers"
+
+    with pytest.raises(sampleexec.SampleExecError, match="cancelled"):
+        adapter.verify_samples([expected, expected])
+
+    assert probed == [50]
+
+
+def test_bridge_executor_cancels_before_off_verification() -> None:
+    adapter = sampleexec.BridgeSampleExecutor(
+        _KeymapBridge(_keymap_payload()),
+        sample_verify="off",
+        cancel=_CancelAfter(allowed=0),
+    )
+
+    with pytest.raises(sampleexec.SampleExecError, match="cancelled"):
+        adapter.verify_samples([_sample(50)])
+
+
+def test_bridge_executor_false_cancel_keeps_working() -> None:
+    payload = _keymap_payload()
+    bridge = _KeymapBridge(payload)
+    cancel = _CancelAfter(allowed=1)
+    adapter = sampleexec.BridgeSampleExecutor(bridge, keymap_settle=0, cancel=cancel)
+
+    adapter.send_keymap(50, payload)
+
+    assert cancel.checks == 1
+    assert len(bridge.sent) == 1

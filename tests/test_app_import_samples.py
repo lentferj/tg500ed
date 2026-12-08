@@ -432,8 +432,10 @@ async def test_run_sample_phase_marks_the_phase_done(
             timeout: float,
             gap: float,
             sample_verify: str = "full",
+            cancel: Any = None,
+            **kwargs: Any,
         ) -> None:
-            del device, timeout, gap, sample_verify
+            del device, timeout, gap, sample_verify, cancel, kwargs
 
     def fake_execute(plan: Any, **kwargs: Any) -> Any:
         calls.append((plan, kwargs))

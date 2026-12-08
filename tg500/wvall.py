@@ -57,6 +57,7 @@ __all__ = [
     "SAMPLE_FLAG_OFFSET",
     "SAMPLE_RECORD_LENGTH",
     "SAMPLE_TABLE_OFFSET",
+    "WAVE_DISK_PCM_OFFSET",
     "WAVE_NAME_LENGTH",
     "WAVE_NAME_OFFSET",
     "WAVE_TABLE_BIAS",
@@ -107,6 +108,10 @@ _RATE_IDENTITY_OFFSET = 1
 
 #: PCM data starts this many bytes after the ``SY85WVALL`` signature.
 PCM_OFFSET = 0x2000
+
+#: PCM start on a wave-only Disk2, whose header is compact instead of the
+#: directory-sized normal image.
+WAVE_DISK_PCM_OFFSET = 0x400
 
 #: Runtime address of ``SAMPLE_TABLE_OFFSET`` in the SY85 wave memory.
 WAVE_TABLE_BIAS = 0xA904
@@ -177,8 +182,9 @@ class Sample:
 
         Samples 32 and later use a different address layout in the same
         directory; their original key and waveform grouping are still valid,
-        but the loop fields are not meaningful here.  The 16-bit sample base
-        must be even, which cleanly separates the two layouts.
+        but the loop fields are not meaningful here.  This only checks that
+        the decoded fields are in range: a non-negative base, 1..0x80000
+        frames, and 0 <= loop_start <= loop_end <= frames.
         """
         return (
             self.base >= 0
@@ -538,24 +544,49 @@ def parse(data: bytes, offset: int | None = None) -> WaveImage:
     )
 
 
+def _pcm_like(data: bytes, start: int, end: int) -> bool:
+    """Whether ``data[start:end]`` looks like 16-bit PCM rather than padding.
+
+    An empty wave image is zero-filled and an erased one repeats a single
+    value, while real PCM has many non-zero words with a wide spread of
+    values.  Require both a minimum density and a minimum variety, so a
+    merely non-zero header or fill pattern does not pass.
+    """
+    window = data[start:end]
+    if len(window) != end - start:
+        return False
+    words = [
+        int.from_bytes(window[i : i + 2], "big") for i in range(0, len(window) - 1, 2)
+    ]
+    non_zero = [word for word in words if word]
+    return len(non_zero) * 8 >= len(words) and len(set(non_zero)) >= 16
+
+
 def is_wave_only_disk(data: bytes) -> bool:
     """Whether ``data`` is a wave-data disk with no waveform directory.
 
     The second disk of a 1 MB two-disk set (e.g. ProPiano Disk2) carries only
-    PCM after a short header: its flags and waveform table are all zero.
+    PCM after a compact ``0x400``-byte header: its flags and waveform table
+    are all zero and the space up to the normal ``PCM_OFFSET`` is PCM, not
+    zero padding.  That PCM requirement separates it from an ordinary empty
+    WVALL image, which has the same empty directory but is zero-filled.
     """
     if not any(data.startswith(sig, 0) for sig in WVALL_SIGNATURES):
         return False
-    if len(data) < SAMPLE_TABLE_OFFSET:
+    if len(data) < PCM_OFFSET:
         return False
     flags = data[SAMPLE_FLAG_OFFSET : SAMPLE_FLAG_OFFSET + SAMPLE_FLAG_COUNT]
     table = data[WAVE_TABLE_OFFSET : WAVE_TABLE_OFFSET + WAVE_COUNT * 2]
-    return not any(flags) and not any(table)
+    return (
+        not any(flags)
+        and not any(table)
+        and _pcm_like(data, WAVE_DISK_PCM_OFFSET, PCM_OFFSET)
+    )
 
 
 def wave_disk_pcm_offset(data: bytes) -> int:
     """The PCM start of a wave-only disk, or the normal WVALL PCM offset."""
-    return 0x400 if is_wave_only_disk(data) else PCM_OFFSET
+    return WAVE_DISK_PCM_OFFSET if is_wave_only_disk(data) else PCM_OFFSET
 
 
 def combine_disks(primary: bytes, secondary: bytes) -> tuple[bytes, WaveImage]:
@@ -566,10 +597,19 @@ def combine_disks(primary: bytes, secondary: bytes) -> tuple[bytes, WaveImage]:
     PCM continues immediately after Disk1's PCM.  The returned buffer starts
     at the primary's WVALL signature, so its PCM is at the normal
     ``PCM_OFFSET`` and sample bases address the concatenated stream.
+
+    This assumes the primary's WVALL image runs exactly to the end of the
+    file: trailing padding or container bytes are taken as PCM and shift
+    Disk2's data, corrupting every sample that crosses the boundary.  The
+    image has no length field to verify that, so the only check made here is
+    that the primary has PCM after its directory.  Disk1 must be passed whole
+    and untrimmed.
     """
     image = parse(primary)
     if not image.waveforms:
         raise WvallError("the primary disk has no waveform directory")
+    if len(primary) - image.offset < PCM_OFFSET:
+        raise WvallError("the primary disk has no PCM after its waveform directory")
     if not is_wave_only_disk(secondary):
         raise WvallError("the secondary disk is not a wave-only SY85WVALL file")
     start = wave_disk_pcm_offset(secondary)

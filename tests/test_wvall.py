@@ -90,6 +90,19 @@ def _pcm_image(words: tuple[int, ...], *, base: int = 0) -> bytes:
     return head + body
 
 
+def _pcm_data(length: int) -> bytes:
+    """Deterministic audio-like 16-bit PCM with no long zero runs."""
+    words = [((index * 337) % 24000) - 12000 for index in range(length // 2)]
+    return b"".join(word.to_bytes(2, "big", signed=True) for word in words)
+
+
+def _wave_only_disk(length: int = wvall.PCM_OFFSET) -> bytes:
+    data = bytearray(length)
+    data[:9] = b"SY85WVALL"
+    data[wvall.WAVE_DISK_PCM_OFFSET :] = _pcm_data(length - wvall.WAVE_DISK_PCM_OFFSET)
+    return bytes(data)
+
+
 def test_note_names() -> None:
     assert wvall.note_name(0) == "C-2"
     assert wvall.note_name(1) == "C#-2"
@@ -359,13 +372,36 @@ def test_combine_disks_reads_pcm_across_the_disk_boundary() -> None:
     primary += b"".join(
         word.to_bytes(2, "big", signed=True) for word in (0,) * 0x100 + (11, 12)
     )
-    secondary = bytearray(0x400)
-    secondary[:9] = b"SY85WVALL"
+    # Disk2's PCM begins at 0x400 with the words that continue Disk1's
+    # stream; the rest of its compact-header window is ordinary PCM.
+    secondary = bytearray(_wave_only_disk())
     pair = b"".join(word.to_bytes(2, "big", signed=True) for word in (13, 14))
-    secondary += pair
+    secondary[wvall.WAVE_DISK_PCM_OFFSET : wvall.WAVE_DISK_PCM_OFFSET + 4] = pair
 
     combined, image = wvall.combine_disks(bytes(primary), bytes(secondary))
 
     sample = image.waveforms[0].samples[0]
     assert (sample.index, sample.base, sample.frames) == (20, base, 4)
     assert wvall.pcm_words(combined, sample, offset=image.offset) == (11, 12, 13, 14)
+
+
+def test_combine_disks_requires_pcm_on_the_primary_disk() -> None:
+    with pytest.raises(wvall.WvallError, match="no PCM"):
+        wvall.combine_disks(_image()[:0x1000], _wave_only_disk())
+
+
+def test_empty_image_is_not_a_wave_only_disk() -> None:
+    empty = bytearray(wvall.PCM_OFFSET)
+    empty[:9] = b"SY85WVALL"
+    assert not wvall.is_wave_only_disk(bytes(empty))
+    assert wvall.wave_disk_pcm_offset(bytes(empty)) == wvall.PCM_OFFSET
+    # Too short to even hold the compact-header PCM window.
+    assert not wvall.is_wave_only_disk(bytes(empty[:0x1000]))
+
+
+@pytest.mark.parametrize("signature", wvall.WVALL_SIGNATURES)
+def test_wave_only_disk_accepts_pcm_after_compact_header(signature: bytes) -> None:
+    disk = bytearray(_wave_only_disk())
+    disk[: len(signature)] = signature
+    assert wvall.is_wave_only_disk(bytes(disk))
+    assert wvall.wave_disk_pcm_offset(bytes(disk)) == wvall.WAVE_DISK_PCM_OFFSET

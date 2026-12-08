@@ -111,7 +111,7 @@ now pull their referenced voices from the library by provenance and rewrite
 the pointers; the flat `i` send does not rewrite them and warns instead. See
 `docs/IMPORT-DEPENDENCIES.md` for the rules and remaining limits.
 
-The sample phase is review-only. `W` stays read-only: it reads `0040SA`
+Samples and keymaps are sent before records. `v` cycles sample verification (full/headers/off). `(s)` marks user-RAM voices. `W` stays read-only: it reads `0040SA`
 keymaps and SDS headers, shows the `SY85WVALL` worksheet, builds a source
 manifest from the `.G01`/`SY85WVALL` chosen with `o`, and lists the free
 sample slots. It writes nothing. The import preview (`I` → plan) shows a

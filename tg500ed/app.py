@@ -753,6 +753,11 @@ class Tg500edApp(App):
         #: order the chooser showed.
         self._library_source_rows: dict[str, list[Any]] = {}
         self._library_source_kinds: list[str] = []
+        #: True if a sample phase partially wrote samples but then failed or
+        #: was cancelled. Prevents retrying and appending duplicate samples.
+        self._pending_sample_partial: bool = False
+        #: Warnings from loading SDS samples (unparsable files, duplicates).
+        self._sds_warnings: list[str] = []
         if getattr(self, "_persist_ui", False):
             try:
                 config.repair_config(self._config_path)
@@ -790,7 +795,7 @@ class Tg500edApp(App):
 
     def on_mount(self) -> None:
         self._ui_thread = threading.get_ident()
-        self.set_timer(1.0, self._sample_memory_scan)
+        self.set_timer(5.0, self._sample_memory_scan)
         bank_table = self.query_one("#bank-table", DataTable)
         bank_table.add_column("Bank")
         slot_table = self.query_one("#slot-table", DataTable)
@@ -914,21 +919,25 @@ class Tg500edApp(App):
         )
         if used <= 0:
             return ""
-        total = 1024 * 1024
+        total = sampleexec.SAMPLE_RAM_BYTES
         kb = (used + 1023) // 1024
+        total_kb = total // 1024
         percent = round(used * 100 / total)
-        return f"Sample RAM {kb}/1024 KB ({percent}%)"
+        return f"Sample RAM {kb}/{total_kb} KB ({percent}%)"
 
     def _set_sample_memory_text(self, text: str) -> None:
         self._sample_memory_text = str(text)
         self._render_status()
 
     @work(thread=True)
-    def _sample_memory_scan(self) -> None:
+    def _sample_memory_scan(self, force: bool = False) -> None:
         """Read the sample inventory once and show used/total wave RAM."""
         if self.demo or self.profile != "tg500" or self.device is None:
             return
         if self._import_running:
+            return
+        gate = self.gate
+        if not force and gate is not None and getattr(gate, "armed", False):
             return
         try:
             slots = sampleplan.inventory(self.device, timeout=0.45)
@@ -4814,10 +4823,13 @@ class Tg500edApp(App):
         try:
             data = json.loads(self._wave_state_path().read_text(encoding="utf-8"))
             value = int(data.get("next_waveform", 0))
-            self._pending_panel_base = min(max(int(data.get("panel_base", 0)), 0), 63)
+            base = int(data.get("panel_base", 0))
+            self._pending_panel_base = min(max(base, 0), 63)
             waves = data.get("panel_waves", ())
             self._pending_panel_waves = tuple(
-                int(number) for number in waves if isinstance(number, int)
+                int(number)
+                for number in waves
+                if isinstance(number, int) and 0 <= number <= 63
             )
             self._panel_assignment_pending = bool(data.get("panel_pending", False))
             self._pending_panel_source = str(data.get("panel_source", ""))
@@ -4897,7 +4909,13 @@ class Tg500edApp(App):
         return plan, image, warnings
 
     def _source_sds_samples(self, image: Any) -> dict[int, Any]:
-        """Load captured SDS samples stored beside the source file."""
+        """Load captured SDS samples stored beside the source file.
+
+        Returns a dict mapping sample number to parsed SDS sample. Any warnings
+        about unparsable files or duplicate sample numbers are accumulated in
+        ``self._sds_warnings`` for the caller to surface.
+        """
+        self._sds_warnings = []
         source = self._import_source
         path = str(getattr(source, "path", "") or "")
         if not path or not Path(path).is_file():
@@ -4907,15 +4925,52 @@ class Tg500edApp(App):
             if not directory.is_dir():
                 continue
             samples: dict[int, Any] = {}
+            seen_numbers: set[int] = set()
             for file in sorted(directory.glob("sample*.syx")):
                 try:
                     sample = sds.parse_file(file.read_bytes())
-                except Exception:
+                except Exception as exc:
+                    self._sds_warnings.append(
+                        f"SDS file {file.name} could not be parsed: {exc}"
+                    )
                     continue
-                samples.setdefault(sample.header.number, sample)
+                number = sample.header.number
+                if number in seen_numbers:
+                    self._sds_warnings.append(
+                        f"duplicate SDS sample number {number:02d} in "
+                        f"{file.name}; using first"
+                    )
+                    continue
+                seen_numbers.add(number)
+                samples[number] = sample
             if samples:
                 return samples
         return {}
+
+    def _resolve_planned_records(self, plan: Any, source: Any) -> list[Any]:
+        """Return the source records that correspond to the plan's steps.
+
+        Deduplicates by (source_bank, source_number) so each unique source
+        record appears once, in plan order.
+        """
+        by_key = {
+            (
+                str(getattr(record, "source_bank", "") or ""),
+                record.mn if getattr(record, "mn", None) is not None else record.index,
+            ): record
+            for record in getattr(source, "records", ()) or ()
+        }
+        planned_records: list[Any] = []
+        seen: set[tuple[str, int]] = set()
+        for step in getattr(plan, "steps", ()) or ():
+            key = (str(getattr(step, "source_bank", "") or ""), step.source_number)
+            if key in seen:
+                continue
+            seen.add(key)
+            record = by_key.get(key)
+            if record is not None:
+                planned_records.append(record)
+        return planned_records
 
     def _prepare_sample_phase(  # noqa: C901, PLR0912, PLR0915 - plan, inventory, inputs
         self, plan: Any
@@ -4934,6 +4989,8 @@ class Tg500edApp(App):
         self._pending_sample_warnings = []
         self._pending_sample_prepared = True
         self._pending_sample_done = False
+        self._pending_sample_partial = False
+        self._sds_warnings = []
         self._pending_waveform_count = 0
 
         found = self._import_wave_source()
@@ -4948,23 +5005,8 @@ class Tg500edApp(App):
         if source is None:
             self._pending_sample_warnings = ["no import source; records only"]
             return plan
-        by_key = {
-            (
-                str(getattr(record, "source_bank", "") or ""),
-                record.mn if getattr(record, "mn", None) is not None else record.index,
-            ): record
-            for record in getattr(source, "records", ()) or ()
-        }
-        planned_records: list[Any] = []
-        seen: set[tuple[str, int]] = set()
-        for step in getattr(plan, "steps", ()) or ():
-            key = (str(getattr(step, "source_bank", "") or ""), step.source_number)
-            if key in seen:
-                continue
-            seen.add(key)
-            record = by_key.get(key)
-            if record is not None:
-                planned_records.append(record)
+
+        planned_records = self._resolve_planned_records(plan, source)
         if not planned_records:
             self._pending_sample_warnings = ["no planned records need samples"]
             return plan
@@ -5040,6 +5082,9 @@ class Tg500edApp(App):
 
         if sample_plan.samples or sample_plan.keymaps:
             captured = self._source_sds_samples(image)
+            # Surface any SDS loading warnings (unparsable files, duplicates)
+            if self._sds_warnings:
+                warnings.extend(self._sds_warnings)
             missing = [
                 entry.source_number
                 for entry in sample_plan.samples
@@ -5646,7 +5691,12 @@ class Tg500edApp(App):
         )
 
     def _with_sample_rate(self, cont: Any) -> None:
-        """Ask for the embedded PCM rate when a two-disk set has no SDS."""
+        """Ask for the embedded PCM rate when a two-disk set has no SDS.
+
+        Only prompts when the selected records contain voices that reference
+        user-RAM waveforms. Pure preset/card voice selections and performance/
+        multi imports without user-RAM voice dependencies skip the prompt.
+        """
         found = self._import_wave_source()
         if found is None:
             cont()
@@ -5659,6 +5709,31 @@ class Tg500edApp(App):
             cont()
             return
         if self._source_sds_samples(image):
+            cont()
+            return
+        # Check if any of the records being imported need samples (user-RAM
+        # waveforms). Only voice records can need samples; performances and
+        # multis only need them if their dependent voices do, which the plan
+        # would resolve. For the rate prompt, we check the source records
+        # directly: if none of the voices reference user-RAM waves, the
+        # embedded PCM is not needed and we skip the prompt.
+        records = self._import_records()
+        needs_rate = any(
+            getattr(record, "kind", None) in (dumps.PERFORMANCE, dumps.MULTI)
+            for record in records
+        )
+        if not needs_rate:
+            for record in records:
+                kind = getattr(record, "kind", None)
+                raw = getattr(record, "raw", b"")
+                if (
+                    kind == dumps.VOICE
+                    and raw
+                    and sampleplan.payload_needs_samples(kind, raw)
+                ):
+                    needs_rate = True
+                    break
+        if not needs_rate:
             cont()
             return
         from tg500ed.screens.import_choice import ImportChoiceScreen
@@ -5919,7 +5994,7 @@ class Tg500edApp(App):
             if progress is not None:
                 self.call_from_thread(self._dismiss_import_progress, progress)
             if ok:
-                self.call_from_thread(self._sample_memory_scan)
+                self.call_from_thread(self._sample_memory_scan, True)
                 self.call_from_thread(self._offer_panel_assignment)
 
     def _import_progress_step(  # noqa: PLR0913, PLR0917 - one call per field
@@ -6028,8 +6103,22 @@ class Tg500edApp(App):
             return
         self._offer_panel_assignment(force=True)
 
-    def _run_sample_phase(self, device: Any, progress: Any) -> bool:
+    def _run_sample_phase(self, device: Any, progress: Any) -> bool:  # noqa: C901, PLR0912, PLR0915
         """Send and verify the prepared sample/keymap phase before records."""
+        # Retry safety: if a previous sample phase partially wrote samples and
+        # then failed or was cancelled, refuse to retry and append duplicates.
+        if self._pending_sample_partial and not self._pending_sample_done:
+            self._set_status(
+                "import refused: sample phase was partially written; "
+                "clear wave RAM or re-plan before retrying",
+                refused=True,
+            )
+            self._import_progress_status(
+                progress,
+                "sample phase was partially written; clear wave RAM or re-plan",
+            )
+            return False
+
         sample_plan = self._pending_sample_plan
         needs_samples = sample_plan is not None and (
             bool(getattr(sample_plan, "samples", ()))
@@ -6037,6 +6126,7 @@ class Tg500edApp(App):
         )
         if not needs_samples:
             return True
+
         inputs = self._pending_sample_inputs
         if inputs is None:
             reason = next(
@@ -6052,16 +6142,20 @@ class Tg500edApp(App):
             self._set_status(f"import refused: {reason}", refused=True)
             self._import_progress_status(progress, reason)
             return False
+
         samples, keymaps = inputs
         text = f"sending {len(samples)} sample(s) and keymaps ..."
         self._import_progress_status(progress, text)
         self._set_status(f"import: {text}")
+        ok = False
         try:
             adapter = sampleexec.BridgeSampleExecutor(
                 device,
                 timeout=3.0,
                 gap=0.05,
                 sample_verify=self._import_sample_verify,
+                channel=self.channel,
+                cancel=lambda: self._import_cancelled,  # type: ignore[call-arg]
             )
             sample_result = sampleexec.execute_sample_import(
                 sample_plan,
@@ -6071,24 +6165,50 @@ class Tg500edApp(App):
                 keymaps=keymaps,
                 panel_assignment_confirmed=False,
             )
+        except sampleexec.SampleExecError as exc:
+            if "sample phase cancelled" in str(exc):
+                self._pending_sample_partial = True
+                sent = (
+                    sample_result.samples_sent
+                    if "sample_result" in locals()
+                    else "some"
+                )
+                self._set_status(
+                    f"import: sample phase cancelled after {sent} sample(s)",
+                    refused=True,
+                )
+                self._import_progress_status(progress, "sample phase cancelled")
+            else:
+                reason = self._write_failure(exc)
+                self._set_status(f"import: sample phase failed: {reason}", refused=True)
+                self._import_progress_status(progress, f"sample failed: {reason}")
         except Exception as exc:
             reason = self._write_failure(exc)
             self._set_status(f"import: sample phase failed: {reason}", refused=True)
             self._import_progress_status(progress, f"sample failed: {reason}")
-            return False
-        if sample_result.failed:
-            reason = sample_result.summary
-            self._set_status(f"import: sample phase failed: {reason}", refused=True)
-            self._import_progress_status(progress, f"sample failed: {reason}")
-            return False
-        self._pending_sample_done = True
-        if self._pending_waveform_count:
-            self._waveform_base = min(
-                63, self._waveform_base + self._pending_waveform_count
+        else:
+            if sample_result.failed:
+                reason = sample_result.summary
+                # Mark partial if any samples were sent or samples_remain is true
+                if sample_result.samples_sent > 0 or sample_result.samples_remain:
+                    self._pending_sample_partial = True
+                self._set_status(f"import: sample phase failed: {reason}", refused=True)
+                self._import_progress_status(progress, f"sample failed: {reason}")
+            else:
+                ok = True
+
+        if ok:
+            self._pending_sample_done = True
+            self._pending_sample_partial = False
+            if self._pending_waveform_count:
+                self._waveform_base = min(
+                    63, self._waveform_base + self._pending_waveform_count
+                )
+                self._save_waveform_base()
+            self._import_progress_status(
+                progress, "samples verified; writing records ..."
             )
-            self._save_waveform_base()
-        self._import_progress_status(progress, "samples verified; writing records ...")
-        return True
+        return ok
 
     def _import_plan_write(self, plan: Any, *, progress: Any = None) -> bool:  # noqa: C901, PLR0911
         """Write one resolved plan through the shared gate and session."""

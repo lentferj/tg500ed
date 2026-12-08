@@ -83,6 +83,27 @@ def _image() -> bytes:
     return bytes(data) + pcm
 
 
+def _two_wave_image() -> bytes:
+    """A minimal image with waveform 0 and waveform 1, one sample each."""
+    data = bytearray(wvall.PCM_OFFSET)
+    data[:9] = b"SY85WVALL"
+    for index, name in enumerate((b"Test 0  ", b"Test 1  ")):
+        start = wvall.WAVE_NAME_OFFSET + index * wvall.WAVE_NAME_LENGTH
+        data[start : start + 8] = name
+    data[wvall.SAMPLE_FLAG_OFFSET : wvall.SAMPLE_FLAG_OFFSET + 2] = b"\x01\x01"
+    for index in range(2):
+        runtime = wvall.WAVE_TABLE_BIAS + wvall.SAMPLE_TABLE_OFFSET + index * 30
+        start = wvall.WAVE_TABLE_OFFSET + index * 2
+        data[start : start + 2] = runtime.to_bytes(2, "big")
+        record = _record(48 + index, base=0, loop_start=1, loop_end=3, frames=4)
+        start = wvall.SAMPLE_TABLE_OFFSET + index * wvall.SAMPLE_RECORD_LENGTH
+        data[start : start + wvall.SAMPLE_RECORD_LENGTH] = record
+    pcm = b"".join(
+        word.to_bytes(2, "big", signed=True) for word in (1, 2, 3, 4, 5, 6, 7, 8)
+    )
+    return bytes(data) + pcm
+
+
 def _sds_sample(number: int) -> sds.SdsSample:
     header = sds.SampleHeader(
         channel=0,
@@ -174,6 +195,31 @@ def test_sample_import_plan_can_offset_the_target_waveform(
     assert "waveform remap: 0 -> 26" in out
 
 
+def test_sample_import_plan_preserves_waveform_order(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--waveform 10 --waveform 9 must keep 10 before 9 in the plan."""
+    path = tmp_path / "set.G01"
+    path.write_bytes(_two_wave_image())
+
+    def must_not_connect(args: Any) -> Any:
+        raise AssertionError("--plan must not open the unit")
+
+    monkeypatch.setattr(cli, "_connect", must_not_connect)
+    # Request waveform 1 then 0; plan_waveform_samples follows iterable order.
+    code = cli.main(
+        ["sample-import", str(path), "--waveform", "1", "--waveform", "0", "--plan"]
+    )
+
+    assert code == 0
+    out = capsys.readouterr().out
+    idx_1 = out.index("waveform 01")
+    idx_0 = out.index("waveform 00")
+    assert idx_1 < idx_0, "waveform 1 should appear before waveform 0"
+
+
 def test_sample_import_renumbers_to_the_free_slot_and_runs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -199,7 +245,7 @@ def test_sample_import_renumbers_to_the_free_slot_and_runs(
     monkeypatch.setattr(
         sampleexec,
         "BridgeSampleExecutor",
-        lambda device, *, timeout, gap, sample_verify="full": adapter,
+        lambda device, *, timeout, gap, sample_verify="full", channel=0: adapter,
     )
 
     code = cli.main(
@@ -241,7 +287,7 @@ def test_sample_import_converts_the_image_when_no_sds_directory_is_given(
     monkeypatch.setattr(
         sampleexec,
         "BridgeSampleExecutor",
-        lambda device, *, timeout, gap, sample_verify="full": adapter,
+        lambda device, *, timeout, gap, sample_verify="full", channel=0: adapter,
     )
 
     code = cli.main(
@@ -464,7 +510,7 @@ def test_sample_import_records_plans_samples_and_writes_records_after(
     monkeypatch.setattr(
         sampleexec,
         "BridgeSampleExecutor",
-        lambda device, *, timeout, gap, sample_verify="full": adapter,
+        lambda device, *, timeout, gap, sample_verify="full", channel=0: adapter,
     )
     monkeypatch.setattr(cli, "WriteSession", make_session)
     monkeypatch.setattr(

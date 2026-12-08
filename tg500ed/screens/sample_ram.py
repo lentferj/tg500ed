@@ -32,7 +32,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
-from tg500 import dumps, sampleplan, sds, wvall
+from tg500 import dumps, sampleexec, sampleplan, sds, wvall
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.file_picker import FilePickerScreen
 from tg500ed.ui.legend import Legend
@@ -572,6 +572,8 @@ class SampleRamScreen(ModalScreen[None]):
         seconds = sum(row.seconds or 0.0 for row in rows)
         occupied = occupied_sample_numbers(rows)
         used_kb = sum(max(0, row.frames or 0) * 2 for row in rows) / 1024
+        total_kb = sampleexec.SAMPLE_RAM_BYTES // 1024
+        used_pct = (used_kb / total_kb * 100) if total_kb else 0.0
         protect = (
             "unknown"
             if self._bulk_protect is None
@@ -579,7 +581,7 @@ class SampleRamScreen(ModalScreen[None]):
         )
         live = (
             f"live: {len(occupied)}/64 slots used, {mapped} mapped, "
-            f"{dumpable} SDS-dumpable, {used_kb:.0f}/1024 KB; "
+            f"{dumpable} SDS-dumpable, {used_kb:.0f}/{total_kb} KB ({used_pct:.0f}%); "
             f"{seconds:.2f} s total"
             if rows
             else "live: sample slots not read yet"

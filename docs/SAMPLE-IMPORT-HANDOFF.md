@@ -128,10 +128,13 @@ tg500cli sample-import IMAGE --records FILE --to BANK
   and files whose rates are already known work.
 - The command inventories the unit, plans free slots, renumbers the SDS
   headers, runs the executor and reports every phase.
-- With `--records`, it resolves the record plan first, derives the sample
-  plan from the records that will actually be written, applies the planned
-  wave-number remaps to the voice payloads, and writes the records only after
-  the sample/keymap verification passes.
+- `--volume` defaults to 0 (full volume; wire attenuation 0); 127 is silence.
+- `--records` is optional: without it the command stops after the samples and
+  keymaps; with it, records are written only after verification passes.
+- `--waveform` order is preserved when building the dense target waveform
+  block.
+- TUI cancellation is cooperative: it does not interrupt an in-flight SDS
+  upload. It stops after the current sample/keymap or before the record phase.
 - It never runs Wave Initialize.
 
 ### Tests
@@ -149,7 +152,7 @@ tg500cli sample-import IMAGE --records FILE --to BANK
 - `tests/test_panelseq.py`: the proven assignment sequence, dry-run output and
   remote-switch frames.
 
-Gate: **1873 passed, 35 skipped**, `make check` green.
+Gate: **1897 passed, 35 skipped**, `make check` green.
 
 ## Real-unit results
 

@@ -36,7 +36,8 @@ import can contain samples at different rates.
 3. Else group planned samples by the only rate hint available (initially the
    sample record’s rate identity plus the source file) and ask once **per
    group**, not once per waveform and not once per import. The dialog must list
-   the affected sample numbers.
+   the affected sample numbers.  The current UI still asks one embedded rate
+   per import; the grouped resolver is planned.
 4. Store the chosen period in the sample-set manifest so a later import of the
    same set is silent.
 5. Keep the explicit `--period-ns` CLI path for scripted imports.
@@ -145,7 +146,8 @@ two voices share one waveform set, only one `wave_set` row is linked.
 5. Check sample-RAM capacity before sending; refuse an overflow with the
    used/planned KB figures.
 6. Send only the missing samples, write missing/changed keymaps, verify at the
-   chosen level (`full`, `headers`, `off`), then write the records.
+   chosen level (`full`, `headers`, `off`), then write the records.  `off`
+   skips the sample probe but keymaps are still dump-back checked.
 7. Panel assignment: if the target manifest already records the same waveform
    set and range, reuse it; otherwise run the panel sequence after the user
    positions the panel. Store the confirmed target waveform numbers and ranges

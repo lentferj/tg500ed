@@ -2047,6 +2047,7 @@ def _run_sample_import(  # noqa: PLR0913 - the run needs its full context
         timeout=float(args.timeout),
         gap=float(args.gap),
         sample_verify=str(getattr(args, "sample_verify", "full")),
+        channel=int(getattr(args, "channel", 0) or 0),
     )
     result = sampleexec.execute_sample_import(
         plan,
@@ -2075,7 +2076,7 @@ def _cmd_sample_import_waves(
     image: wvall.WaveImage,
 ) -> None:
     """The waveform-selection path: samples and keymaps only."""
-    selection = None if not args.waveform else set(args.waveform)
+    selection = None if not args.waveform else list(dict.fromkeys(args.waveform))
     try:
         preview = sampleplan.plan_waveform_samples(
             image, waveforms=selection, policy="append"
@@ -2164,6 +2165,8 @@ def _cmd_sample_import_records(  # noqa: C901, PLR0912, PLR0915 - plan/send/reco
         )
     except importplan.PlanError as exc:
         raise CliError(str(exc), code=1) from exc
+    if not record_plan.steps:
+        raise CliError("the plan is empty; nothing to import", code=2)
     _print_import_plan(source, preview, record_plan)
 
     by_key = {
@@ -2596,7 +2599,7 @@ def _cmd_g01_convert(_device: Bridge | None, args: argparse.Namespace) -> None:
 def _cmd_panel_assign(device: Bridge | None, args: argparse.Namespace) -> None:
     """Drive the proven Wave Edit assignment sequence for selected waveforms."""
     image = wvall.parse(Path(args.file).read_bytes())
-    selection = None if not args.waveform else set(args.waveform)
+    selection = None if not args.waveform else list(dict.fromkeys(args.waveform))
     try:
         assignments = panelseq.waveform_assignments(
             image, selection, base=int(args.waveform_offset)
@@ -3261,7 +3264,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
 
     sp = sub.add_parser(
         "sample-import",
-        help="send selected WVALL waveforms and keymaps, then stop",
+        help="send selected WVALL waveforms/keymaps; --records also imports records",
     )
     sp.add_argument("image", help="path to the .G01 or SY85WVALL image")
     sp.add_argument(
@@ -3283,7 +3286,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         type=int,
         default=0,
         metavar="N",
-        help="shift planned target waveform numbers by N (for a later import run)",
+        help="place the referenced waveforms in a dense block starting at N",
     )
     sp.add_argument(
         "--samples",
@@ -3417,7 +3420,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         type=int,
         default=0,
         metavar="N",
-        help="first target waveform number is source number + N",
+        help="place the referenced waveforms in a dense block starting at N",
     )
     sp.add_argument(
         "--dry-run", action="store_true", help="print the taps without sending"
