@@ -696,6 +696,23 @@ def test_plan_sample_voices_append_refuses_when_no_free_slot() -> None:
         )
 
 
+def test_dense_wave_remaps_places_referenced_waveforms_consecutively() -> None:
+    image = wvall.parse(_image())
+    plan = sampleplan.SamplePlan(remaps=((0, 0), (1, 0)), policy="append")
+
+    shifted = sampleplan.dense_wave_remaps(plan, image, base=26)
+
+    assert shifted.remaps == ((0, 26), (1, 27))
+
+
+def test_dense_wave_remaps_refuses_a_target_over_63() -> None:
+    image = wvall.parse(_image())
+    plan = sampleplan.SamplePlan(remaps=((0, 0), (1, 0)), policy="append")
+
+    with pytest.raises(sampleplan.SamplePlanError, match="TG500 user range"):
+        sampleplan.dense_wave_remaps(plan, image, base=63)
+
+
 def test_remap_voice_wave_sets_the_user_bank_and_number() -> None:
     payload = bytearray(_voice_payload(bank=0, number=12))
     payload[0] = 0x5A

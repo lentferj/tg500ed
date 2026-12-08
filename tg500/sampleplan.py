@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from tg500 import bundle, dumps, sds, wvall
@@ -40,6 +40,7 @@ __all__ = [
     "SampleSlot",
     "VoiceWave",
     "WaveformPlan",
+    "dense_wave_remaps",
     "free_slot_report",
     "inventory",
     "manifest_from_image",
@@ -856,6 +857,38 @@ def plan_waveform_samples(  # noqa: PLR0913
         keymaps=tuple(planned_keymaps),
         remaps=tuple(remaps),
         policy=policy,
+    )
+
+
+def dense_wave_remaps(
+    plan: SamplePlan, image: wvall.WaveImage, *, base: int = 0
+) -> SamplePlan:
+    """Map the plan's source waveforms to a dense target block.
+
+    The panel assignment sequence always enables the **next** waveform
+    number, so a later import cannot simply add an offset to a source number
+    that has gaps: it must place the referenced waveforms at consecutive
+    target numbers.  The source order is the image's waveform order; the first
+    referenced waveform gets ``base``, the next ``base + 1`` and so on.
+    """
+    used = {source for source, _target in plan.remaps}
+    if not used:
+        return plan
+    order = [wave.index for wave in image.waveforms if wave.index in used]
+    missing = sorted(used.difference(order))
+    if missing:
+        raise SamplePlanError(
+            "source has no waveform(s) " + ", ".join(map(str, missing))
+        )
+    if base < 0 or base + len(order) > 64:
+        raise SamplePlanError(
+            f"target waveform block {base}..{base + len(order) - 1} is outside "
+            "the TG500 user range 0..63"
+        )
+    mapping = {source: base + position for position, source in enumerate(order)}
+    return replace(
+        plan,
+        remaps=tuple((source, mapping[source]) for source, _target in plan.remaps),
     )
 
 

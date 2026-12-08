@@ -154,6 +154,26 @@ def test_sample_import_plan_is_offline(
     assert "assumes an empty target" in out
 
 
+def test_sample_import_plan_can_offset_the_target_waveform(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "set.G01"
+    path.write_bytes(_image())
+
+    def must_not_connect(args: Any) -> Any:
+        raise AssertionError("--plan must not open the unit")
+
+    monkeypatch.setattr(cli, "_connect", must_not_connect)
+    code = cli.main(["sample-import", str(path), "--waveform-offset", "26", "--plan"])
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "panel W26" in out
+    assert "waveform remap: 0 -> 26" in out
+
+
 def test_sample_import_renumbers_to_the_free_slot_and_runs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

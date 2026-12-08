@@ -46,6 +46,33 @@ On `ctrl+s` the write worker sends and verifies the samples/keymaps through
 `WriteSession`.  A failed sample phase aborts before any record is written.
 The sample phase is not repeated if only the record phase is retried.
 
+### Multiple import runs
+
+A clean wave RAM is not enough by itself: each source set starts its waveform
+numbers at zero, so a second run would overwrite the first one's waveform
+references.
+
+- The TUI keeps a `next_waveform` counter in `wave_state.json` beside
+  `config.toml`.  It resets to 0 when the sample inventory is empty, and
+  advances by the number of sampled waveforms after a successful sample
+  phase.  The import plan warning names the target range and the exact
+  `panel-assign` command, e.g.
+  `W26-W51; run tg500cli panel-assign FILE --waveform-offset 26 starting on
+  W25 Assign`.
+- The CLI has the same explicit knob: `sample-import --waveform-offset N`
+  and `panel-assign --waveform-offset N`.  The referenced waveforms are placed
+  in a **dense** block starting at `N` in source order, because the panel
+  sequence always enables consecutive waveform numbers.
+
+This is the intended clean-start flow:
+
+1. Wave Initialize / clear the Int1 voice bank on the panel.
+2. Import the first source normally (`waveform base 0`).
+3. Run the printed `panel-assign` command on the panel.
+4. Import the next source; the stored counter makes its voices point at the
+   next free waveform block.
+5. Repeat; waveform names remain the only manual panel step.
+
 ### CLI
 
 ```text
@@ -90,7 +117,7 @@ tg500cli sample-import IMAGE --records FILE --to BANK
 - `tests/test_panelseq.py`: the proven assignment sequence, dry-run output and
   remote-switch frames.
 
-Gate: **1860 passed, 35 skipped**, `make check` green.
+Gate: **1866 passed, 35 skipped**, `make check` green.
 
 ## Real-unit results
 

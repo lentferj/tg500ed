@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import inspect
+import json
 import re
 import sys
 import threading
@@ -712,6 +713,8 @@ class Tg500edApp(App):
         self._pending_sample_warnings: list[str] = []
         self._pending_sample_prepared: bool = False
         self._pending_sample_done: bool = False
+        self._pending_waveform_count: int = 0
+        self._waveform_base: int = self._load_waveform_base()
         #: The explicit map the single/multiple screen returned, kept so a
         #: cancelled plan can reopen the same assignments.
         self._single_mapping_result: list[tuple[Any, int]] | None = None
@@ -4697,6 +4700,32 @@ class Tg500edApp(App):
         except Exception:
             return None
 
+    def _wave_state_path(self) -> Path:
+        return Path(self._config_path).with_name("wave_state.json")
+
+    def _load_waveform_base(self) -> int:
+        if not getattr(self, "_persist_ui", False):
+            return 0
+        try:
+            data = json.loads(self._wave_state_path().read_text(encoding="utf-8"))
+            value = int(data.get("next_waveform", 0))
+        except Exception:
+            return 0
+        return min(max(value, 0), 63)
+
+    def _save_waveform_base(self) -> None:
+        if not getattr(self, "_persist_ui", False):
+            return
+        try:
+            path = self._wave_state_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps({"next_waveform": int(self._waveform_base)}) + "\n",
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
     def _sample_inventory_occupied(self) -> tuple[set[int], str]:
         """Read the target sample slots, or assume empty in demo mode."""
         if self.demo or self.device is None or isinstance(self.device, DemoDevice):
@@ -4781,6 +4810,7 @@ class Tg500edApp(App):
         self._pending_sample_warnings = []
         self._pending_sample_prepared = True
         self._pending_sample_done = False
+        self._pending_waveform_count = 0
 
         image = self._import_wave_image()
         if image is None:
@@ -4818,6 +4848,8 @@ class Tg500edApp(App):
         warnings: list[str] = []
         if inventory_warning:
             warnings.append(inventory_warning)
+        if not occupied:
+            self._waveform_base = 0
         try:
             sample_plan = sampleplan.plan_samples_for_records(
                 planned_records,
@@ -4831,7 +4863,39 @@ class Tg500edApp(App):
             warnings.append(f"sample plan unavailable: {exc}")
             self._pending_sample_warnings = warnings
             return plan
+        waveforms = {
+            int(getattr(entry, "waveform_number", 0))
+            for entry in getattr(sample_plan, "samples", ()) or ()
+        }
+        self._pending_waveform_count = len(waveforms)
+        ordered_waves = [
+            wave.index for wave in image.waveforms if wave.index in waveforms
+        ]
+        try:
+            sample_plan = sampleplan.dense_wave_remaps(
+                sample_plan, image, base=int(self._waveform_base)
+            )
+        except sampleplan.SamplePlanError as exc:
+            warnings.append(f"waveform offset unavailable: {exc}")
+            self._pending_sample_warnings = warnings
+            return plan
         remaps = dict(getattr(sample_plan, "remaps", ()) or ())
+        if ordered_waves:
+            first_wave = self._waveform_base
+            last_wave = first_wave + len(ordered_waves) - 1
+            start_wave = first_wave - 1
+            source_label = str(getattr(self._import_source, "path", "") or "")
+            selections = " ".join(f"--waveform {number}" for number in ordered_waves)
+            command = (
+                f"tg500cli panel-assign {source_label} "
+                f"--waveform-offset {self._waveform_base} {selections}"
+                if source_label
+                else "tg500cli panel-assign"
+            )
+            warnings.append(
+                f"panel targets W{first_wave:02d}-W{last_wave:02d}; run "
+                f"{command} starting on W{start_wave:02d} Assign"
+            )
         try:
             unresolved = importplan.unresolved_voice_waves(plan, remaps)
         except Exception as exc:
@@ -5727,6 +5791,11 @@ class Tg500edApp(App):
             self._import_progress_status(progress, f"sample failed: {reason}")
             return False
         self._pending_sample_done = True
+        if self._pending_waveform_count:
+            self._waveform_base = min(
+                63, self._waveform_base + self._pending_waveform_count
+            )
+            self._save_waveform_base()
         self._import_progress_status(progress, "samples verified; writing records ...")
         return True
 

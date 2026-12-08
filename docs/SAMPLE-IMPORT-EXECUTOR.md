@@ -43,6 +43,7 @@ Run these read-only/step commands in the order shown.
 | --- | --- | --- |
 | One sample transaction | `tg500cli sample-import IMAGE --waveform N --samples DIR --allow-write --yes` | Plans free slots, renumbers the SDS headers, then runs the executor. `--plan` is offline and prints the plan. |
 | Records + samples | `tg500cli sample-import IMAGE --records FILE --to BANK --source-bank BANK --select N --append --samples DIR --allow-write --yes` | Derives the sample plan from the resolved record steps, applies wave remaps, then writes records after verification. |
+| Later run | `... --waveform-offset N` | Places the referenced waveforms in a dense block starting at `N`; `panel-assign --waveform-offset N` prints the matching panel range. |
 | Inventory (read-only) | `tg500cli sample-info --first 0 --last 63 --json` | Number, bits, rate, frames, loop. Compare headers, not just slot numbers. |
 | Sample backup | `tg500cli sample-backup DIR --first 0 --last 63` | Writes `sampleNN.syx` plus `manifest.json` (header fields, SHA-256). Refuses a non-empty `DIR` unless `--force`. |
 | BulkPr off | `tg500cli --allow-write --yes protect off` | Sample Receive is blocked while bulk protect is on. |

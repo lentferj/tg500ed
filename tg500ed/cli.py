@@ -2039,6 +2039,9 @@ def _cmd_sample_import_waves(
         preview = sampleplan.plan_waveform_samples(
             image, waveforms=selection, policy="append"
         )
+        preview = sampleplan.dense_wave_remaps(
+            preview, image, base=int(args.waveform_offset)
+        )
     except sampleplan.SamplePlanError as exc:
         raise CliError(str(exc), code=2) from exc
     if args.plan:
@@ -2065,6 +2068,7 @@ def _cmd_sample_import_waves(
             occupied=occupied,
             policy="append",
         )
+        plan = sampleplan.dense_wave_remaps(plan, image, base=int(args.waveform_offset))
     except sampleplan.SamplePlanError as exc:
         raise CliError(str(exc), code=1) from exc
     if not plan.samples:
@@ -2080,7 +2084,7 @@ def _cmd_sample_import_waves(
     print(f"panel worksheet: tg500cli g01-waves {args.image} --panel")
 
 
-def _cmd_sample_import_records(  # noqa: C901, PLR0915 - plan, send, record
+def _cmd_sample_import_records(  # noqa: C901, PLR0912, PLR0915 - plan/send/record
     device: Bridge | None,
     args: argparse.Namespace,
     data: bytes,
@@ -2138,6 +2142,10 @@ def _cmd_sample_import_records(  # noqa: C901, PLR0915 - plan, send, record
             occupied=occupied,
             policy="append",
         )
+    except sampleplan.SamplePlanError as exc:
+        raise CliError(str(exc), code=1) from exc
+    try:
+        plan = sampleplan.dense_wave_remaps(plan, image, base=int(args.waveform_offset))
     except sampleplan.SamplePlanError as exc:
         raise CliError(str(exc), code=1) from exc
     remaps = dict(plan.remaps)
@@ -2543,15 +2551,19 @@ def _cmd_panel_assign(device: Bridge | None, args: argparse.Namespace) -> None:
         raise CliError(str(exc), code=2) from exc
     if not assignments:
         raise CliError("no waveforms to assign", code=2)
-    for number, name, first, last, extra, _steps in assignments:
-        target = "all" if extra else f"{first:02d}-{last:02d}"
+    offset = int(getattr(args, "waveform_offset", 0))
+    for position, (_number, name, first, last, extra, _steps) in enumerate(assignments):
+        target = offset + position
+        group = "all" if extra else f"{first:02d}-{last:02d}"
         print(
-            f"W{number:02d} {name:<8} samples {first:02d}-{last:02d} "
-            f"(To +{extra}, group {target})"
+            f"W{target:02d} {name:<8} samples {first:02d}-{last:02d} "
+            f"(To +{extra}, group {group})"
         )
     if args.dry_run:
-        for number, _name, _first, _last, _extra, steps in assignments:
-            print(f"W{number:02d}: {' '.join(steps)}")
+        for position, (_number, _name, _first, _last, _extra, steps) in enumerate(
+            assignments
+        ):
+            print(f"W{offset + position:02d}: {' '.join(steps)}")
         print(
             "dry run: start on the Assign screen immediately before the first "
             "waveform above; no switch was sent"
@@ -2574,8 +2586,10 @@ def _cmd_panel_assign(device: Bridge | None, args: argparse.Namespace) -> None:
         release=float(args.release),
         settle=float(args.settle),
     )
-    for number, _name, _first, _last, _extra, steps in assignments:
-        print(f"assigning W{number:02d} ...", flush=True)
+    for position, (_number, _name, _first, _last, _extra, steps) in enumerate(
+        assignments
+    ):
+        print(f"assigning W{offset + position:02d} ...", flush=True)
         tapper.run(steps)
     print(
         "sequence sent; there is no waveform-table readback, so verify the "
@@ -3207,6 +3221,13 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         help="source waveform number to send (repeatable; default all)",
     )
     sp.add_argument(
+        "--waveform-offset",
+        type=int,
+        default=0,
+        metavar="N",
+        help="shift planned target waveform numbers by N (for a later import run)",
+    )
+    sp.add_argument(
         "--samples",
         default=None,
         metavar="DIR",
@@ -3326,6 +3347,13 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         default=None,
         metavar="N",
         help="source waveform number to assign (repeatable; default all)",
+    )
+    sp.add_argument(
+        "--waveform-offset",
+        type=int,
+        default=0,
+        metavar="N",
+        help="first target waveform number is source number + N",
     )
     sp.add_argument(
         "--dry-run", action="store_true", help="print the taps without sending"

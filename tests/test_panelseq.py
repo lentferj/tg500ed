@@ -140,3 +140,20 @@ def test_cli_panel_assign_dry_run_is_offline(
     assert "To +2" in out
     assert "right plus plus" in out
     assert "no switch was sent" in out
+
+
+def test_cli_panel_assign_offsets_the_displayed_waveform(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "set.G01"
+    path.write_bytes(_image())
+    monkeypatch.setattr(cli, "_connect", lambda args: pytest.fail("dry run connected"))
+
+    code = cli.main(["panel-assign", str(path), "--waveform-offset", "26", "--dry-run"])
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "W26 Test 1" in out
+    assert out.count("W26:") == 1

@@ -384,7 +384,7 @@ async def test_prepare_sample_phase_uses_sibling_sds_and_remaps(
     assert samples[3].header.number == 0
     assert len(keymaps[3]) == wvall.KEYMAP_PAYLOAD_LENGTH
     wave = sampleplan.parse_voice_wave(plan.steps[0].data)
-    assert (wave.bank, wave.number) == (3, 1)
+    assert (wave.bank, wave.number) == (3, 0)
 
 
 @pytest.mark.asyncio
@@ -443,3 +443,39 @@ async def test_run_sample_phase_marks_the_phase_done(
     assert app._pending_sample_done is True
     assert len(calls) == 1
     assert set(calls[0][1]["samples"]) == {3}
+
+
+def test_waveform_base_round_trips_through_the_state_file(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    app._waveform_base = 26
+
+    app._save_waveform_base()
+
+    assert _app(tmp_path)._waveform_base == 26
+
+
+@pytest.mark.asyncio
+async def test_prepare_sample_phase_applies_the_saved_waveform_base(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "set.G01"
+    path.write_bytes(_image())
+    _write_sds(tmp_path / "Samples", 3)
+    app = _app(tmp_path)
+    app._waveform_base = 26
+    app._import_source = SimpleNamespace(
+        path=str(path), container="g01", records=(_voice_record(),), device=None
+    )
+    app._import_records = lambda: [_voice_record()]  # type: ignore[method-assign]
+    app._sample_inventory_occupied = lambda: ({0}, "")  # type: ignore[method-assign]
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        plan = app._prepare_sample_phase(_resolved_voice_plan())
+
+    wave = sampleplan.parse_voice_wave(plan.steps[0].data)
+    assert (wave.bank, wave.number) == (3, 26)
+    assert any(
+        "panel targets W26-W26" in warning for warning in app._pending_sample_warnings
+    )
+    assert app._pending_waveform_count == 1
