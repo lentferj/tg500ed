@@ -99,6 +99,7 @@ class ImportPlanScreen(ModalScreen[Any | None]):
         Binding("q", "cancel", "Cancel"),
         Binding("w", "arm_write", "Arm write", show=True),
         Binding("p", "protect_off", "BulkPr off", show=True),
+        Binding("v", "cycle_verify", "Verify", show=True),
         Binding("ctrl+s", "confirm", "Import", show=True, priority=True),
     ]
 
@@ -125,6 +126,7 @@ class ImportPlanScreen(ModalScreen[Any | None]):
     #import-plan-notes { height: auto; color: $warning; }
     #import-plan-samples-title { height: auto; text-style: bold; }
     #import-plan-samples { height: 8; }
+    #import-plan-verify { height: auto; color: $text-muted; }
     #import-plan-panel.required {
         background: $error; color: $text; text-style: bold;
     }
@@ -164,6 +166,14 @@ class ImportPlanScreen(ModalScreen[Any | None]):
         self._sample_warnings = tuple(sample_warnings)
         self._protect = False
         self._notice = ""
+        self._verify_modes = ("full", "headers", "off")
+        try:
+            initial = str(getattr(self.app, "_import_sample_verify", "full"))
+        except Exception:
+            initial = "full"
+        self._verify_index = (
+            self._verify_modes.index(initial) if initial in self._verify_modes else 0
+        )
 
     @property
     def plan(self) -> Any:
@@ -198,6 +208,7 @@ class ImportPlanScreen(ModalScreen[Any | None]):
                 id="import-plan-samples", cursor_type="row", zebra_stripes=True
             )
             yield Static("", id="import-plan-panel", markup=False)
+            yield Static("", id="import-plan-verify", markup=False)
             yield Static("", id="import-plan-status", markup=False)
             yield Legend(
                 ("↑↓ move", "w arm", "p BulkPr off", "ctrl+s import", "esc cancel"),
@@ -228,6 +239,7 @@ class ImportPlanScreen(ModalScreen[Any | None]):
         )
         self.query_one("#import-plan-summary", Static).update(summary)
         self._render_sample_phase()
+        self._set_verify_text()
 
         notes: list[str] = []
         for warning in getattr(self._plan, "warnings", ()) or ():
@@ -284,12 +296,37 @@ class ImportPlanScreen(ModalScreen[Any | None]):
         if self._panel_assignment_required and rows:
             panel.update(
                 "panel step after this import: waveform Enable/From/To "
-                "(tg500cli panel-assign) and names"
+                "; use Assign waveforms (A); names on panel"
             )
             panel.add_class("required")
         else:
             panel.update("")
             panel.remove_class("required")
+
+    @property
+    def verify_mode(self) -> str:
+        return self._verify_modes[self._verify_index]
+
+    def _set_verify_text(self) -> None:
+        try:
+            text = self.query_one("#import-plan-verify", Static)
+        except Exception:
+            return
+        text.update(
+            f"Sample verification: {self.verify_mode} (press v to cycle: "
+            "full / headers / off)"
+        )
+        try:
+            setattr(  # noqa: B010 - the app owns this dynamic option
+                self.app, "_import_sample_verify", self.verify_mode
+            )
+        except Exception:
+            pass
+
+    def action_cycle_verify(self) -> None:
+        self._verify_index = (self._verify_index + 1) % len(self._verify_modes)
+        self._set_verify_text()
+        self._say(f"sample verification: {self.verify_mode}")
 
     def _refresh_gate(self) -> None:
         armed = bool(getattr(self.gate, "armed", False))

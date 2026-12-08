@@ -132,10 +132,17 @@ async def test_the_screen_shows_the_sample_table_panel_and_warnings() -> None:
         panel = screen.query_one("#import-plan-panel", Static)
         assert panel.has_class("required")
         assert "panel step after this import" in str(panel.render())
-        assert "panel-assign" in str(panel.render())
+        assert "Assign waveforms" in str(panel.render())
 
         notes = str(screen.query_one("#import-plan-notes", Static).render())
         assert "sample: panel still unknown" in notes
+
+        verify = screen.query_one("#import-plan-verify", Static)
+        assert "Sample verification: full" in str(verify.render())
+        await pilot.press("v")
+        await pilot.pause()
+        assert "Sample verification: headers" in str(verify.render())
+        assert app._import_sample_verify == "headers"  # type: ignore[attr-defined]
 
 
 @pytest.mark.asyncio

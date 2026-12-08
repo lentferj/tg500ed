@@ -425,8 +425,15 @@ async def test_run_sample_phase_marks_the_phase_done(
     calls: list[Any] = []
 
     class _Adapter:
-        def __init__(self, device: Any, *, timeout: float, gap: float) -> None:
-            del device, timeout, gap
+        def __init__(
+            self,
+            device: Any,
+            *,
+            timeout: float,
+            gap: float,
+            sample_verify: str = "full",
+        ) -> None:
+            del device, timeout, gap, sample_verify
 
     def fake_execute(plan: Any, **kwargs: Any) -> Any:
         calls.append((plan, kwargs))

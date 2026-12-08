@@ -9,6 +9,7 @@
 # version.
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -720,6 +721,26 @@ def test_bridge_executor_backup_marker_and_keymap_verify(tmp_path: Path) -> None
     adapter.send_keymap(50, payload)
     assert bridge.sent and bridge.sent[0][:4] == bytes((0xF0, 0x43, 0x0F, 0x7A))
     assert adapter.verify_keymaps([(50, payload)]) == []
+
+
+def test_bridge_executor_header_verification_does_not_download() -> None:
+    adapter = sampleexec.BridgeSampleExecutor(_KeymapBridge(_keymap_payload()))
+    expected = _sample(50)
+    adapter._client = SimpleNamespace(  # type: ignore[assignment]
+        probe=lambda number: expected.header,
+        download=lambda *args, **kwargs: pytest.fail("downloaded sample data"),
+    )
+
+    adapter._sample_verify = "headers"
+
+    assert adapter.verify_samples([expected]) == []
+
+
+def test_bridge_executor_refuses_an_unknown_verification_mode() -> None:
+    with pytest.raises(sampleexec.SampleExecError, match="verification mode"):
+        sampleexec.BridgeSampleExecutor(
+            _KeymapBridge(_keymap_payload()), sample_verify="sometimes"
+        )
 
 
 def test_bridge_executor_refuses_a_pretend_backup(tmp_path: Path) -> None:

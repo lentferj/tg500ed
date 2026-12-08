@@ -2043,7 +2043,10 @@ def _run_sample_import(  # noqa: PLR0913 - the run needs its full context
     """Run the executor and print one line per phase."""
     destination = _sample_import_destination(args)
     adapter = sampleexec.BridgeSampleExecutor(
-        device, timeout=float(args.timeout), gap=float(args.gap)
+        device,
+        timeout=float(args.timeout),
+        gap=float(args.gap),
+        sample_verify=str(getattr(args, "sample_verify", "full")),
     )
     result = sampleexec.execute_sample_import(
         plan,
@@ -3303,6 +3306,12 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     sp.add_argument("--gap", type=float, default=0.05)
     sp.add_argument("--timeout", type=float, default=2.0)
+    sp.add_argument(
+        "--sample-verify",
+        choices=("full", "headers", "off"),
+        default="full",
+        help="full dump-back, header/range check only, or skip sample checks",
+    )
     sp.add_argument(
         "--records",
         default=None,

@@ -375,12 +375,16 @@ class BridgeSampleExecutor:
         gap: float = 0.05,
         keymap_settle: float = 0.2,
         take_backup: bool = False,
+        sample_verify: str = "full",
     ) -> None:
         self._bridge = bridge
         self._client = sds.SdsClient(bridge.transport, channel=channel, timeout=timeout)
         self._gap = float(gap)
         self._keymap_settle = float(keymap_settle)
         self._take_backup = bool(take_backup)
+        if sample_verify not in ("full", "headers", "off"):
+            raise SampleExecError(f"unknown sample verification mode {sample_verify!r}")
+        self._sample_verify = sample_verify
         try:
             bridge.timeout = float(timeout)
         except Exception:
@@ -413,12 +417,38 @@ class BridgeSampleExecutor:
             time.sleep(self._keymap_settle)
 
     def verify_samples(self, samples: Sequence[sds.SdsSample]) -> Sequence[str]:
+        if self._sample_verify == "off":
+            return []
         failures: list[str] = []
         for sample in samples:
             number = sample.header.number
-            header = self._client.probe(number)
+            try:
+                header = self._client.probe(number)
+            except Exception as exc:
+                failures.append(f"sample {number:03d}: {exc}")
+                continue
             if header is None or header.frames == 0:
                 failures.append(f"sample {number:03d}: not dumpable")
+                continue
+            expected = sample.header
+            if (
+                header.frames,
+                header.bits,
+                header.period_ns,
+                header.loop_start,
+                header.loop_end,
+                header.loop_type,
+            ) != (
+                expected.frames,
+                expected.bits,
+                expected.period_ns,
+                expected.loop_start,
+                expected.loop_end,
+                expected.loop_type,
+            ):
+                failures.append(f"sample {number:03d}: header read-back differs")
+                continue
+            if self._sample_verify == "headers":
                 continue
             try:
                 got = self._client.download(number, header=header)

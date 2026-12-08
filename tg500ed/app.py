@@ -722,6 +722,7 @@ class Tg500edApp(App):
         self._pending_panel_source: str = ""
         self._panel_assignment_pending: bool = False
         self._import_sample_period_ns: int | None = None
+        self._import_sample_verify: str = "full"
         self._waveform_base: int = self._load_waveform_base()
         #: The explicit map the single/multiple screen returned, kept so a
         #: cancelled plan can reopen the same assignments.
@@ -4364,6 +4365,7 @@ class Tg500edApp(App):
             device=None,
         )
         self._import_sample_period_ns = None
+        self._import_sample_verify = "full"
         self._import_source_bank = kind
         self._import_source_bank_options = []
         self._import_mode = None
@@ -4567,6 +4569,7 @@ class Tg500edApp(App):
             return
         self._import_source = source
         self._import_sample_period_ns = None
+        self._import_sample_verify = "full"
         self._import_source_bank = None
         self._import_mode = None
         self._import_source_slot = None
@@ -5981,7 +5984,12 @@ class Tg500edApp(App):
         self._import_progress_status(progress, text)
         self._set_status(f"import: {text}")
         try:
-            adapter = sampleexec.BridgeSampleExecutor(device, timeout=3.0, gap=0.05)
+            adapter = sampleexec.BridgeSampleExecutor(
+                device,
+                timeout=3.0,
+                gap=0.05,
+                sample_verify=self._import_sample_verify,
+            )
             sample_result = sampleexec.execute_sample_import(
                 sample_plan,
                 device=adapter,

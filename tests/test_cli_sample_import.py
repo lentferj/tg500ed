@@ -199,7 +199,7 @@ def test_sample_import_renumbers_to_the_free_slot_and_runs(
     monkeypatch.setattr(
         sampleexec,
         "BridgeSampleExecutor",
-        lambda device, *, timeout, gap: adapter,
+        lambda device, *, timeout, gap, sample_verify="full": adapter,
     )
 
     code = cli.main(
@@ -241,7 +241,7 @@ def test_sample_import_converts_the_image_when_no_sds_directory_is_given(
     monkeypatch.setattr(
         sampleexec,
         "BridgeSampleExecutor",
-        lambda device, *, timeout, gap: adapter,
+        lambda device, *, timeout, gap, sample_verify="full": adapter,
     )
 
     code = cli.main(
@@ -464,7 +464,7 @@ def test_sample_import_records_plans_samples_and_writes_records_after(
     monkeypatch.setattr(
         sampleexec,
         "BridgeSampleExecutor",
-        lambda device, *, timeout, gap: adapter,
+        lambda device, *, timeout, gap, sample_verify="full": adapter,
     )
     monkeypatch.setattr(cli, "WriteSession", make_session)
     monkeypatch.setattr(

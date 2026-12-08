@@ -47,6 +47,15 @@ On `ctrl+s` the write worker sends and verifies the samples/keymaps through
 `WriteSession`.  A failed sample phase aborts before any record is written.
 The sample phase is not repeated if only the record phase is retried.
 
+The plan screen's `v` key cycles the sample verification level:
+
+- `full` — dump every sample back and compare header and PCM (default);
+- `headers` — probe each slot and compare frames/rate/loop/header only; much
+  faster and catches a missing or prematurely interrupted transfer;
+- `off` — skip the sample probe entirely; keymaps are still dump-back checked.
+
+The CLI equivalent is `--sample-verify full|headers|off`.
+
 After a successful import with user waveforms, the app offers the panel
 assignment directly: position the unit on the printed start screen and confirm.
 It drives the same proven switch sequence as `panel-assign`; `A` repeats the
