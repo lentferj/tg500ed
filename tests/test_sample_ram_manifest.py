@@ -10,12 +10,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from textual.widgets import Static
+from textual.widgets import DataTable, Static
 
 from tg500 import wvall
 from tg500ed.app import Tg500edApp
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.sample_ram import (
+    SAMPLE_TABLE_ID,
+    WAVE_TABLE_ID,
     SampleRamRow,
     SampleRamScreen,
     free_slots_text,
@@ -154,3 +156,24 @@ async def test_render_summary_is_safe_without_rows_or_manifest() -> None:
         text = str(screen.query_one(SUMMARY_ID, Static).render())
         assert "manifest: not built" in text
         assert "live: sample slots not read yet" in text
+
+
+@pytest.mark.asyncio
+async def test_wave_pane_is_hidden_until_a_source_is_loaded(tmp_path: Path) -> None:
+    path = tmp_path / "set.G01"
+    path.write_bytes(_image())
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test() as pilot:
+        screen = SampleRamScreen(device=None, demo=True)
+        app.push_screen(screen)
+        await pilot.pause()
+
+        waves = screen.query_one(f"#{WAVE_TABLE_ID}", DataTable)
+        samples = screen.query_one(f"#{SAMPLE_TABLE_ID}", DataTable)
+        assert waves.display is False
+        assert str(samples.styles.width) == "1fr"
+
+        screen._load_source(str(path))
+        await pilot.pause()
+        assert waves.display is True
+        assert str(samples.styles.width) == "66"

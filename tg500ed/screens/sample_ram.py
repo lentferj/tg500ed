@@ -647,9 +647,13 @@ class SampleRamScreen(ModalScreen[None]):
     def _render_waves(self) -> None:
         try:
             table = self.query_one(f"#{WAVE_TABLE_ID}", DataTable)
+            samples = self.query_one(f"#{SAMPLE_TABLE_ID}", DataTable)
         except Exception:
             return
         table.clear()
+        has_rows = bool(self._wave_rows)
+        table.display = has_rows
+        samples.styles.width = 66 if has_rows else "1fr"
         for row in self._wave_rows:
             table.add_row(
                 f"{row.number:02d}",
@@ -748,6 +752,11 @@ class SampleRamScreen(ModalScreen[None]):
             pass
 
     def action_focus_waves(self) -> None:
+        if not self._wave_rows:
+            self._set_status(
+                "waveform worksheet is empty; press o to load a .G01 / SY85WVALL source"
+            )
+            return
         try:
             self.query_one(f"#{WAVE_TABLE_ID}", DataTable).focus()
         except Exception:
