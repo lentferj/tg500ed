@@ -14,7 +14,8 @@ session, the read-back and the undo inverse.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from textual.app import ComposeResult
@@ -26,7 +27,68 @@ from textual.widgets import DataTable, Static
 from tg500ed.ui.legend import Legend
 from tg500ed.ui.status import status_class
 
-__all__ = ["ImportPlanScreen"]
+__all__ = ["ImportPlanScreen", "SamplePlanRow", "sample_plan_rows"]
+
+
+@dataclass(frozen=True)
+class SamplePlanRow:
+    """One read-only row of the sample phase of an import plan."""
+
+    number: int
+    frames: int = 0
+    rate: float | None = None
+    target_slot: int = 0
+    waveform: str = "-"
+    role: str = "sample"
+
+
+def _image_samples(image: Any) -> tuple[Any, ...]:
+    """Return the source samples of a wave image, tolerating either shape."""
+    samples = getattr(image, "samples", None)
+    if samples is not None:
+        return tuple(samples)
+    collected: list[Any] = []
+    for wave in getattr(image, "waveforms", ()) or ():
+        collected.extend(getattr(wave, "samples", ()) or ())
+    return tuple(collected)
+
+
+def _sample_plan_row(entry: Any, image: Any, role: str) -> SamplePlanRow:
+    """Build one sample or keymap row, filling what the image can supply."""
+    number = getattr(entry, "source_number", 0)
+    target_slot = getattr(entry, "target_slot", 0)
+    waveform_number = getattr(entry, "waveform_number", 0)
+    frames = 0
+    waveform = f"W{waveform_number:02d}"
+    if image is not None:
+        for sample in _image_samples(image):
+            if getattr(sample, "index", None) == number:
+                frames = getattr(sample, "frames", 0)
+                break
+        for wave in getattr(image, "waveforms", ()) or ():
+            if getattr(wave, "index", None) == waveform_number:
+                waveform = str(getattr(wave, "name", waveform))
+                break
+    return SamplePlanRow(
+        number=number,
+        frames=frames,
+        rate=None,
+        target_slot=target_slot,
+        waveform=waveform,
+        role=role,
+    )
+
+
+def sample_plan_rows(plan: Any, image: Any = None) -> list[SamplePlanRow]:
+    """Build the read-only sample-phase rows of an import plan."""
+    if plan is None:
+        return []
+    rows: list[SamplePlanRow] = []
+    for entry in getattr(plan, "samples", ()) or ():
+        rows.append(_sample_plan_row(entry, image, "sample"))
+    for entry in getattr(plan, "keymaps", ()) or ():
+        rows.append(_sample_plan_row(entry, image, "keymap"))
+    return rows
 
 
 class ImportPlanScreen(ModalScreen[Any | None]):
@@ -61,6 +123,11 @@ class ImportPlanScreen(ModalScreen[Any | None]):
     #import-plan-protect.off { color: $text-muted; }
     #import-plan-table { height: 1fr; }
     #import-plan-notes { height: auto; color: $warning; }
+    #import-plan-samples-title { height: auto; text-style: bold; }
+    #import-plan-samples { height: 8; }
+    #import-plan-panel.required {
+        background: $error; color: $text; text-style: bold;
+    }
     #import-plan-status {
         height: auto; padding: 0 1;
     }
@@ -72,7 +139,7 @@ class ImportPlanScreen(ModalScreen[Any | None]):
     }
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the optional review seams are keyword-only
         self,
         plan: Any,
         *,
@@ -80,6 +147,10 @@ class ImportPlanScreen(ModalScreen[Any | None]):
         title: str = "Import plan",
         protect_check: Callable[[], bool] | None = None,
         on_protect_off: Callable[[], bool] | None = None,
+        sample_plan: Any = None,
+        image: Any = None,
+        panel_assignment_required: bool = True,
+        sample_warnings: Iterable[str] = (),
     ) -> None:
         super().__init__()
         self._plan = plan
@@ -87,12 +158,20 @@ class ImportPlanScreen(ModalScreen[Any | None]):
         self._title = str(title)
         self._protect_check = protect_check
         self._on_protect_off = on_protect_off
+        self._sample_plan = sample_plan
+        self._image = image
+        self._panel_assignment_required = panel_assignment_required
+        self._sample_warnings = tuple(sample_warnings)
         self._protect = False
         self._notice = ""
 
     @property
     def plan(self) -> Any:
         return self._plan
+
+    @property
+    def sample_plan(self) -> Any:
+        return self._sample_plan
 
     @property
     def gate(self) -> Any:
@@ -112,6 +191,11 @@ class ImportPlanScreen(ModalScreen[Any | None]):
                 id="import-plan-table", cursor_type="row", zebra_stripes=True
             )
             yield Static("", id="import-plan-notes", markup=False)
+            yield Static("Sample phase", id="import-plan-samples-title")
+            yield DataTable(
+                id="import-plan-samples", cursor_type="row", zebra_stripes=True
+            )
+            yield Static("", id="import-plan-panel", markup=False)
             yield Static("", id="import-plan-status", markup=False)
             yield Legend(
                 ("↑↓ move", "w arm", "p BulkPr off", "ctrl+s import", "esc cancel"),
@@ -135,16 +219,21 @@ class ImportPlanScreen(ModalScreen[Any | None]):
             )
         roots = sum(1 for step in steps if getattr(step, "root", False))
         dependencies = len(steps) - roots
-        self.query_one("#import-plan-summary", Static).update(
+        summary = (
             f"{len(steps)} record(s): {roots} selected, "
             f"{dependencies} dependenc{'y' if dependencies == 1 else 'ies'} "
             "· this overwrites stored memory"
         )
+        self.query_one("#import-plan-summary", Static).update(summary)
+        self._render_sample_phase()
+
         notes: list[str] = []
         for warning in getattr(self._plan, "warnings", ()) or ():
             notes.append(f"warning: {warning}")
         for skipped in getattr(self._plan, "skipped", ()) or ():
             notes.append(f"skipped: {skipped}")
+        for warning in self._sample_warnings:
+            notes.append(f"sample: {warning}")
         self.query_one("#import-plan-notes", Static).update("\n".join(notes))
         self._refresh_gate()
         if self._protect:
@@ -154,6 +243,51 @@ class ImportPlanScreen(ModalScreen[Any | None]):
             )
         if steps:
             table.focus()
+
+    def _render_sample_phase(self) -> None:
+        """Render the read-only sample phase and its summary suffix."""
+        rows = sample_plan_rows(self._sample_plan, self._image)
+        if rows:
+            sample_count = sum(1 for row in rows if row.role == "sample")
+            keymap_count = sum(1 for row in rows if row.role == "keymap")
+            summary_static = self.query_one("#import-plan-summary", Static)
+            summary = str(summary_static.content)
+            summary += f" · {sample_count} sample(s), {keymap_count} keymap(s)"
+            summary_static.update(summary)
+
+        sample_title = self.query_one("#import-plan-samples-title", Static)
+        sample_table = self.query_one("#import-plan-samples", DataTable)
+        for column in ("#", "rate/frames", "target", "waveform", "role"):
+            sample_table.add_column(column)
+        if rows:
+            for row in rows:
+                if row.rate is not None:
+                    rate_frames = f"{row.rate:.0f} Hz · {row.frames} fr"
+                elif row.frames:
+                    rate_frames = f"{row.frames} fr"
+                else:
+                    rate_frames = "-"
+                sample_table.add_row(
+                    f"S{row.number:02d}",
+                    rate_frames,
+                    f"{row.target_slot:02d}",
+                    row.waveform,
+                    row.role,
+                )
+        else:
+            sample_title.display = False
+            sample_table.display = False
+
+        panel = self.query_one("#import-plan-panel", Static)
+        if self._panel_assignment_required and rows:
+            panel.update(
+                "panel assignment required: confirm waveform "
+                "Enable/From/To and names on the panel"
+            )
+            panel.add_class("required")
+        else:
+            panel.update("")
+            panel.remove_class("required")
 
     def _refresh_gate(self) -> None:
         armed = bool(getattr(self.gate, "armed", False))

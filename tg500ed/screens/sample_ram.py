@@ -21,7 +21,7 @@ to the unit or opens a port by itself.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -32,7 +32,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
-from tg500 import dumps, sds, wvall
+from tg500 import dumps, sampleplan, sds, wvall
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.file_picker import FilePickerScreen
 from tg500ed.ui.legend import Legend
@@ -45,6 +45,8 @@ __all__ = [
     "SampleRamScreen",
     "WaveRow",
     "decode_sample_frame",
+    "free_slots_text",
+    "occupied_sample_numbers",
     "read_sample_rows",
     "wave_rows",
 ]
@@ -244,6 +246,21 @@ def wave_rows(image: wvall.WaveImage | None) -> list[WaveRow]:
     return rows
 
 
+def occupied_sample_numbers(rows: Iterable[SampleRamRow]) -> set[int]:
+    """Return the sample numbers that are mapped or carry SDS sample data."""
+    return {row.number for row in rows if row.mapped or row.frames}
+
+
+def free_slots_text(occupied: Iterable[int], *, limit: int = 64) -> str:
+    """Describe the target's free sample slots in ascending order."""
+    occupied_set = set(occupied)
+    free = [number for number in range(limit) if number not in occupied_set]
+    if not free:
+        return f"free sample slots: none ({limit} of {limit} in use)"
+    slots = ", ".join(str(number) for number in free)
+    return f"free sample slots: {len(free)} of {limit} ({slots})"
+
+
 def _setup_bulk_protect(device: Any) -> bool | None:
     """Read the setup record's BulkPr switch, or ``None`` when unavailable."""
     try:
@@ -321,12 +338,18 @@ class SampleRamScreen(ModalScreen[None]):
         self._rows: list[SampleRamRow] = []
         self._wave_rows: list[WaveRow] = []
         self._image: wvall.WaveImage | None = None
+        self._manifest: sampleplan.Manifest | None = None
         self._bulk_protect: bool | None = None
         self._closed = False
         self._sds_timer: Any = None
         self._wait_timer: Any = None
         self._probe_index = 0
         self._client: sds.SdsClient | None = None
+
+    @property
+    def manifest(self) -> sampleplan.Manifest | None:
+        """The source manifest built from the loaded worksheet, if any."""
+        return self._manifest
 
     # --- layout ---------------------------------------------------------
 
@@ -577,6 +600,20 @@ class SampleRamScreen(ModalScreen[None]):
                 f"{self._image.used_sample_count} sample flag(s) — worksheet, "
                 "not read from the unit"
             )
+        if self._manifest is None:
+            lines.append(
+                "manifest: not built (press o to choose a .G01 / SY85WVALL source)"
+            )
+        else:
+            lines.append(
+                f"manifest: {len(self._manifest.waveforms)} waveform(s), "
+                f"{len(self._manifest.samples)} sample(s); panel assignment "
+                f"{self._manifest.panel_assignment}"
+            )
+        if self._rows:
+            lines.append(free_slots_text(occupied_sample_numbers(self._rows)))
+        else:
+            lines.append("free sample slots: unknown (no 0040SA read)")
         try:
             self.query_one("#wave-ram-summary", Static).update("\n".join(lines))
         except Exception:
@@ -686,6 +723,7 @@ class SampleRamScreen(ModalScreen[None]):
             self._set_status(f"source: {exc}")
             return
         self._image = image
+        self._manifest = sampleplan.manifest_from_image(image, source=path)
         self._source_path = path
         self._wave_rows = wave_rows(image)
         self._render_waves()

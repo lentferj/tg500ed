@@ -49,6 +49,8 @@ from tg500 import (
     model,
     params,
     presetnames,
+    sampleplan,
+    wvall,
 )
 from tg500.bridge import (
     DEFAULT_BULK_GAP,
@@ -4667,6 +4669,59 @@ class Tg500edApp(App):
             and getattr(record, "name", "")
         ]
 
+    def _import_wave_image(self) -> Any:
+        """Decode the wave image beside the import source, if it has one.
+
+        A ``.G01`` (or bare image) carries a read-only ``SY85WVALL`` snapshot
+        that the sample phase can describe; a plain record file does not.
+        This only reads the selected file off disk; it never opens a port or
+        sends anything.
+        """
+        source = self._import_source
+        if source is None:
+            return None
+        path = str(getattr(source, "path", "") or "")
+        if not path or not Path(path).is_file():
+            return None
+        try:
+            return wvall.parse(Path(path).read_bytes())
+        except Exception:
+            return None
+
+    def _sample_plan_for_import(self) -> tuple[Any, Any, list[str]]:
+        """Build the read-only sample phase for the current import selection.
+
+        Returns ``(sample_plan_or_None, image_or_None, warnings)``.  The plan
+        only describes what the sample phase would do; nothing here writes to
+        a device and the record write never sends samples or keymaps.
+        """
+        image = self._import_wave_image()
+        if image is None:
+            return None, None, []
+        records = list(self._import_records())
+        if not records:
+            return None, image, []
+        try:
+            plan = sampleplan.plan_samples_for_records(
+                records,
+                source_image=image,
+                target_manifest=None,
+                occupied=(),
+                limit=64,
+                policy="append",
+            )
+        except Exception as exc:
+            return None, image, [f"sample plan unavailable: {exc}"]
+        warnings: list[str] = []
+        if plan.samples or plan.keymaps:
+            warnings.append(
+                "sample phase is review-only in this build; the record write "
+                "does not send samples or keymaps"
+            )
+        else:
+            warnings.append("no user-RAM voices in this selection need samples")
+        return plan, image, warnings
+
     def _choose_import_target_bank(self) -> None:
         records = self._import_records()
         kinds = {getattr(record, "kind", None) for record in records}
@@ -5331,12 +5386,17 @@ class Tg500edApp(App):
             return
         from tg500ed.screens.import_plan import ImportPlanScreen
 
+        sample_plan, image, sample_warnings = self._sample_plan_for_import()
         self.push_screen(
             ImportPlanScreen(
                 plan,
                 gate=self.gate,
                 protect_check=self._bulk_protect_on,
                 on_protect_off=self._bulk_protect_off,
+                sample_plan=sample_plan,
+                image=image,
+                panel_assignment_required=True,
+                sample_warnings=sample_warnings,
             ),
             self._import_plan_selected,
         )

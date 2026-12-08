@@ -1,0 +1,626 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026 tg500ed contributors
+#
+# This file is part of tg500ed.
+#
+# tg500ed is free software: you can redistribute it and/or modify it under the
+# terms of the GNU General Public License as published by the Free Software
+# Foundation, either version 2 of the License, or (at your option) any later
+# version.
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tg500 import sampleexec, sampleplan, sds
+
+
+def _sample(number: int) -> sds.SdsSample:
+    header = sds.SampleHeader(
+        channel=0,
+        number=number,
+        bits=16,
+        period_ns=45255,
+        frames=2,
+        loop_start=0,
+        loop_end=1,
+        loop_type=sds.LOOP_FORWARD,
+    )
+    return sds.SdsSample(header=header, words=(0, 1))
+
+
+def _plan(
+    *,
+    policy: str = "append",
+    samples: tuple[sampleplan.PlannedSampleSend, ...] = (),
+    keymaps: tuple[sampleplan.PlannedSampleSend, ...] = (),
+) -> sampleplan.SamplePlan:
+    return sampleplan.SamplePlan(samples=samples, keymaps=keymaps, policy=policy)
+
+
+class _FakeDevice:
+    def __init__(
+        self,
+        *,
+        fail_sample_at: int | None = None,
+        fail_keymap_at: int | None = None,
+        fail_backup: bool = False,
+        verify_sample_failures: list[str] | None = None,
+        verify_keymap_failures: list[str] | None = None,
+    ) -> None:
+        self.log: list[tuple[Any, ...]] = []
+        self._fail_sample_at = fail_sample_at
+        self._fail_keymap_at = fail_keymap_at
+        self._fail_backup = fail_backup
+        self._verify_sample_failures = verify_sample_failures or []
+        self._verify_keymap_failures = verify_keymap_failures or []
+        self._sends = 0
+        self._keymaps = 0
+
+    def backup_samples(self, destination: Path) -> None:
+        self.log.append(("backup", str(destination)))
+        if self._fail_backup:
+            raise RuntimeError("backup failed")
+
+    def send_sample(self, sample: sds.SdsSample) -> None:
+        self.log.append(("send_sample", sample.header.number))
+        self._sends += 1
+        if self._fail_sample_at == self._sends:
+            raise RuntimeError("sample send failed")
+
+    def send_keymap(self, number: int, payload: bytes) -> None:
+        self.log.append(("send_keymap", number, payload))
+        self._keymaps += 1
+        if self._fail_keymap_at == self._keymaps:
+            raise RuntimeError("keymap send failed")
+
+    def verify_samples(self, samples: Any) -> list[str]:
+        self.log.append(("verify_samples", len(samples)))
+        return list(self._verify_sample_failures)
+
+    def verify_keymaps(self, items: Any) -> list[str]:
+        self.log.append(("verify_keymaps", len(items)))
+        return list(self._verify_keymap_failures)
+
+
+def test_execute_sample_import_success_order(tmp_path: Path) -> None:
+    plan = _plan(
+        samples=(
+            sampleplan.PlannedSampleSend(1, 10, 0),
+            sampleplan.PlannedSampleSend(2, 11, 0),
+        ),
+        keymaps=(
+            sampleplan.PlannedSampleSend(1, 10, 0),
+            sampleplan.PlannedSampleSend(2, 11, 0),
+        ),
+    )
+    device = _FakeDevice()
+    backup = tmp_path / "backup"
+    record_plan = object()
+    record_calls: list[Any] = []
+
+    def record_writer(value: Any) -> None:
+        record_calls.append(value)
+        device.log.append(("record", value))
+
+    result = sampleexec.execute_sample_import(
+        plan,
+        device=device,
+        backup_dir=backup,
+        samples={1: _sample(1), 2: _sample(2)},
+        keymaps={1: b"one", 2: b"two"},
+        record_plan=record_plan,
+        record_writer=record_writer,
+    )
+
+    assert device.log == [
+        ("backup", str(backup)),
+        ("send_sample", 1),
+        ("send_sample", 2),
+        ("send_keymap", 10, b"one"),
+        ("send_keymap", 11, b"two"),
+        ("verify_samples", 2),
+        ("verify_keymaps", 2),
+        ("record", record_plan),
+    ]
+    assert record_calls == [record_plan]
+    assert [phase.phase for phase in result.phases] == [
+        sampleexec.PHASE_BACKUP,
+        sampleexec.PHASE_SAMPLES,
+        sampleexec.PHASE_KEYMAPS,
+        sampleexec.PHASE_VERIFY,
+        sampleexec.PHASE_RECORDS,
+    ]
+    assert all(phase.ok for phase in result.phases)
+    assert result.ok is True
+    assert result.record_written is True
+    assert result.samples_sent == 2
+    assert result.samples_remain is False
+    assert result.panel_assignment_required is True
+
+
+def test_execute_sample_import_sample_failure_skips_rest(tmp_path: Path) -> None:
+    plan = _plan(
+        samples=(
+            sampleplan.PlannedSampleSend(1, 10, 0),
+            sampleplan.PlannedSampleSend(2, 11, 0),
+        ),
+        keymaps=(sampleplan.PlannedSampleSend(1, 10, 0),),
+    )
+    device = _FakeDevice(fail_sample_at=2)
+    record_calls: list[Any] = []
+
+    result = sampleexec.execute_sample_import(
+        plan,
+        device=device,
+        backup_dir=tmp_path / "backup",
+        samples={1: _sample(1), 2: _sample(2)},
+        keymaps={1: b"one"},
+        record_plan=object(),
+        record_writer=record_calls.append,
+    )
+
+    assert device.log == [
+        ("backup", str(tmp_path / "backup")),
+        ("send_sample", 1),
+        ("send_sample", 2),
+    ]
+    assert record_calls == []
+    samples = result.phase(sampleexec.PHASE_SAMPLES)
+    assert samples is not None
+    assert samples.failed is True
+    assert samples.count == 1
+    for name in (
+        sampleexec.PHASE_KEYMAPS,
+        sampleexec.PHASE_VERIFY,
+        sampleexec.PHASE_RECORDS,
+    ):
+        phase = result.phase(name)
+        assert phase is not None
+        assert phase.skipped is True
+    assert result.record_written is False
+    assert result.samples_remain is True
+
+
+def test_execute_sample_import_refuses_strict_writes(tmp_path: Path) -> None:
+    plan = _plan(
+        policy="strict",
+        samples=(sampleplan.PlannedSampleSend(1, 10, 0),),
+    )
+    device = _FakeDevice()
+
+    with pytest.raises(sampleexec.SampleExecError):
+        sampleexec.execute_sample_import(
+            plan,
+            device=device,
+            backup_dir=tmp_path / "backup",
+            samples={1: _sample(1)},
+        )
+
+    assert device.log == []
+
+
+def test_execute_sample_import_refuses_missing_sds_sample(tmp_path: Path) -> None:
+    plan = _plan(samples=(sampleplan.PlannedSampleSend(1, 10, 0),))
+    device = _FakeDevice()
+
+    with pytest.raises(sampleexec.SampleExecError):
+        sampleexec.execute_sample_import(
+            plan,
+            device=device,
+            backup_dir=tmp_path / "backup",
+        )
+
+    assert device.log == []
+
+
+def _one_sample_keymap_plan() -> sampleplan.SamplePlan:
+    return _plan(
+        samples=(sampleplan.PlannedSampleSend(1, 10, 0),),
+        keymaps=(sampleplan.PlannedSampleSend(1, 10, 0),),
+    )
+
+
+def test_execute_sample_import_record_failure_leaves_samples(tmp_path: Path) -> None:
+    plan = _one_sample_keymap_plan()
+    device = _FakeDevice()
+    backup = tmp_path / "backup"
+
+    def record_writer(value: Any) -> None:
+        raise RuntimeError("record write refused")
+
+    result = sampleexec.execute_sample_import(
+        plan,
+        device=device,
+        backup_dir=backup,
+        samples={1: _sample(1)},
+        keymaps={1: b"one"},
+        record_plan=object(),
+        record_writer=record_writer,
+    )
+
+    assert device.log == [
+        ("backup", str(backup)),
+        ("send_sample", 1),
+        ("send_keymap", 10, b"one"),
+        ("verify_samples", 1),
+        ("verify_keymaps", 1),
+    ]
+    records = result.phase(sampleexec.PHASE_RECORDS)
+    assert records is not None
+    assert records.failed is True
+    assert "record write refused" in records.error
+    assert result.record_written is False
+    assert result.samples_remain is True
+    assert result.restored is False
+    assert result.ok is False
+
+
+def test_execute_sample_import_record_failure_restores(tmp_path: Path) -> None:
+    plan = _one_sample_keymap_plan()
+    device = _FakeDevice()
+    backup = tmp_path / "backup"
+    restored_paths: list[Path] = []
+
+    def restore(path: Path) -> None:
+        restored_paths.append(path)
+
+    def record_writer(value: Any) -> None:
+        raise RuntimeError("record write refused")
+
+    result = sampleexec.execute_sample_import(
+        plan,
+        device=device,
+        backup_dir=backup,
+        samples={1: _sample(1)},
+        keymaps={1: b"one"},
+        record_plan=object(),
+        record_writer=record_writer,
+        restore=restore,
+    )
+
+    assert restored_paths == [backup]
+    assert result.restored is True
+    assert result.samples_remain is False
+    records = result.phase(sampleexec.PHASE_RECORDS)
+    assert records is not None
+    assert records.failed is True
+
+
+def test_execute_sample_import_restore_failure_keeps_samples(tmp_path: Path) -> None:
+    plan = _one_sample_keymap_plan()
+    device = _FakeDevice()
+
+    def restore(path: Path) -> None:
+        raise RuntimeError("restore failed")
+
+    def record_writer(value: Any) -> None:
+        raise RuntimeError("record write refused")
+
+    result = sampleexec.execute_sample_import(
+        plan,
+        device=device,
+        backup_dir=tmp_path / "backup",
+        samples={1: _sample(1)},
+        keymaps={1: b"one"},
+        record_plan=object(),
+        record_writer=record_writer,
+        restore=restore,
+    )
+
+    assert result.restored is False
+    assert result.samples_remain is True
+    records = result.phase(sampleexec.PHASE_RECORDS)
+    assert records is not None
+    assert records.failed is True
+
+
+def test_execute_sample_import_keymap_failure_skips_rest(tmp_path: Path) -> None:
+    plan = _plan(
+        samples=(
+            sampleplan.PlannedSampleSend(1, 10, 0),
+            sampleplan.PlannedSampleSend(2, 11, 0),
+        ),
+        keymaps=(
+            sampleplan.PlannedSampleSend(1, 10, 0),
+            sampleplan.PlannedSampleSend(2, 11, 0),
+        ),
+    )
+    device = _FakeDevice(fail_keymap_at=2)
+    backup = tmp_path / "backup"
+    record_calls: list[Any] = []
+
+    result = sampleexec.execute_sample_import(
+        plan,
+        device=device,
+        backup_dir=backup,
+        samples={1: _sample(1), 2: _sample(2)},
+        keymaps={1: b"one", 2: b"two"},
+        record_plan=object(),
+        record_writer=record_calls.append,
+    )
+
+    assert device.log == [
+        ("backup", str(backup)),
+        ("send_sample", 1),
+        ("send_sample", 2),
+        ("send_keymap", 10, b"one"),
+        ("send_keymap", 11, b"two"),
+    ]
+    keymaps = result.phase(sampleexec.PHASE_KEYMAPS)
+    assert keymaps is not None
+    assert keymaps.failed is True
+    assert keymaps.count == 1
+    for name in (sampleexec.PHASE_VERIFY, sampleexec.PHASE_RECORDS):
+        phase = result.phase(name)
+        assert phase is not None
+        assert phase.skipped is True
+    assert record_calls == []
+    assert result.samples_remain is True
+
+
+def test_execute_sample_import_verification_failure_skips_records(
+    tmp_path: Path,
+) -> None:
+    plan = _one_sample_keymap_plan()
+    device = _FakeDevice(verify_sample_failures=["sample 1 differs"])
+    backup = tmp_path / "backup"
+    record_calls: list[Any] = []
+
+    result = sampleexec.execute_sample_import(
+        plan,
+        device=device,
+        backup_dir=backup,
+        samples={1: _sample(1)},
+        keymaps={1: b"one"},
+        record_plan=object(),
+        record_writer=record_calls.append,
+    )
+
+    verify = result.phase(sampleexec.PHASE_VERIFY)
+    assert verify is not None
+    assert verify.failed is True
+    assert "sample 1 differs" in verify.error
+    records = result.phase(sampleexec.PHASE_RECORDS)
+    assert records is not None
+    assert records.skipped is True
+    assert record_calls == []
+    assert result.samples_remain is True
+    assert result.record_written is False
+    assert result.ok is False
+
+
+def test_execute_sample_import_backup_failure_writes_nothing(tmp_path: Path) -> None:
+    plan = _one_sample_keymap_plan()
+    device = _FakeDevice(fail_backup=True)
+    backup = tmp_path / "backup"
+    record_calls: list[Any] = []
+
+    result = sampleexec.execute_sample_import(
+        plan,
+        device=device,
+        backup_dir=backup,
+        samples={1: _sample(1)},
+        keymaps={1: b"one"},
+        record_plan=object(),
+        record_writer=record_calls.append,
+    )
+
+    assert device.log == [("backup", str(backup))]
+    backup_phase = result.phase(sampleexec.PHASE_BACKUP)
+    assert backup_phase is not None
+    assert backup_phase.failed is True
+    for name in (
+        sampleexec.PHASE_SAMPLES,
+        sampleexec.PHASE_KEYMAPS,
+        sampleexec.PHASE_VERIFY,
+        sampleexec.PHASE_RECORDS,
+    ):
+        phase = result.phase(name)
+        assert phase is not None
+        assert phase.skipped is True
+    assert record_calls == []
+    assert result.samples_sent == 0
+    assert result.samples_remain is False
+    assert result.record_written is False
+
+
+def test_execute_sample_import_never_assigns_panel(tmp_path: Path) -> None:
+    def run(confirmed: bool) -> sampleexec.ExecutionResult:
+        device = _FakeDevice()
+        result = sampleexec.execute_sample_import(
+            _one_sample_keymap_plan(),
+            device=device,
+            backup_dir=tmp_path / "backup",
+            samples={1: _sample(1)},
+            keymaps={1: b"one"},
+            record_plan=object(),
+            record_writer=lambda value: None,
+            panel_assignment_confirmed=confirmed,
+        )
+        for call in device.log:
+            lowered = str(call[0]).lower()
+            for word in ("panel", "initialize", "wave"):
+                assert word not in lowered
+        return result
+
+    assert run(False).panel_assignment_required is True
+    assert run(True).panel_assignment_required is False
+
+
+def test_execute_sample_import_without_record_plan_skips_records(
+    tmp_path: Path,
+) -> None:
+    device = _FakeDevice()
+
+    result = sampleexec.execute_sample_import(
+        _one_sample_keymap_plan(),
+        device=device,
+        backup_dir=tmp_path / "backup",
+        samples={1: _sample(1)},
+        keymaps={1: b"one"},
+    )
+
+    records = result.phase(sampleexec.PHASE_RECORDS)
+    assert records is not None
+    assert records.skipped is True
+    assert records.detail == "no record plan"
+    assert result.record_written is False
+    assert result.ok is True
+
+
+def test_execute_sample_import_refuses_missing_keymap(tmp_path: Path) -> None:
+    device = _FakeDevice()
+
+    with pytest.raises(sampleexec.SampleExecError):
+        sampleexec.execute_sample_import(
+            _one_sample_keymap_plan(),
+            device=device,
+            backup_dir=tmp_path / "backup",
+            samples={1: _sample(1)},
+        )
+
+    assert device.log == []
+
+
+def test_execute_sample_import_strict_allows_record_only(tmp_path: Path) -> None:
+    plan = _plan(policy="strict")
+    device = _FakeDevice()
+    record_plan = object()
+    record_calls: list[Any] = []
+
+    result = sampleexec.execute_sample_import(
+        plan,
+        device=device,
+        backup_dir=tmp_path / "backup",
+        record_plan=record_plan,
+        record_writer=record_calls.append,
+    )
+
+    assert record_calls == [record_plan]
+    assert result.record_written is True
+    assert result.samples_sent == 0
+    assert result.ok is True
+    verify = result.phase(sampleexec.PHASE_VERIFY)
+    assert verify is not None
+    assert verify.skipped is True
+
+
+def test_phase_and_status_constants_exist() -> None:
+    assert sampleexec.PHASE_BACKUP == "backup"
+    assert sampleexec.PHASE_SAMPLES == "samples"
+    assert sampleexec.PHASE_KEYMAPS == "keymaps"
+    assert sampleexec.PHASE_VERIFY == "verify"
+    assert sampleexec.PHASE_RECORDS == "records"
+    assert sampleexec.STATUS_OK == "ok"
+    assert sampleexec.STATUS_FAILED == "failed"
+    assert sampleexec.STATUS_SKIPPED == "skipped"
+
+
+def test_default_execution_result_is_empty() -> None:
+    result = sampleexec.ExecutionResult()
+
+    assert result.phases == ()
+    assert result.backup_dir == ""
+    assert result.record_written is False
+    assert result.samples_sent == 0
+    assert result.samples_remain is False
+    assert result.restored is False
+    assert result.panel_assignment_required is True
+
+
+def test_phase_result_status_properties() -> None:
+    ok = sampleexec.PhaseResult(sampleexec.PHASE_SAMPLES, sampleexec.STATUS_OK)
+    failed = sampleexec.PhaseResult(sampleexec.PHASE_VERIFY, sampleexec.STATUS_FAILED)
+    skipped = sampleexec.PhaseResult(
+        sampleexec.PHASE_RECORDS, sampleexec.STATUS_SKIPPED
+    )
+
+    assert ok.ok is True
+    assert ok.failed is False
+    assert ok.skipped is False
+
+    assert failed.ok is False
+    assert failed.failed is True
+    assert failed.skipped is False
+
+    assert skipped.ok is False
+    assert skipped.failed is False
+    assert skipped.skipped is True
+
+
+def test_phase_result_defaults() -> None:
+    phase = sampleexec.PhaseResult("samples", "ok")
+
+    assert phase.detail == ""
+    assert phase.error == ""
+    assert phase.count == 0
+
+
+def test_execution_result_ok_requires_at_least_one_phase() -> None:
+    assert sampleexec.ExecutionResult().ok is False
+
+    result = sampleexec.ExecutionResult(
+        phases=(sampleexec.PhaseResult("backup", "ok"),)
+    )
+
+    assert result.ok is True
+    assert result.failed is False
+
+
+def test_execution_result_with_mixed_phases_is_failed() -> None:
+    result = sampleexec.ExecutionResult(
+        phases=(
+            sampleexec.PhaseResult("backup", "ok"),
+            sampleexec.PhaseResult("samples", "failed", error="no room"),
+            sampleexec.PhaseResult("records", "skipped"),
+        )
+    )
+
+    assert result.ok is False
+    assert result.failed is True
+
+
+def test_execution_result_phase_lookup() -> None:
+    backup = sampleexec.PhaseResult("backup", "ok")
+    result = sampleexec.ExecutionResult(phases=(backup,))
+
+    assert result.phase("backup") is backup
+    assert result.phase("records") is None
+
+
+def test_execution_result_summary_ok() -> None:
+    result = sampleexec.ExecutionResult(
+        phases=(sampleexec.PhaseResult("backup", "ok"),)
+    )
+
+    assert result.summary == "ok"
+
+
+def test_execution_result_summary_without_phases() -> None:
+    assert sampleexec.ExecutionResult().summary == "no phases"
+
+
+def test_execution_result_summary_reports_first_failure() -> None:
+    result = sampleexec.ExecutionResult(
+        phases=(
+            sampleexec.PhaseResult("backup", "ok"),
+            sampleexec.PhaseResult("samples", "failed", error="no room"),
+            sampleexec.PhaseResult("verify", "failed", error="mismatch"),
+        )
+    )
+
+    assert result.summary == "samples: no room"
+
+
+def test_execution_result_summary_falls_back_to_detail_then_failed() -> None:
+    detail = sampleexec.ExecutionResult(
+        phases=(sampleexec.PhaseResult("samples", "failed", detail="short send"),)
+    )
+    bare = sampleexec.ExecutionResult(
+        phases=(sampleexec.PhaseResult("samples", "failed"),)
+    )
+
+    assert detail.summary == "samples: short send"
+    assert bare.summary == "samples: failed"

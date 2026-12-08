@@ -1,0 +1,114 @@
+# Sample-import executor: real-unit command mapping
+
+Status: **W4 is fake-device only** (2026-12-08).
+`tg500.sampleexec.execute_sample_import` has not been run against a unit; this
+file maps its phases onto the existing CLI so W7 (and later work) can execute
+them. Nothing here is a promise that the command sequence has been exercised
+end to end.
+
+## 1. Ordering contract
+
+The executor follows this fixed order and never reorders it:
+
+1. **Sample backup** — the record gate/backup does not cover wave RAM, so a
+   full `sample-backup` is taken first.
+2. **SDS sample sends** — open-loop, in sample-number order.
+3. **`0040SA` keymap sends** — after the samples they describe.
+4. **Batch verification** — samples by header/dump-back, keymaps by dump-back,
+   once after the whole batch (a probe between SDS sends interrupts the
+   receive).
+5. **Record plan write** — only after samples, keymaps and verification pass.
+
+Samples and keymaps always go before records. A sample, keymap or
+verification failure aborts the record phase, so no voice or performance is
+written. A record failure leaves the already-appended samples; the executor
+reports them (`samples_remain`) or restores the sample backup when it was
+given a `restore` callback.
+
+The record `WriteSession` stays separate from the SDS transfer: the executor
+does not wrap wave-RAM traffic in the record gate, and the record writer is
+the existing gated import path. There is **no Wave Initialize** anywhere in
+the executor.
+
+## 2. Real-unit command mapping
+
+Run these read-only/step commands in the order shown.
+
+| Step | Command | Notes |
+| --- | --- | --- |
+| Inventory (read-only) | `tg500cli sample-info --first 0 --last 63 --json` | Number, bits, rate, frames, loop. Compare headers, not just slot numbers. |
+| Sample backup | `tg500cli sample-backup DIR --first 0 --last 63` | Writes `sampleNN.syx` plus `manifest.json` (header fields, SHA-256). Refuses a non-empty `DIR` unless `--force`. |
+| BulkPr off | `tg500cli --allow-write --yes protect off` | Sample Receive is blocked while bulk protect is on. |
+| Samples | `tg500cli sample-bank-send DIR --allow-write --yes --gap 0.05` | SDS open-loop, `sample*.syx` in number order, appends to the next free slot. Do not probe between sends. Verifies after the batch by default. |
+| Keymaps | `tg500cli g01-keymap-send FILE --allow-write --yes` | Sends the planned `0040SA` keymaps (48 for the Ambient/Techno set) and verifies each by dump-back. |
+| Records (preview) | `tg500cli import FILE --to BANK --plan --allow-write --yes` | Still previews and stops: `_cmd_import` checks the write gate before the `--plan` early return. |
+| Records (write) | `tg500cli import FILE --to BANK --allow-write --yes` | Resolves dependencies, rewrites voice/performance pointers, writes through `WriteSession` with a pre-import safety backup. |
+| Validated SysEx | `tg500cli send FILE --allow-write --yes` | Alternative when `FILE` is already a validated dump; validates targets, takes a safety backup, writes through `WriteSession`. |
+
+`import` and `send` are record-only: they never touch wave RAM.
+
+Post-batch verification:
+
+- `tg500cli sample-info --first 0 --last 63 --json` (or the same range used
+  for the send), compared against the planned headers/frames and the backup
+  manifest.
+- the `g01-keymap-send` dump-back comparison, which compares the editable
+  keymap fields.
+- `sample-bank-send` already dumps each sample back and compares headers and
+  data; treat "not dumpable" as a failure for a planned slot.
+
+Compare header fields and frames, not just slot numbers: a wrong slot in the
+append order still answers on a probe.
+
+## 3. Append semantics and planned slots
+
+The TG500 **appends** a received sample to the next free slot; it does not
+overwrite the requested number. Planned target slots are therefore correct
+only when the unit's free-slot order matches the plan. Confirm the order with
+the backup/inventory and verify each sample's header after the batch; do not
+assume a slot merely because the send "succeeded".
+
+There is **no single-sample delete**. Removing or replacing one appended
+sample is not possible by MIDI.
+
+## 4. Rollback
+
+Wave-RAM rollback is all-or-nothing:
+
+- re-send the full `sample-backup` directory (its `sample*.syx`, e.g. with
+  `sample-bank-send`). Because the unit appends, this reproduces the original
+  slots only when the free-slot order is unchanged; otherwise run the panel's
+  Wave Initialize first, then re-send the whole set.
+
+The executor does neither: it never calls Wave Initialize and never re-sends a
+backup on its own. If no `restore` callback is supplied, a failure is reported
+with `samples_remain` rather than silently cleaned up; appended samples stay
+until the operator restores or initializes.
+
+## 5. Panel-only steps
+
+Waveform Enable/From/To and waveform names are still manual under
+`Wave Edit > Waveform`. The worksheet is generated by:
+
+```text
+tg500cli g01-waves FILE --panel
+```
+
+The import stays **incomplete** until the manifest records that the panel
+assignment was confirmed. `0040WV` is ignored by the TG500, and the target's
+waveform table is not readable over MIDI, so the tool cannot verify the
+grouping itself. `g01-keymap-send` covers the per-sample key range, pitch,
+loop and volume; it does not assign a sample to a waveform.
+
+## 6. What W4 does not do
+
+W4 is documentation plus fake-device code. It does **not**:
+
+- open MIDI, call a device or touch hardware;
+- pace packets (the CLI's `--gap 0.05` and settle delays own that);
+- automate panel switches or waveform assignment;
+- run Wave Initialize;
+- perform any write of any kind.
+
+W7 is the only wave that runs these commands on a unit, and only with
+`SAMPLE_IMPORT_HARDWARE=1`.
