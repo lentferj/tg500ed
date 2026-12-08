@@ -117,7 +117,7 @@ tg500cli sample-import IMAGE --records FILE --to BANK
 - `tests/test_panelseq.py`: the proven assignment sequence, dry-run output and
   remote-switch frames.
 
-Gate: **1866 passed, 35 skipped**, `make check` green.
+Gate: **1867 passed, 35 skipped**, `make check` green.
 
 ## Real-unit results
 

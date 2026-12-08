@@ -104,9 +104,25 @@ class ImportProgressScreen(ModalScreen[None]):
             except Exception:
                 pass
 
+    def _dismiss_if_present(self) -> None:
+        """Dismiss only while this screen is still on the app's stack.
+
+        The interval can fire after the worker has already dismissed the
+        dialog, or during shutdown.  A blind ``dismiss`` then pops the default
+        screen and crashes with ``ScreenStackError``.
+        """
+        app = getattr(self, "app", None)
+        stack = getattr(app, "screen_stack", ())
+        if self not in stack:
+            return
+        try:
+            self.dismiss(None)
+        except Exception:
+            pass
+
     def _watch_worker(self) -> None:
         if not getattr(self.app, "_import_running", False):
-            self.dismiss(None)
+            self._dismiss_if_present()
 
     def _show(self) -> None:
         slot = "" if self.current_slot is None else f"{self.current_slot:02d} "
@@ -156,10 +172,10 @@ class ImportProgressScreen(ModalScreen[None]):
         # A finished worker leaves this dialog with nothing to stop; Esc/q
         # must always be a way out, not a second request that nobody reads.
         if not getattr(self.app, "_import_running", False):
-            self.dismiss(None)
+            self._dismiss_if_present()
             return
         if self._request_stop:
-            self.dismiss(None)
+            self._dismiss_if_present()
             return
         self._request_stop = True
         self.set_status("cancelling after the current record ...")

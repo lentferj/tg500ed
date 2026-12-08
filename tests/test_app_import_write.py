@@ -406,6 +406,31 @@ async def test_progress_popup_escapes_when_the_worker_is_done(
 
 
 @pytest.mark.asyncio
+async def test_progress_watchdog_cannot_pop_the_default_screen(
+    tmp_path: Path,
+) -> None:
+    from tg500ed.screens.import_progress import ImportProgressScreen
+
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = ImportProgressScreen(total=4)
+        app.push_screen(screen)
+        await pilot.pause()
+        assert app.screen is screen
+        screen.dismiss(None)
+        await pilot.pause()
+        assert app.screen is not screen
+        app._import_running = False
+
+        # The interval callback can fire after the worker dismissed the popup.
+        screen._watch_worker()
+        await pilot.pause()
+        assert len(app.screen_stack) >= 1
+
+
+@pytest.mark.asyncio
 async def test_planning_popup_consumes_w(tmp_path: Path) -> None:
     from tg500ed.screens.import_planning import ImportPlanningScreen
 
