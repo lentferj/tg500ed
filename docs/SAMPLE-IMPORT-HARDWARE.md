@@ -101,8 +101,11 @@ are not required for recovery.
 
 ## Not tested here
 
-- Waveform names and Enable/From/To are panel-only; `0040WV` is ignored and
-  the target waveform table is not readable over MIDI.
+- Waveform names are panel-only; `0040WV` is ignored and the target waveform
+  table is not readable over MIDI.
+- `panel-assign` is the same switch sequence that was run on 2026-12-06 for
+  W00-W25. It was not re-run in this branch because those assignments are
+  already present; its dry-run sequence is unit-tested.
 - Samples 50–53 are not assigned to a waveform, so a voice using one of them
   directly would need panel assignment before it can sound.
 - No Wave Initialize was run; samples 0–49 were not touched.

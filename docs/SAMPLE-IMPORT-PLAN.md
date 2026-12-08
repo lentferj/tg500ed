@@ -26,8 +26,8 @@ panel assignment remains manual.
   32+ must come from captured SDS files.
 - The target's waveform table **cannot be read back over MIDI**, so the tool
   cannot verify which waveform number holds which samples.
-- Waveform names and the Enable/From/To assignment are **still panel-only**:
-  the TG500 ignores `0040WV`.
+- Waveform Enable/From/To is driven by the proven `panel-assign` switch
+  sequence. Waveform names remain panel-only: the TG500 ignores `0040WV`.
 - A **single voice + its samples** is therefore only automatable when the
   required waveform/sample set is reusable on the target. A new user
   waveform still needs panel assignment and name, and only then a voice
@@ -122,6 +122,7 @@ panel assignment remains manual.
   field is ignored by the TG500.
 - `0040WV` (waveform name/From/To) is ignored on this unit; the target's
   waveform names and assignments are not readable or writable over MIDI.
+  `panel-assign` drives the proven Enable/From/To sequence; names are manual.
 - There is no documented bulk for the sample→waveform assignment; the
   Ambient/Techno set required panel Enable/From/To and panel names.
 
@@ -140,12 +141,12 @@ What cannot be automated today:
 - sending records and samples in one command (`sample-import` covers samples
   and keymaps; `import` covers records);
 - converting embedded PCM for samples 32+ (captured SDS files still work);
-- waveform names and Enable/From/To (`0040WV` ignored);
+- waveform names (`0040WV` ignored; Enable/From/To has `panel-assign`);
 - verifying the target's waveform table (no readback);
 - tying the three stages into one transaction.
 
 So a `.G01` "whole set" import is a **multi-step workflow**, not one command:
-records → samples from SDS → keymaps → panel waveform assignment/names.
+records → samples from SDS → keymaps → `panel-assign` → panel names.
 
 ### 2. Single voice + its samples
 

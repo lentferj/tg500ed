@@ -72,8 +72,10 @@ tg500cli sample-import IMAGE --records FILE --to BANK
   renumbered slot, image conversion, missing source sample, missing
   `--period-ns`, write-gate refusal, volume validation, and a combined
   record+sample run that writes the voice/perf only after verification.
+- `tests/test_panelseq.py`: the proven assignment sequence, dry-run output and
+  remote-switch frames.
 
-Gate: **1850 passed, 35 skipped**, `make check` green.
+Gate: **1857 passed, 35 skipped**, `make check` green.
 
 ## Real-unit results
 
@@ -103,12 +105,15 @@ Samples 0–49 were untouched.  No Wave Initialize was run.  Details:
 
 ## Remaining work
 
-### Panel-only
+### Panel steps
 
-- Waveform Enable/From/To assignment.
-- Waveform names.  `0040WV` is ignored by the TG500 and the target waveform
-  table is not readable over MIDI.
-- Because samples 50–52 are test samples that are not assigned to a waveform,
+- Waveform Enable/From/To assignment is integrated as
+  `tg500cli panel-assign FILE`; it reproduces the sequence proven on the unit.
+  The panel must start on the Assign screen immediately before the first
+  waveform, and there is no readback.
+- Waveform names remain manual.  `0040WV` is ignored by the TG500 and the
+  target waveform table is not readable over MIDI.
+- Because samples 50–53 are test samples that are not assigned to a waveform,
   a voice using them cannot sound until the panel assignment is done.
 
 ### Product gaps that are not panel work

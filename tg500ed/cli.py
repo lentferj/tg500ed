@@ -51,6 +51,7 @@ from tg500 import (
     livenames,
     messages,
     model,
+    panelseq,
     params,
     sampleexec,
     sampleplan,
@@ -2532,6 +2533,56 @@ def _cmd_g01_convert(_device: Bridge | None, args: argparse.Namespace) -> None:
     print("note: VCE3/VCE4 target Int1/Int2 too; load one pair at a time")
 
 
+def _cmd_panel_assign(device: Bridge | None, args: argparse.Namespace) -> None:
+    """Drive the proven Wave Edit assignment sequence for selected waveforms."""
+    image = wvall.parse(Path(args.file).read_bytes())
+    selection = None if not args.waveform else set(args.waveform)
+    try:
+        assignments = panelseq.waveform_assignments(image, selection)
+    except panelseq.PanelSequenceError as exc:
+        raise CliError(str(exc), code=2) from exc
+    if not assignments:
+        raise CliError("no waveforms to assign", code=2)
+    for number, name, first, last, extra, _steps in assignments:
+        target = "all" if extra else f"{first:02d}-{last:02d}"
+        print(
+            f"W{number:02d} {name:<8} samples {first:02d}-{last:02d} "
+            f"(To +{extra}, group {target})"
+        )
+    if args.dry_run:
+        for number, _name, _first, _last, _extra, steps in assignments:
+            print(f"W{number:02d}: {' '.join(steps)}")
+        print(
+            "dry run: start on the Assign screen immediately before the first "
+            "waveform above; no switch was sent"
+        )
+        return
+    if device is None:
+        raise CliError("panel-assign needs a unit", code=2)
+    if not (args.allow_write and args.yes):
+        raise CliError(
+            "panel-assign changes the waveform table; pass --allow-write and --yes",
+            code=2,
+        )
+    print(
+        "starting the blind assignment sequence; the unit must be on the "
+        "Assign screen immediately before the first waveform above"
+    )
+    tapper = panelseq.PanelTapper(
+        device,
+        press=float(args.press),
+        release=float(args.release),
+        settle=float(args.settle),
+    )
+    for number, _name, _first, _last, _extra, steps in assignments:
+        print(f"assigning W{number:02d} ...", flush=True)
+        tapper.run(steps)
+    print(
+        "sequence sent; there is no waveform-table readback, so verify the "
+        "panel with g01-waves FILE --panel"
+    )
+
+
 def _cmd_switch(device: Bridge | None, args: argparse.Namespace) -> None:
     if args.list:
         rows = [
@@ -2613,6 +2664,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "sample-send": _cmd_sample_send,
     "sample-bank-send": _cmd_sample_bank_send,
     "sample-import": _cmd_sample_import,
+    "panel-assign": _cmd_panel_assign,
     "g01-info": _cmd_g01_info,
     "g01-waves": _cmd_g01_waves,
     "g01-keymap-send": _cmd_g01_keymap_send,
@@ -2651,6 +2703,7 @@ _WRITE_COMMANDS = {
     "db-send",
     "g01-keymap-send",
     "sample-import",
+    "panel-assign",
     "set-fx",
     "set-pctable",
 }
@@ -2674,20 +2727,25 @@ def _is_offline(args: argparse.Namespace) -> bool:
         offline = (
             getattr(args, "bank", None) is None and getattr(args, "db", None) is None
         )
-    elif keymap_dry_run or args.command in {
-        "db-import",
-        "db-list",
-        "db-fav",
-        "g01-info",
-        "g01-waves",
-        "g01-convert",
-        "db-rate",
-        "db-tag",
-        "db-note",
-        "db-dedupe",
-        "db-reindex",
-        "syx",
-    }:
+    elif (
+        (args.command == "panel-assign" and args.dry_run)
+        or keymap_dry_run
+        or args.command
+        in {
+            "db-import",
+            "db-list",
+            "db-fav",
+            "g01-info",
+            "g01-waves",
+            "g01-convert",
+            "db-rate",
+            "db-tag",
+            "db-note",
+            "db-dedupe",
+            "db-reindex",
+            "syx",
+        }
+    ):
         offline = True
     elif args.command == "backup":
         offline = args.backup_command == "list"
@@ -3255,6 +3313,26 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         action="store_true",
         help="print the exact Wave Edit panel worksheet",
     )
+
+    sp = sub.add_parser(
+        "panel-assign",
+        help="drive the proven Wave Edit Enable/From/To switch sequence",
+    )
+    sp.add_argument("file", help="path to the .G01 or SY85WVALL image")
+    sp.add_argument(
+        "--waveform",
+        type=int,
+        action="append",
+        default=None,
+        metavar="N",
+        help="source waveform number to assign (repeatable; default all)",
+    )
+    sp.add_argument(
+        "--dry-run", action="store_true", help="print the taps without sending"
+    )
+    sp.add_argument("--press", type=float, default=0.06)
+    sp.add_argument("--release", type=float, default=0.12)
+    sp.add_argument("--settle", type=float, default=0.3)
 
     sp = sub.add_parser(
         "g01-keymap-send",

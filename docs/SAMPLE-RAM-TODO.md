@@ -3,8 +3,8 @@
 Status: **sample path complete, panel-only steps remain** (2026-12-08). On
 branch `sample-import` the `SY85WVALL` PCM decode, sample conversion, planning
 and executor now exist as library APIs plus the `sample-import` CLI command
-and a real-unit `BridgeSampleExecutor`. Waveform assignment and names remain
-panel-only.
+and a real-unit `BridgeSampleExecutor`. Waveform Enable/From/To is driven by
+the proven `panel-assign` switch sequence; names remain panel-only.
 
 ## What is known
 
@@ -291,8 +291,8 @@ banks.
    - done: `g01-waves --panel` generates the 26 waveform names and From/To
      ranges.
    - done: the panel switch automation assigned `Enable`/`From`/`To` for
-     W00-W25. The scripts and the exact key sequence are in
-     `/home/lentferj/Dokumente/SYNTHS/Yamaha TG500/Panel Automation/`.
+     W00-W25. The sequence is now integrated as `tg500cli panel-assign`;
+     `--dry-run` prints the taps.
      Re-run on 2026-12-07 after the firmware-check reset; W00 `00–02` and
      W25 `47–47` confirmed.
    - **todo: waveform names.** Current state: after the 2026-12-07 reset all

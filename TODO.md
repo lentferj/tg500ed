@@ -12,8 +12,8 @@ The full plan is `docs/IMPLEMENTATION-PROMPT.md`.
   [docs/SAMPLE-RAM-TODO.md](docs/SAMPLE-RAM-TODO.md).** The SY85 `.G01`
   reader, WVALL PCM/keymap decode, SDS core, sample planning and the
   `sample-import` executor and the combined record+sample transaction exist
-  on `sample-import`. The remaining work is panel-only waveform
-  assignment/names. This is not merged into `master`.
+  on `sample-import`. Waveform Enable/From/To is driven by `panel-assign`;
+  only waveform names remain manual. This is not merged into `master`.
 - **Sequencer editing.** The SY85 profile carries sequencer and rhythm
   data; the TG500 does not have a sequencer in the sense the SY85 does.
   Neither is decoded or driven by v1. The SY85 manuals are read for the
