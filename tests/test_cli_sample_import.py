@@ -238,8 +238,11 @@ def test_sample_import_renumbers_to_the_free_slot_and_runs(
     monkeypatch.setattr(
         sampleplan,
         "inventory",
-        lambda device, *, timeout: [
-            sampleplan.SampleSlot(number=n, occupied=n == 0) for n in range(64)
+        lambda device, *, timeout, channel=0: [
+            sampleplan.SampleSlot(
+                number=n, occupied=n == 0, frames=100 if n == 0 else 0
+            )
+            for n in range(64)
         ],
     )
     monkeypatch.setattr(
@@ -282,7 +285,9 @@ def test_sample_import_converts_the_image_when_no_sds_directory_is_given(
     monkeypatch.setattr(
         sampleplan,
         "inventory",
-        lambda device, *, timeout: [sampleplan.SampleSlot(number=n) for n in range(64)],
+        lambda device, *, timeout, channel=0: [
+            sampleplan.SampleSlot(number=n) for n in range(64)
+        ],
     )
     monkeypatch.setattr(
         sampleexec,
@@ -327,7 +332,9 @@ def test_sample_import_refuses_a_missing_source_sample(
     monkeypatch.setattr(
         sampleplan,
         "inventory",
-        lambda device, *, timeout: [sampleplan.SampleSlot(number=n) for n in range(64)],
+        lambda device, *, timeout, channel=0: [
+            sampleplan.SampleSlot(number=n) for n in range(64)
+        ],
     )
 
     code = cli.main(
@@ -359,7 +366,9 @@ def test_sample_import_needs_a_period_or_sds_directory(
     monkeypatch.setattr(
         sampleplan,
         "inventory",
-        lambda device, *, timeout: [sampleplan.SampleSlot(number=n) for n in range(64)],
+        lambda device, *, timeout, channel=0: [
+            sampleplan.SampleSlot(number=n) for n in range(64)
+        ],
     )
 
     code = cli.main(
@@ -404,7 +413,9 @@ def test_sample_import_parser_rejects_a_bad_keymap_volume(
     monkeypatch.setattr(
         sampleplan,
         "inventory",
-        lambda device, *, timeout: [sampleplan.SampleSlot(number=n) for n in range(64)],
+        lambda device, *, timeout, channel=0: [
+            sampleplan.SampleSlot(number=n) for n in range(64)
+        ],
     )
 
     code = cli.main(
@@ -505,7 +516,9 @@ def test_sample_import_records_plans_samples_and_writes_records_after(
     monkeypatch.setattr(
         sampleplan,
         "inventory",
-        lambda device, *, timeout: [sampleplan.SampleSlot(number=n) for n in range(64)],
+        lambda device, *, timeout, channel=0: [
+            sampleplan.SampleSlot(number=n) for n in range(64)
+        ],
     )
     monkeypatch.setattr(
         sampleexec,
@@ -557,3 +570,103 @@ def test_sample_import_records_plans_samples_and_writes_records_after(
     out = capsys.readouterr().out
     assert "records: 2 written" in out
     assert "samples, keymaps and records are written" in out
+
+
+def test_channel_index_default() -> None:
+    """_channel_index returns 0 when args.channel is None."""
+    from argparse import Namespace
+
+    args = Namespace(channel=None)
+    assert cli._channel_index(args) == 0
+
+
+def test_channel_index_explicit() -> None:
+    """_channel_index returns 0-based index for explicit channel."""
+    from argparse import Namespace
+
+    args = Namespace(channel=1)
+    assert cli._channel_index(args) == 0
+    args = Namespace(channel=2)
+    assert cli._channel_index(args) == 1
+    args = Namespace(channel=10)
+    assert cli._channel_index(args) == 9
+
+
+def test_source_samples_warning_unparsable(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """_source_samples prints warning to stderr for unparsable files."""
+    samples_dir = tmp_path / "samples"
+    samples_dir.mkdir()
+    # Create a file that cannot be parsed as SDS
+    (samples_dir / "sample99.syx").write_bytes(b"\x00\x01\x02\x03")
+    # Create a valid SDS file
+    from tg500 import sds
+
+    # Write a valid SDS sample
+    valid_data = sds.build_file(
+        sds.SdsSample(
+            sds.SampleHeader(
+                channel=0,
+                number=42,
+                bits=16,
+                period_ns=45255,
+                frames=4,
+                loop_start=1,
+                loop_end=3,
+                loop_type=sds.LOOP_FORWARD,
+            ),
+            words=(1, 2, 3, 4),
+        )
+    )
+    (samples_dir / "sample42.syx").write_bytes(valid_data)
+
+    code = cli._source_samples(samples_dir)
+
+    # Should have the valid sample
+    assert 42 in code
+    # Should have warning about unparsable file captured by capsys
+    _out, err = capsys.readouterr()
+    assert "cannot parse" in err
+    # Should have the valid sample
+    assert len(code) == 1
+    assert 42 in code
+
+
+def test_source_samples_warning_duplicate(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """Duplicate sample numbers warn and keep the first."""
+    from tg500 import sds
+    from tg500ed import cli
+
+    samples_dir = tmp_path / "samples"
+    samples_dir.mkdir()
+
+    # Write two SDS samples with the same number
+    data = sds.build_file(
+        sds.SdsSample(
+            sds.SampleHeader(
+                channel=0,
+                number=10,
+                bits=16,
+                period_ns=45255,
+                frames=4,
+                loop_start=1,
+                loop_end=3,
+                loop_type=sds.LOOP_FORWARD,
+            ),
+            words=(1, 2, 3, 4),
+        )
+    )
+    (samples_dir / "sample10a.syx").write_bytes(data)
+    (samples_dir / "sample10b.syx").write_bytes(data)
+
+    code = cli._source_samples(samples_dir)
+
+    # Should have only the first sample (keep first)
+    assert 10 in code
+    assert len(code) == 1
+    # Should have warning about duplicate captured by capsys
+    _out, err = capsys.readouterr()
+    assert "duplicate" in err

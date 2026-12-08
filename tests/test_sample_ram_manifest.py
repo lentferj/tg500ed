@@ -22,6 +22,7 @@ from tg500ed.screens.sample_ram import (
     SampleRamScreen,
     free_slots_text,
     occupied_sample_numbers,
+    wave_ram_total_text,
 )
 
 SUMMARY_ID = "#wave-ram-summary"
@@ -177,3 +178,8 @@ async def test_wave_pane_is_hidden_until_a_source_is_loaded(tmp_path: Path) -> N
         await pilot.pause()
         assert waves.display is True
         assert str(samples.styles.width) == "66"
+
+
+def test_wave_ram_total_text_uses_the_shared_constant() -> None:
+    assert wave_ram_total_text() == "1024 KB wave RAM"
+    assert wave_ram_total_text(total_bytes=512 * 1024) == "512 KB wave RAM"

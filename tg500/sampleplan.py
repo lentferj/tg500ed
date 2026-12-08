@@ -412,15 +412,16 @@ def inventory(
     first: int = 0,
     last: int = 63,
     timeout: float = 0.45,
+    channel: int = 0,
 ) -> list[SampleSlot]:
     """Read the target sample slots as a read-only inventory.
 
     One :class:`SampleSlot` per sample number in ``first..last``.  Each slot's
     ``0040SA`` keymap bulk frame is decoded with the Wave RAM window's "mapped"
-    rule, and mapped slots are probed for their SDS header.  An unmapped slot,
-    or one whose read or probe fails, comes back as an empty slot, so a single
-    bad slot never aborts the inventory.  Nothing here writes to the device and
-    its own timeout is restored afterwards.
+    rule, and mapped slots are probed for their SDS header on ``channel``.  An
+    unmapped slot, or one whose read or probe fails, comes back as an empty
+    slot, so a single bad slot never aborts the inventory.  Nothing here writes
+    to the device and its own timeout is restored afterwards.
     """
     if not hasattr(device, "read_bulk_frame"):
         raise TypeError("device has no read_bulk_frame")
@@ -428,7 +429,7 @@ def inventory(
     if transport is None:
         raise TypeError("device has no transport")
     previous = getattr(device, "timeout", None)
-    client = sds.SdsClient(transport, channel=0, timeout=timeout, gap=0.0)
+    client = sds.SdsClient(transport, channel=channel, timeout=timeout, gap=0.0)
     slots: list[SampleSlot] = []
     try:
         if previous is not None:

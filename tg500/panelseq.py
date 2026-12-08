@@ -108,9 +108,9 @@ def waveform_assignments(
     """The assignment sequence for each selected waveform, in source order.
 
     Returns ``(waveform_number, name, first_sample, last_sample, extra, steps)``
-    per waveform.  ``waveforms=None`` selects every waveform.  The sequence
-    always advances to the next waveform number, so the panel must start on
-    the Assign screen immediately before the first returned waveform.
+    per waveform.  ``waveforms=None`` selects every waveform.  Later blocks
+    advance from the previous waveform; the first block at base 0 assigns the
+    current waveform without the advance tap.
     """
     available = {wave.index: wave for wave in image.waveforms}
     if waveforms is None:

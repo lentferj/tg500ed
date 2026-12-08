@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
+from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
@@ -48,6 +49,7 @@ __all__ = [
     "free_slots_text",
     "occupied_sample_numbers",
     "read_sample_rows",
+    "wave_ram_total_text",
     "wave_rows",
 ]
 
@@ -261,6 +263,11 @@ def free_slots_text(occupied: Iterable[int], *, limit: int = 64) -> str:
     return f"free sample slots: {len(free)} of {limit} ({slots})"
 
 
+def wave_ram_total_text(*, total_bytes: int = sampleexec.SAMPLE_RAM_BYTES) -> str:
+    """Return the human-readable Wave RAM total (e.g. ``1024 KB wave RAM``)."""
+    return f"{total_bytes // 1024} KB wave RAM"
+
+
 def _setup_bulk_protect(device: Any) -> bool | None:
     """Read the setup record's BulkPr switch, or ``None`` when unavailable."""
     try:
@@ -343,6 +350,8 @@ class SampleRamScreen(ModalScreen[None]):
         self._closed = False
         self._sds_timer: Any = None
         self._wait_timer: Any = None
+        self._load_worker: Any = None
+        self._load_generation = 0
         self._probe_index = 0
         self._client: sds.SdsClient | None = None
 
@@ -411,6 +420,7 @@ class SampleRamScreen(ModalScreen[None]):
         self._closed = True
         self._stop_probe()
         self._stop_wait()
+        self._stop_load_worker()
 
     # --- live reads -----------------------------------------------------
 
@@ -420,6 +430,15 @@ class SampleRamScreen(ModalScreen[None]):
         if timer is not None:
             try:
                 timer.stop()
+            except Exception:
+                pass
+
+    def _stop_load_worker(self) -> None:
+        worker = self._load_worker
+        self._load_worker = None
+        if worker is not None:
+            try:
+                worker.cancel()
             except Exception:
                 pass
 
@@ -465,13 +484,15 @@ class SampleRamScreen(ModalScreen[None]):
     def _start_load(self) -> None:
         """Read the keymaps, then hand the SDS probes to a UI-thread timer.
 
-        The MIDI transport stays on the UI thread: python-rtmidi is not safe
-        to drive from a worker while Textual also runs, and a probe is short
-        enough that one per timer tick keeps the window responsive without
-        blocking for the whole scan.
+        The 64 ``0040SA`` keymap reads run in a worker so the UI stays
+        responsive.  The MIDI transport stays on the UI thread for the SDS
+        probe: python-rtmidi is not safe to drive from a worker while Textual
+        also runs, and a probe is short enough that one per timer tick keeps
+        the window responsive without blocking for the whole scan.
         """
         self._stop_probe()
         self._stop_wait()
+        self._stop_load_worker()
         self._rows = []
         self._bulk_protect = None
         self._render_samples()
@@ -495,12 +516,33 @@ class SampleRamScreen(ModalScreen[None]):
         else:
             self._set_status(f"device {type(device).__name__} has no sample-map reader")
             return
+        self._load_generation += 1
+        generation = self._load_generation
         self._set_status("reading 0040SA sample keymaps ...")
+        self._load_worker = self._load_keymaps(device, generation)
+
+    @work(thread=True, exclusive=True)
+    def _load_keymaps(self, device: Any, generation: int) -> None:
         try:
-            self._rows = read_sample_rows(device, timeout=self._read_timeout)
+            rows = read_sample_rows(device, timeout=self._read_timeout)
         except Exception as exc:
-            self._set_status(f"sample map: {exc}")
+            if not self._closed and generation == self._load_generation:
+                self.app.call_from_thread(self._on_rows_error, str(exc), generation)
             return
+        if not self._closed and generation == self._load_generation:
+            self.app.call_from_thread(self._on_rows_loaded, rows, device, generation)
+
+    def _on_rows_error(self, message: str, generation: int) -> None:
+        if self._closed or generation != self._load_generation:
+            return
+        self._set_status(f"sample map: {message}")
+
+    def _on_rows_loaded(
+        self, rows: list[SampleRamRow], device: Any, generation: int
+    ) -> None:
+        if self._closed or generation != self._load_generation:
+            return
+        self._rows = rows
         self._render_samples()
         self._render_summary()
         self._show_sample_detail(0)
@@ -587,7 +629,8 @@ class SampleRamScreen(ModalScreen[None]):
             else "live: sample slots not read yet"
         )
         lines = [
-            "64 sample slots · 64 user waveforms · 1 MB wave RAM (2x SYEMB06)",
+            "64 sample slots · 64 user waveforms · "
+            f"{wave_ram_total_text()} (2x SYEMB06)",
             live,
             (
                 f"bulk protect: {protect} · 0040WV read-back: no · "

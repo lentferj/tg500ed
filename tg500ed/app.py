@@ -756,6 +756,12 @@ class Tg500edApp(App):
         #: True if a sample phase partially wrote samples but then failed or
         #: was cancelled. Prevents retrying and appending duplicate samples.
         self._pending_sample_partial: bool = False
+        #: Unresolved user-wave voices from the current plan; cleared each plan.
+        self._pending_unresolved_waves: tuple[tuple[str, int, int], ...] = ()
+        #: The last WVALL parse error, if any; reset per plan.
+        self._import_wave_error: str | None = None
+        #: True while a panel assignment sequence is running.
+        self._panel_assignment_running: bool = False
         #: Warnings from loading SDS samples (unparsable files, duplicates).
         self._sds_warnings: list[str] = []
         if getattr(self, "_persist_ui", False):
@@ -862,6 +868,12 @@ class Tg500edApp(App):
         self._offer_preset_scan_soon()
         if self.banks:
             self._maybe_load_bank_names(self.banks[self.current_bank_index])
+        # Schedule a delayed sample RAM scan so a late/demo connection
+        # fills the status line.
+        try:
+            self.set_timer(2.0, self._sample_memory_scan)
+        except Exception:
+            pass
 
     def _set_status(
         self,
@@ -940,7 +952,9 @@ class Tg500edApp(App):
         if not force and gate is not None and getattr(gate, "armed", False):
             return
         try:
-            slots = sampleplan.inventory(self.device, timeout=0.45)
+            slots = sampleplan.inventory(
+                self.device, timeout=0.45, channel=self.channel
+            )
         except Exception:
             return
         text = self._sample_memory_from_slots(slots)
@@ -4788,8 +4802,10 @@ class Tg500edApp(App):
             companion = self._wave_disk_companion(path)
             if companion is not None:
                 data, image = wvall.combine_disks(data, companion.read_bytes())
+            self._import_wave_error = None
             return data, image, path
-        except Exception:
+        except Exception as exc:
+            self._import_wave_error = str(exc)
             return None
 
     def _import_wave_source(self) -> tuple[bytes, Any, Path] | None:
@@ -4833,6 +4849,7 @@ class Tg500edApp(App):
             )
             self._panel_assignment_pending = bool(data.get("panel_pending", False))
             self._pending_panel_source = str(data.get("panel_source", ""))
+            self._pending_sample_partial = bool(data.get("samples_partial", False))
         except Exception:
             return 0
         return min(max(value, 0), 63)
@@ -4851,6 +4868,7 @@ class Tg500edApp(App):
                         "panel_waves": list(self._pending_panel_waves),
                         "panel_pending": bool(self._panel_assignment_pending),
                         "panel_source": self._pending_panel_source,
+                        "samples_partial": bool(self._pending_sample_partial),
                     }
                 )
                 + "\n",
@@ -4865,7 +4883,7 @@ class Tg500edApp(App):
             self._last_sample_slots = ()
             return set(), "demo mode: sample slots are assumed empty"
         try:
-            slots = sampleplan.inventory(self.device, timeout=2.0)
+            slots = sampleplan.inventory(self.device, timeout=2.0, channel=self.channel)
         except Exception as exc:
             self._last_sample_slots = ()
             return set(), f"sample inventory unavailable: {exc}"
@@ -4989,15 +5007,17 @@ class Tg500edApp(App):
         self._pending_sample_warnings = []
         self._pending_sample_prepared = True
         self._pending_sample_done = False
-        self._pending_sample_partial = False
+        self._pending_unresolved_waves = ()
+        self._import_wave_error = None
         self._sds_warnings = []
         self._pending_waveform_count = 0
 
         found = self._import_wave_source()
         if found is None:
-            self._pending_sample_warnings = [
-                "no SY85WVALL image in the source; records only"
-            ]
+            warning = "no SY85WVALL image in the source; records only"
+            if self._import_wave_error:
+                warning += f" ({self._import_wave_error})"
+            self._pending_sample_warnings = [warning]
             return plan
         wave_data, image, _wave_path = found
 
@@ -5017,6 +5037,10 @@ class Tg500edApp(App):
             warnings.append(inventory_warning)
         if not occupied:
             self._waveform_base = 0
+            # Wave RAM is empty (Wave Initialize or cleared): reset partial state.
+            if self._pending_sample_partial:
+                self._pending_sample_partial = False
+                self._save_waveform_base()
         try:
             sample_plan = sampleplan.plan_samples_for_records(
                 planned_records,
@@ -5069,6 +5093,7 @@ class Tg500edApp(App):
         except Exception as exc:
             unresolved = ()
             warnings.append(f"wave remap check unavailable: {exc}")
+        self._pending_unresolved_waves = tuple(unresolved)
         if unresolved:
             described = ", ".join(
                 f"{bank or 'source'} {number:03d} -> wave {wave:02d}"
@@ -5085,47 +5110,28 @@ class Tg500edApp(App):
             # Surface any SDS loading warnings (unparsable files, duplicates)
             if self._sds_warnings:
                 warnings.extend(self._sds_warnings)
-            missing = [
-                entry.source_number
-                for entry in sample_plan.samples
-                if entry.source_number not in captured
-            ]
-            if missing and self._import_sample_period_ns is not None:
-                try:
-                    samples = sampleexec.samples_from_image(
-                        wave_data,
-                        image,
-                        sample_plan,
-                        period_ns=int(self._import_sample_period_ns),
-                    )
-                    keymaps = sampleexec.keymaps_for_plan(image, sample_plan)
-                except Exception as exc:
-                    warnings.append(f"sample inputs unavailable: {exc}")
-                else:
-                    self._pending_sample_inputs = (samples, keymaps)
-                    warnings.append(
-                        f"samples and keymaps will be sent before the "
-                        f"records ({len(samples)} sample(s), embedded PCM)"
-                    )
-            elif missing:
+            inputs = self._resolve_sample_inputs(
+                wave_data, image, sample_plan, captured, warnings
+            )
+            if inputs is not None:
+                self._pending_sample_inputs = inputs
                 warnings.append(
-                    "SDS samples are missing for "
-                    + ", ".join(f"{number:02d}" for number in missing)
-                    + "; the sample phase is unavailable. Put a Samples/ "
-                    "directory beside the source file or choose the embedded "
-                    "PCM sample rate when the import starts."
+                    f"samples and keymaps will be sent before the "
+                    f"records ({len(inputs[0])} sample(s))"
                 )
             else:
-                try:
-                    samples = sampleexec.retarget_samples(captured, sample_plan)
-                    keymaps = sampleexec.keymaps_for_plan(image, sample_plan)
-                except Exception as exc:
-                    warnings.append(f"sample inputs unavailable: {exc}")
-                else:
-                    self._pending_sample_inputs = (samples, keymaps)
+                missing = [
+                    entry.source_number
+                    for entry in sample_plan.samples
+                    if entry.source_number not in captured
+                ]
+                if missing:
                     warnings.append(
-                        f"samples and keymaps will be sent before the "
-                        f"records ({len(samples)} sample(s))"
+                        "SDS samples are missing for "
+                        + ", ".join(f"{number:02d}" for number in missing)
+                        + "; the sample phase is unavailable. Put a Samples/ "
+                        "directory beside the source file or choose the embedded "
+                        "PCM sample rate when the import starts."
                     )
         else:
             warnings.append("no user-RAM voices in this plan need samples")
@@ -5143,6 +5149,50 @@ class Tg500edApp(App):
         self._pending_sample_image = image
         self._pending_sample_warnings = warnings
         return plan
+
+    def _resolve_sample_inputs(
+        self,
+        wave_data: bytes,
+        image: Any,
+        sample_plan: Any,
+        captured: dict[int, Any],
+        warnings: list[str],
+    ) -> tuple[Any, Any] | None:
+        """Resolve sample inputs from SDS or embedded PCM.
+
+        Returns (samples, keymaps) on success, or None if unavailable.
+        Warnings are appended to the provided warnings list.
+        """
+        missing = [
+            entry.source_number
+            for entry in sample_plan.samples
+            if entry.source_number not in captured
+        ]
+        if missing and self._import_sample_period_ns is not None:
+            try:
+                samples = sampleexec.samples_from_image(
+                    wave_data,
+                    image,
+                    sample_plan,
+                    period_ns=int(self._import_sample_period_ns),
+                )
+                keymaps = sampleexec.keymaps_for_plan(image, sample_plan)
+            except Exception as exc:
+                warnings.append(f"sample inputs unavailable: {exc}")
+                return None
+            else:
+                return samples, keymaps
+        elif missing:
+            return None
+        else:
+            try:
+                samples = sampleexec.retarget_samples(captured, sample_plan)
+                keymaps = sampleexec.keymaps_for_plan(image, sample_plan)
+            except Exception as exc:
+                warnings.append(f"sample inputs unavailable: {exc}")
+                return None
+            else:
+                return samples, keymaps
 
     def _choose_import_target_bank(self) -> None:
         records = self._import_records()
@@ -5446,6 +5496,9 @@ class Tg500edApp(App):
         if self._import_running:
             self._set_status("import already running; press Esc to stop it")
             return
+        if self._panel_assignment_running:
+            self._set_status("panel assignment is running; wait for it to finish")
+            return
         self._single_mapping_result = list(result)
         self._import_running = True
         self._push_planning("Resolving the selected map ...")
@@ -5712,30 +5765,24 @@ class Tg500edApp(App):
             cont()
             return
         # Check if any of the records being imported need samples (user-RAM
-        # waveforms). Only voice records can need samples; performances and
-        # multis only need them if their dependent voices do, which the plan
-        # would resolve. For the rate prompt, we check the source records
-        # directly: if none of the voices reference user-RAM waves, the
-        # embedded PCM is not needed and we skip the prompt.
+        # waveforms) by planning with an empty occupied set. If no samples are
+        # planned, the embedded PCM is not needed and we skip the prompt.
         records = self._import_records()
-        needs_rate = any(
-            getattr(record, "kind", None) in (dumps.PERFORMANCE, dumps.MULTI)
-            for record in records
-        )
-        if not needs_rate:
-            for record in records:
-                kind = getattr(record, "kind", None)
-                raw = getattr(record, "raw", b"")
-                if (
-                    kind == dumps.VOICE
-                    and raw
-                    and sampleplan.payload_needs_samples(kind, raw)
-                ):
-                    needs_rate = True
-                    break
-        if not needs_rate:
-            cont()
-            return
+        try:
+            sample_plan = sampleplan.plan_samples_for_records(
+                records,
+                source_image=image,
+                occupied=(),
+                limit=64,
+                policy="append",
+            )
+        except Exception:
+            # If planning fails, keep the conservative prompt.
+            pass
+        else:
+            if not sample_plan.samples and not sample_plan.keymaps:
+                cont()
+                return
         from tg500ed.screens.import_choice import ImportChoiceScreen
 
         rates = (
@@ -5765,6 +5812,9 @@ class Tg500edApp(App):
     def _start_g01_plan_now(self, bank_key: str, slot: int) -> None:
         if self._import_running:
             self._set_status("import already running; press Esc to stop it")
+            return
+        if self._panel_assignment_running:
+            self._set_status("panel assignment is running; wait for it to finish")
             return
         self._import_running = True
         self._push_planning("Resolving the destination banks and dependencies ...")
@@ -6055,9 +6105,17 @@ class Tg500edApp(App):
                 "waveform assignment remains pending; press A to run it later"
             )
             return
+        if self._import_running or self._panel_assignment_running:
+            self._set_status(
+                "waveform assignment refused: an import or panel "
+                "sequence is already running",
+                refused=True,
+            )
+            return
         if self.demo or not self._has_real_port() or self.device is None:
             self._set_status("waveform assignment needs a real MIDI port")
             return
+        self._panel_assignment_running = True
         self._set_status("waveform assignment: driving the panel switches ...")
         self._panel_assignment_worker()
 
@@ -6081,20 +6139,27 @@ class Tg500edApp(App):
                 raise ValueError("no unit")
             tapper = panelseq.PanelTapper(device)
             for _number, _name, _first, _last, _extra, steps in assignments:
+                # Abort if an import starts while we're assigning.
+                if self._import_running:
+                    raise RuntimeError("import started; panel assignment aborted")
                 tapper.run(steps)
         except Exception as exc:
+            self._panel_assignment_running = False
             self.call_from_thread(self._panel_assignment_failed, str(exc))
             return
+        self._panel_assignment_running = False
         self.call_from_thread(self._panel_assignment_done)
 
     def _panel_assignment_done(self) -> None:
         self._panel_assignment_pending = False
+        self._panel_assignment_running = False
         self._save_waveform_base()
         self._set_status(
             "waveform assignment sequence sent; verify Enable/From/To on the panel"
         )
 
     def _panel_assignment_failed(self, message: str) -> None:
+        self._panel_assignment_running = False
         self._set_status(f"waveform assignment failed: {message}", refused=True)
 
     def action_assign_waves(self) -> None:
@@ -6167,31 +6232,38 @@ class Tg500edApp(App):
             )
         except sampleexec.SampleExecError as exc:
             if "sample phase cancelled" in str(exc):
-                self._pending_sample_partial = True
+                # Cancellation: rely on executor result for samples_sent.
+                # sample_result may be in scope if cancellation happened after send.
                 sent = (
                     sample_result.samples_sent
-                    if "sample_result" in locals()
-                    else "some"
+                    if "sample_result" in locals() and sample_result.samples_sent > 0
+                    else 0
                 )
+                if sent > 0:
+                    self._pending_sample_partial = True
+                    self._save_waveform_base()
                 self._set_status(
                     f"import: sample phase cancelled after {sent} sample(s)",
                     refused=True,
                 )
                 self._import_progress_status(progress, "sample phase cancelled")
             else:
+                # Other SampleExecError: do not mark partial; just report.
                 reason = self._write_failure(exc)
                 self._set_status(f"import: sample phase failed: {reason}", refused=True)
                 self._import_progress_status(progress, f"sample failed: {reason}")
         except Exception as exc:
+            # Exception before any send: leave partial unchanged.
             reason = self._write_failure(exc)
             self._set_status(f"import: sample phase failed: {reason}", refused=True)
             self._import_progress_status(progress, f"sample failed: {reason}")
         else:
             if sample_result.failed:
                 reason = sample_result.summary
-                # Mark partial if any samples were sent or samples_remain is true
-                if sample_result.samples_sent > 0 or sample_result.samples_remain:
+                # Mark partial only when samples were actually sent.
+                if sample_result.samples_sent > 0:
                     self._pending_sample_partial = True
+                    self._save_waveform_base()
                 self._set_status(f"import: sample phase failed: {reason}", refused=True)
                 self._import_progress_status(progress, f"sample failed: {reason}")
             else:
@@ -6199,7 +6271,9 @@ class Tg500edApp(App):
 
         if ok:
             self._pending_sample_done = True
-            self._pending_sample_partial = False
+            if self._pending_sample_partial:
+                self._pending_sample_partial = False
+                self._save_waveform_base()
             if self._pending_waveform_count:
                 self._waveform_base = min(
                     63, self._waveform_base + self._pending_waveform_count
@@ -6236,6 +6310,20 @@ class Tg500edApp(App):
         safety = self._fresh_safety(device, gate, "pre-import-", "import")
         if safety is None:
             self._import_progress_status(progress, "safety backup failed")
+            return False
+        # Refuse if any voices reference user waveforms not in the sample plan.
+        if self._pending_unresolved_waves:
+            described = ", ".join(
+                f"{bank or 'source'} {number:03d} -> wave {wave:02d}"
+                for bank, number, wave in self._pending_unresolved_waves
+            )
+            self._set_status(
+                "voices reference user waveforms not in the sample plan; "
+                "use the CLI with --allow-missing-samples or fix the source: "
+                f"{described}",
+                refused=True,
+            )
+            self._import_progress_status(progress, "unresolved user-wave voices")
             return False
         if not self._pending_sample_done and not self._run_sample_phase(
             device, progress

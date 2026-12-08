@@ -385,6 +385,7 @@ class BridgeSampleExecutor:
     ) -> None:
         self._bridge = bridge
         self._client = sds.SdsClient(bridge.transport, channel=channel, timeout=timeout)
+        self._channel = channel
         self._gap = float(gap)
         self._keymap_settle = float(keymap_settle)
         self._take_backup = bool(take_backup)
@@ -417,7 +418,7 @@ class BridgeSampleExecutor:
 
     def send_sample(self, sample: sds.SdsSample) -> None:
         self._check_cancel()
-        self._client.upload_open_loop(sample, gap=self._gap)
+        self._client.upload_open_loop(sample, gap=self._gap, channel=self._channel)
 
     def send_keymap(self, number: int, payload: bytes) -> None:
         self._check_cancel()
@@ -478,6 +479,7 @@ class BridgeSampleExecutor:
     def verify_keymaps(self, items: Sequence[tuple[int, bytes]]) -> Sequence[str]:
         failures: list[str] = []
         for number, payload in items:
+            self._check_cancel()
             try:
                 frame = self._bridge.read_bulk_frame("0040SA", 0, number)
             except Exception as exc:
@@ -502,13 +504,22 @@ def sample_ram_error(
 
     The TG500 stores 16-bit words, so a sample consumes ``frames * 2`` bytes.
     ``occupied_slots`` is the pre-import inventory; ``samples`` is keyed by
-    the plan's source number, exactly as the executor receives it.
+    the plan's source number, exactly as the executor receives it.  An
+    occupied slot with no known frame count makes the used memory unknown,
+    which is reported instead of counted as zero.
     """
-    used = sum(
-        max(0, int(getattr(slot, "frames", 0))) * 2
-        for slot in occupied_slots
-        if getattr(slot, "occupied", False)
-    )
+    used = 0
+    for index, slot in enumerate(occupied_slots):
+        if not getattr(slot, "occupied", False):
+            continue
+        frames = int(getattr(slot, "frames", 0))
+        if frames <= 0:
+            number = int(getattr(slot, "number", index))
+            return (
+                f"sample RAM usage is unknown for sample {number:02d}; "
+                "cannot check capacity"
+            )
+        used += frames * 2
     planned = 0
     for entry in plan.samples:
         sample = samples.get(entry.source_number)

@@ -687,12 +687,14 @@ class _KeymapBridge:
         self.device_number = 15
         self.timeout = 2.0
         self.sent: list[bytes] = []
+        self.reads: list[tuple[str, int, int]] = []
         self.reply = messages.bulk_dump(15, "0040SA", 0, 50, payload)
 
     def send(self, frame: bytes) -> None:
         self.sent.append(bytes(frame))
 
     def read_bulk_frame(self, fmt: str, mt: int, mn: int) -> bytes:
+        self.reads.append((fmt, mt, mn))
         assert (fmt, mt, mn) == ("0040SA", 0, 50)
         return self.reply
 
@@ -734,6 +736,43 @@ def test_sample_ram_error_reports_an_overflow() -> None:
 
     assert "would overflow" in error
     assert "600000" not in error  # the message reports KB, not frames
+
+
+def test_bridge_executor_send_sample_uses_the_configured_channel() -> None:
+    bridge = _KeymapBridge(_keymap_payload())
+    adapter = sampleexec.BridgeSampleExecutor(bridge, channel=5, gap=0)
+    sample = _sample(50)
+    assert sample.header.channel == 0
+
+    adapter.send_sample(sample)
+
+    assert len(bridge.transport.sent) == 2  # header + one data packet
+    assert all(frame[2] == 5 for frame in bridge.transport.sent)
+    assert bridge.transport.sent[0][3] == sds.SDS_DUMP_HEADER
+    assert bridge.transport.sent[1][3] == sds.SDS_DATA_PACKET
+
+
+def test_bridge_executor_cancels_before_keymap_verification() -> None:
+    bridge = _KeymapBridge(_keymap_payload())
+    cancel = _CancelAfter(allowed=0)
+    adapter = sampleexec.BridgeSampleExecutor(bridge, cancel=cancel)
+
+    with pytest.raises(sampleexec.SampleExecError, match="cancelled"):
+        adapter.verify_keymaps([(50, _keymap_payload())])
+
+    assert cancel.checks == 1
+    assert bridge.reads == []
+
+
+def test_sample_ram_error_reports_unknown_usage_for_an_occupied_slot() -> None:
+    plan = sampleplan.SamplePlan(policy="append")
+    occupied = [SimpleNamespace(number=7, occupied=True, frames=0)]
+
+    error = sampleexec.sample_ram_error(occupied, plan, {})
+
+    assert "unknown" in error
+    assert "sample 07" in error
+    assert "cannot check capacity" in error
 
 
 def test_sample_ram_error_accepts_a_fitting_plan() -> None:

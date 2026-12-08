@@ -230,6 +230,27 @@ def test_inventory_tolerates_an_sds_probe_timeout() -> None:
     assert slot.rate is None
 
 
+def test_inventory_probes_with_the_requested_channel() -> None:
+    header = sds.SampleHeader(
+        channel=5,
+        number=0,
+        bits=16,
+        period_ns=22675,
+        frames=100,
+        loop_start=0,
+        loop_end=99,
+        loop_type=sds.LOOP_FORWARD,
+    )
+    transport = _ProbeTransport(sds.build_header(header))
+    device = _FakeDevice(_mapped_frames(), transport=transport)
+
+    sampleplan.inventory(device, first=0, last=0, timeout=0.2, channel=5)
+
+    assert transport.sent
+    assert all(frame[2] == 5 for frame in transport.sent)
+    assert any(frame[3] == sds.SDS_DUMP_REQUEST for frame in transport.sent)
+
+
 def test_inventory_tolerates_a_failing_slot_read() -> None:
     device = _FakeDevice(_empty_frames(), fail_numbers=frozenset({5}))
     slots = sampleplan.inventory(device, first=0, last=63, timeout=0.1)

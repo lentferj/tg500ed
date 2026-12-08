@@ -86,6 +86,15 @@ class CliError(Exception):
 # --- local data --------------------------------------------------------------
 
 
+def _channel_index(args: argparse.Namespace) -> int:
+    """Return 0-based channel index from args.channel.
+
+    The SDS channel is 1-based in the CLI (default None = channel 1),
+    but 0-based internally.
+    """
+    return (1 if args.channel is None else int(args.channel)) - 1
+
+
 def _catalog(args: argparse.Namespace) -> catalog.Catalog:
     """The printed catalog, with the stored live names laid over it."""
     result = catalog.load(args.catalog)
@@ -1102,16 +1111,16 @@ def _cmd_select(device: Bridge, args: argparse.Namespace) -> None:
     bank = _bank(args, args.bank)
     if not bank.present:
         raise CliError(f"{bank.label} is not present", code=2)
-    channel = 1 if args.channel is None else args.channel
+    channel = _channel_index(args)
     try:
         selection = banks.selection(_profile(args), args.bank, args.slot)
-        messages = selection.messages(channel - 1)
+        messages = selection.messages(channel)
     except (KeyError, ValueError) as exc:
         raise CliError(str(exc), code=2) from None
     for message in messages:
         device.send(bytes(message))
     print(
-        f"selected {args.bank} {args.slot:03d} on channel {channel} "
+        f"selected {args.bank} {args.slot:03d} on channel {channel + 1} "
         f"(CC0 {selection.cc0}, CC32 {selection.cc32}, "
         f"program {selection.program})"
     )
@@ -1694,7 +1703,7 @@ def _cmd_protect(device: Bridge, args: argparse.Namespace) -> None:
 def _sds_client(device: Bridge, args: argparse.Namespace) -> sds.SdsClient:
     return sds.SdsClient(
         device.transport,
-        channel=getattr(args, "channel", None) or 0,
+        channel=_channel_index(args),
         timeout=float(getattr(args, "timeout", 1.0)),
     )
 
@@ -1944,14 +1953,35 @@ def _sample_wave_source(
 
 
 def _source_samples(directory: Path) -> dict[int, sds.SdsSample]:
-    """Load a directory of captured SDS samples, keyed by source number."""
+    """Load a directory of captured SDS samples, keyed by source number.
+
+    Print warnings to stderr for unparsable files and duplicate sample numbers.
+    Keep the first sample for duplicates.
+    """
+    import sys
+
     files = sorted(directory.glob("sample*.syx"))
     if not files:
         raise CliError(f"no sample*.syx files in {directory}", code=2)
     samples: dict[int, sds.SdsSample] = {}
     for path in files:
-        sample = sds.parse_file(path.read_bytes())
-        samples.setdefault(sample.header.number, sample)
+        try:
+            sample = sds.parse_file(path.read_bytes())
+        except Exception as exc:  # pragma: no cover - runtime parse errors
+            print(
+                f"warning: cannot parse {path.name}: {exc}",
+                file=sys.stderr,
+            )
+            continue
+        number = sample.header.number
+        if number in samples:
+            print(
+                f"warning: duplicate sample number {number} in {path.name}; "
+                "keeping first occurrence",
+                file=sys.stderr,
+            )
+            continue
+        samples[number] = sample
     return samples
 
 
@@ -2047,7 +2077,7 @@ def _run_sample_import(  # noqa: PLR0913 - the run needs its full context
         timeout=float(args.timeout),
         gap=float(args.gap),
         sample_verify=str(getattr(args, "sample_verify", "full")),
-        channel=int(getattr(args, "channel", 0) or 0),
+        channel=_channel_index(args),
     )
     result = sampleexec.execute_sample_import(
         plan,
@@ -2101,7 +2131,9 @@ def _cmd_sample_import_waves(
             "sample-import writes wave RAM; pass --allow-write and --yes", code=2
         )
     _require_sds_writable(device)
-    slots = sampleplan.inventory(device, timeout=float(args.timeout))
+    slots = sampleplan.inventory(
+        device, timeout=float(args.timeout), channel=_channel_index(args)
+    )
     occupied = {slot.number for slot in slots if slot.occupied}
     try:
         plan = sampleplan.plan_waveform_samples(
@@ -2186,7 +2218,9 @@ def _cmd_sample_import_records(  # noqa: C901, PLR0912, PLR0915 - plan/send/reco
         record = by_key.get(key)
         if record is not None:
             planned_records.append(record)
-    slots = sampleplan.inventory(device, timeout=float(args.timeout))
+    slots = sampleplan.inventory(
+        device, timeout=float(args.timeout), channel=_channel_index(args)
+    )
     occupied = {slot.number for slot in slots if slot.occupied}
     try:
         plan = sampleplan.plan_samples_for_records(

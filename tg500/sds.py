@@ -35,7 +35,7 @@ policy for the caller.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from tg500 import messages
@@ -521,13 +521,20 @@ class SdsClient:
         words = _decode_words(bytes(payload), header.bits, len(payload) // width)
         return SdsSample(header=header, words=tuple(words))
 
-    def upload_open_loop(self, sample: SdsSample, *, gap: float = 0.05) -> None:
+    def upload_open_loop(
+        self, sample: SdsSample, *, gap: float = 0.05, channel: int | None = None
+    ) -> None:
         """Send one sample without waiting for SDS handshakes.
 
         The TG500 accepts an unsolicited sample dump and appends it to the
         next free slot; Sector101's tutorial sends samples this way with C6.
         The caller is responsible for pacing and for having taken a backup.
+        ``channel`` overrides the sample header's channel for this dump.
         """
+        if channel is not None and channel != sample.header.channel:
+            sample = SdsSample(
+                header=replace(sample.header, channel=channel), words=sample.words
+            )
         self.drain()
         for frame in messages.split_sysex(build_file(sample)):
             self.transport.send(frame)
