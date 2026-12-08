@@ -719,6 +719,7 @@ class Tg500edApp(App):
         self._pending_panel_base: int = 0
         self._pending_panel_waves: tuple[int, ...] = ()
         self._pending_panel_image: Any = None
+        self._pending_panel_source: str = ""
         self._panel_assignment_pending: bool = False
         self._import_sample_period_ns: int | None = None
         self._waveform_base: int = self._load_waveform_base()
@@ -4707,12 +4708,8 @@ class Tg500edApp(App):
                 return candidate
         return None
 
-    def _import_wave_source(self) -> tuple[bytes, Any, Path] | None:
-        """Read the import source's wave image, combining a two-disk set."""
-        source = self._import_source
-        if source is None:
-            return None
-        path = Path(str(getattr(source, "path", "") or ""))
+    def _load_wave_source_path(self, path: Path) -> tuple[bytes, Any, Path] | None:
+        """Read one source path's wave image, combining a two-disk set."""
         if not path.is_file():
             return None
         try:
@@ -4724,6 +4721,14 @@ class Tg500edApp(App):
             return data, image, path
         except Exception:
             return None
+
+    def _import_wave_source(self) -> tuple[bytes, Any, Path] | None:
+        """Read the import source's wave image, combining a two-disk set."""
+        source = self._import_source
+        if source is None:
+            return None
+        path = Path(str(getattr(source, "path", "") or ""))
+        return self._load_wave_source_path(path)
 
     def _import_wave_image(self) -> Any:
         """Decode the wave image beside the import source, if it has one.
@@ -4748,6 +4753,13 @@ class Tg500edApp(App):
         try:
             data = json.loads(self._wave_state_path().read_text(encoding="utf-8"))
             value = int(data.get("next_waveform", 0))
+            self._pending_panel_base = min(max(int(data.get("panel_base", 0)), 0), 63)
+            waves = data.get("panel_waves", ())
+            self._pending_panel_waves = tuple(
+                int(number) for number in waves if isinstance(number, int)
+            )
+            self._panel_assignment_pending = bool(data.get("panel_pending", False))
+            self._pending_panel_source = str(data.get("panel_source", ""))
         except Exception:
             return 0
         return min(max(value, 0), 63)
@@ -4759,7 +4771,16 @@ class Tg500edApp(App):
             path = self._wave_state_path()
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(
-                json.dumps({"next_waveform": int(self._waveform_base)}) + "\n",
+                json.dumps(
+                    {
+                        "next_waveform": int(self._waveform_base),
+                        "panel_base": int(self._pending_panel_base),
+                        "panel_waves": list(self._pending_panel_waves),
+                        "panel_pending": bool(self._panel_assignment_pending),
+                        "panel_source": self._pending_panel_source,
+                    }
+                )
+                + "\n",
                 encoding="utf-8",
             )
         except Exception:
@@ -4913,6 +4934,7 @@ class Tg500edApp(App):
         self._pending_panel_base = int(self._waveform_base)
         self._pending_panel_waves = tuple(ordered_waves)
         self._pending_panel_image = image
+        self._pending_panel_source = str(getattr(self._import_source, "path", "") or "")
         self._panel_assignment_pending = bool(ordered_waves)
         try:
             sample_plan = sampleplan.dense_wave_remaps(
@@ -5902,6 +5924,10 @@ class Tg500edApp(App):
     def _panel_assignment_worker(self) -> None:
         try:
             image = self._pending_panel_image
+            if image is None and self._pending_panel_source:
+                found = self._load_wave_source_path(Path(self._pending_panel_source))
+                if found is not None:
+                    image = found[1]
             if image is None:
                 raise ValueError("no source image for the waveform assignment")
             assignments = panelseq.waveform_assignments(
@@ -5922,6 +5948,7 @@ class Tg500edApp(App):
 
     def _panel_assignment_done(self) -> None:
         self._panel_assignment_pending = False
+        self._save_waveform_base()
         self._set_status(
             "waveform assignment sequence sent; verify Enable/From/To on the panel"
         )

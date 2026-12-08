@@ -448,10 +448,19 @@ async def test_run_sample_phase_marks_the_phase_done(
 def test_waveform_base_round_trips_through_the_state_file(tmp_path: Path) -> None:
     app = _app(tmp_path)
     app._waveform_base = 26
+    app._pending_panel_base = 24
+    app._pending_panel_waves = (9, 10)
+    app._pending_panel_source = str(tmp_path / "set.G01")
+    app._panel_assignment_pending = True
 
     app._save_waveform_base()
 
-    assert _app(tmp_path)._waveform_base == 26
+    restored = _app(tmp_path)
+    assert restored._waveform_base == 26
+    assert restored._pending_panel_base == 24
+    assert restored._pending_panel_waves == (9, 10)
+    assert restored._pending_panel_source == str(tmp_path / "set.G01")
+    assert restored._panel_assignment_pending is True
 
 
 @pytest.mark.asyncio
