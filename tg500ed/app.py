@@ -48,6 +48,7 @@ from tg500 import (
     livenames,
     messages,
     model,
+    panelseq,
     params,
     presetnames,
     sampleexec,
@@ -569,6 +570,7 @@ class Tg500edApp(App):
         Binding("U", "undo_all", "Undo all", show=False),
         Binding("w", "arm_write", "Arm write"),
         Binding("W", "wave_ram", "Wave RAM"),
+        Binding("A", "assign_waves", "Assign waves"),
         Binding("N", "init", "Init record"),
         Binding("ctrl+n", "init_bank", "Init bank"),
         Binding("ctrl+o", "remote", "Remote panel"),
@@ -714,6 +716,10 @@ class Tg500edApp(App):
         self._pending_sample_prepared: bool = False
         self._pending_sample_done: bool = False
         self._pending_waveform_count: int = 0
+        self._pending_panel_base: int = 0
+        self._pending_panel_waves: tuple[int, ...] = ()
+        self._pending_panel_image: Any = None
+        self._panel_assignment_pending: bool = False
         self._waveform_base: int = self._load_waveform_base()
         #: The explicit map the single/multiple screen returned, kept so a
         #: cancelled plan can reopen the same assignments.
@@ -4873,6 +4879,10 @@ class Tg500edApp(App):
                 ordered_waves.append(wave_number)
         waveforms = set(ordered_waves)
         self._pending_waveform_count = len(waveforms)
+        self._pending_panel_base = int(self._waveform_base)
+        self._pending_panel_waves = tuple(ordered_waves)
+        self._pending_panel_image = image
+        self._panel_assignment_pending = bool(ordered_waves)
         try:
             sample_plan = sampleplan.dense_wave_remaps(
                 sample_plan, image, base=int(self._waveform_base)
@@ -5714,6 +5724,7 @@ class Tg500edApp(App):
     @work(thread=True)
     def _import_plan_worker(self, plan: Any) -> None:
         progress = self._import_progress
+        ok = False
         try:
             ok = self._import_plan_write(plan, progress=progress)
             if not ok and self._bulk_protect_on():
@@ -5724,6 +5735,8 @@ class Tg500edApp(App):
             self._import_cancelled = False
             if progress is not None:
                 self.call_from_thread(self._dismiss_import_progress, progress)
+            if ok:
+                self.call_from_thread(self._offer_panel_assignment)
 
     def _import_progress_step(  # noqa: PLR0913, PLR0917 - one call per field
         self,
@@ -5750,6 +5763,84 @@ class Tg500edApp(App):
             self.call_from_thread(progress.set_status, text)
         except Exception:
             pass
+
+    def _offer_panel_assignment(self) -> None:
+        """Offer the proven switch sequence after a successful import."""
+        waves = self._pending_panel_waves
+        if not self._panel_assignment_pending or not waves:
+            return
+        base = int(self._pending_panel_base)
+        last = base + len(waves) - 1
+        start = "W00 Assign (first block)" if base == 0 else f"W{base - 1:02d} Assign"
+        selections = " ".join(f"--waveform {number}" for number in waves)
+        source = str(getattr(self._import_source, "path", "") or "")
+        command = (
+            f"tg500cli panel-assign {source} --waveform-offset {base} {selections}"
+            if source
+            else f"tg500cli panel-assign IMAGE --waveform-offset {base} {selections}"
+        )
+        self.push_screen(
+            ConfirmScreen(
+                "Samples, keymaps and records are written.\n\n"
+                f"Waveform Enable/From/To is still pending for "
+                f"W{base:02d}-W{last:02d}.\n"
+                f"Put the unit on {start}, then choose Assign waveforms.\n\n"
+                f"Equivalent CLI:\n{command}\n\n"
+                "There is no waveform-table readback; verify the panel.",
+                confirm="Assign waveforms",
+                cancel="Later",
+                danger=True,
+            ),
+            self._panel_assignment_confirmed,  # type: ignore[arg-type]
+        )
+
+    def _panel_assignment_confirmed(self, ok: bool | None) -> None:
+        if not ok:
+            self._set_status(
+                "waveform assignment remains pending; press A to run it later"
+            )
+            return
+        if self.demo or not self._has_real_port() or self.device is None:
+            self._set_status("waveform assignment needs a real MIDI port")
+            return
+        self._set_status("waveform assignment: driving the panel switches ...")
+        self._panel_assignment_worker()
+
+    @work(thread=True)
+    def _panel_assignment_worker(self) -> None:
+        try:
+            image = self._pending_panel_image
+            if image is None:
+                raise ValueError("no source image for the waveform assignment")
+            assignments = panelseq.waveform_assignments(
+                image, list(self._pending_panel_waves)
+            )
+            device = self.device
+            if device is None:
+                raise ValueError("no unit")
+            tapper = panelseq.PanelTapper(device)
+            for _number, _name, _first, _last, _extra, steps in assignments:
+                tapper.run(steps)
+        except Exception as exc:
+            self.call_from_thread(self._panel_assignment_failed, str(exc))
+            return
+        self.call_from_thread(self._panel_assignment_done)
+
+    def _panel_assignment_done(self) -> None:
+        self._panel_assignment_pending = False
+        self._pending_panel_waves = ()
+        self._set_status(
+            "waveform assignment sequence sent; verify Enable/From/To on the panel"
+        )
+
+    def _panel_assignment_failed(self, message: str) -> None:
+        self._set_status(f"waveform assignment failed: {message}", refused=True)
+
+    def action_assign_waves(self) -> None:
+        if not self._panel_assignment_pending:
+            self._set_status("no waveform assignment is pending")
+            return
+        self._offer_panel_assignment()
 
     def _run_sample_phase(self, device: Any, progress: Any) -> bool:
         """Send and verify the prepared sample/keymap phase before records."""

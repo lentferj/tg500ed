@@ -44,6 +44,7 @@ this file mirrors the application shell, not every modal.
 | Z | undo_all | Undo all (family key; `U` also works) |
 | w | arm_write | Arm write |
 | W | wave_ram | Wave RAM / sample map (read-only; source manifest, free slots) |
+| A | assign_waves | Drive the pending waveform Enable/From/To sequence |
 | N | init | Init record |
 | Ctrl+N | init_bank | Init every record in the focused bank |
 | Ctrl+O | remote | Remote panel |

@@ -46,6 +46,11 @@ On `ctrl+s` the write worker sends and verifies the samples/keymaps through
 `WriteSession`.  A failed sample phase aborts before any record is written.
 The sample phase is not repeated if only the record phase is retried.
 
+After a successful import with user waveforms, the app offers the panel
+assignment directly: position the unit on the printed start screen and confirm.
+It drives the same proven switch sequence as `panel-assign`; `A` repeats the
+offer later.  No CLI is required for this step.
+
 ### Multiple import runs
 
 A clean wave RAM is not enough by itself: each source set starts its waveform
@@ -119,7 +124,7 @@ tg500cli sample-import IMAGE --records FILE --to BANK
 - `tests/test_panelseq.py`: the proven assignment sequence, dry-run output and
   remote-switch frames.
 
-Gate: **1870 passed, 35 skipped**, `make check` green.
+Gate: **1872 passed, 35 skipped**, `make check` green.
 
 ## Real-unit results
 

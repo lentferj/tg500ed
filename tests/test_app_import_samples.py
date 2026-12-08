@@ -479,3 +479,53 @@ async def test_prepare_sample_phase_applies_the_saved_waveform_base(
         "panel targets W26-W26" in warning for warning in app._pending_sample_warnings
     )
     assert app._pending_waveform_count == 1
+
+
+@pytest.mark.asyncio
+async def test_offer_panel_assignment_names_the_start_screen_and_command(
+    tmp_path: Path,
+) -> None:
+    from vinsynlib.ui.confirm import ConfirmScreen
+
+    app = _app(tmp_path)
+    app._pending_panel_base = 0
+    app._pending_panel_waves = (10, 9)
+    app._panel_assignment_pending = True
+    app._import_source = SimpleNamespace(path="set.G01")
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._offer_panel_assignment()
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, ConfirmScreen)
+        assert "W00 Assign (first block)" in screen.prompt_text
+        assert "--waveform 10 --waveform 9" in screen.prompt_text
+        assert "W00-W01" in screen.prompt_text
+
+
+@pytest.mark.asyncio
+async def test_panel_assignment_done_clears_the_pending_state(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    app._panel_assignment_pending = True
+    app._pending_panel_waves = (10, 9)
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._panel_assignment_done()
+
+    assert app._panel_assignment_pending is False
+    assert app._pending_panel_waves == ()
+
+
+@pytest.mark.asyncio
+async def test_assign_waves_without_a_pending_plan_is_reported(
+    tmp_path: Path,
+) -> None:
+    app = _app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_assign_waves()
+        await pilot.pause()
+        status = str(app.query_one("#status", Static).render())
+    assert "no waveform assignment is pending" in status
