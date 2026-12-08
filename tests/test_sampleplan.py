@@ -729,6 +729,16 @@ def test_dense_wave_remaps_refuses_a_target_over_63() -> None:
         sampleplan.dense_wave_remaps(plan, image, base=63)
 
 
+def test_payload_needs_samples_marks_only_user_ram_voices() -> None:
+    user = _voice_payload(bank=3, number=1)
+    preset = _voice_payload(bank=0, number=1)
+
+    assert sampleplan.payload_needs_samples(dumps.VOICE, user) is True
+    assert sampleplan.payload_needs_samples(dumps.VOICE, preset) is False
+    assert sampleplan.payload_needs_samples(dumps.PERFORMANCE, user) is False
+    assert sampleplan.payload_needs_samples(dumps.VOICE, b"") is False
+
+
 def test_remap_voice_wave_sets_the_user_bank_and_number() -> None:
     payload = bytearray(_voice_payload(bank=0, number=12))
     payload[0] = 0x5A

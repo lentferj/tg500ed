@@ -45,9 +45,11 @@ __all__ = [
     "inventory",
     "manifest_from_image",
     "parse_voice_wave",
+    "payload_needs_samples",
     "plan_sample_voices",
     "plan_samples_for_records",
     "plan_waveform_samples",
+    "record_needs_samples",
     "remap_voice_wave",
     "select_free_slots",
     "source_waveform",
@@ -166,6 +168,28 @@ def parse_voice_wave(payload: bytes) -> VoiceWave:
             f"voice wave number bytes 0x{high:02X} 0x{low:02X} do not fit 14 bits"
         )
     return VoiceWave(bank=bank, number=(high << 7) | low)
+
+
+def payload_needs_samples(kind: str | None, payload: bytes) -> bool:
+    """Whether one record payload names a user-RAM waveform.
+
+    Only voices carry the wave reference.  A bank-3 voice needs sample data;
+    preset/card waves do not.  A malformed payload is treated as "no" so a
+    browser marker never hides the record itself.
+    """
+    if kind != dumps.VOICE:
+        return False
+    try:
+        return parse_voice_wave(payload).bank == VOICE_WAVE_USER_BANK
+    except SamplePlanError:
+        return False
+
+
+def record_needs_samples(record: Any) -> bool:
+    """Whether an import/browser record depends on extra sample data."""
+    return payload_needs_samples(
+        getattr(record, "kind", None), bytes(getattr(record, "raw", b""))
+    )
 
 
 def remap_voice_wave(payload: bytes, wave_number: int) -> bytes:

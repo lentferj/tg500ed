@@ -498,6 +498,27 @@ async def test_prepare_sample_phase_applies_the_saved_waveform_base(
 
 
 @pytest.mark.asyncio
+async def test_import_single_marks_user_wave_voices(tmp_path: Path) -> None:
+    record = _voice_record()
+    app = _app(tmp_path)
+    screen = ImportSingleScreen(
+        [record],
+        bank_key="int1-voices",
+        bank_label="Int1 voices",
+        first=0,
+        count=63,
+        slot_names=["Init Vce"] * 63,
+    )
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.push_screen(screen)
+        await pilot.pause()
+        table = screen.query_one("#single-import-table", DataTable)
+        assert table.get_row_at(0)[1] == "Alpha (s)"
+
+
+@pytest.mark.asyncio
 async def test_offer_panel_assignment_names_the_start_screen_and_command(
     tmp_path: Path,
 ) -> None:

@@ -201,6 +201,12 @@ Samples 0–49 were untouched.  No Wave Initialize was run.  Details:
   run because the source files already exist; use `tg500cli sample-backup`
   when a wave-RAM dump is wanted.
 
+## Library follow-up
+
+`docs/SAMPLE-LIBRARY-PLAN.md` covers storing sample assets beside sysexdb
+records, the rate resolver, content-addressed deduplication, and missing-only
+device sends. The import browser now marks user-RAM voices with `(s)`.
+
 ## Review checklist
 
 - Confirm the branch stays on `sample-import`; do not merge to `master`.

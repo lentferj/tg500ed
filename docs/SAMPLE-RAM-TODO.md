@@ -312,7 +312,8 @@ banks.
    - Import a sample set (SDS folder + metadata), show it in the library, and
      batch-send as one operation with a progress line and cancel.
    - partially done: the TUI import plan sends the sample/keymap phase from
-     a sibling `Samples/` directory; a full library-managed sample set is not.
+     a sibling `Samples/` directory; a full library-managed sample set is
+     planned in `docs/SAMPLE-LIBRARY-PLAN.md`.
 8. **Firmware / undocumented bulk**
    - done: IC101 is the H8/532 mask-ROM boot image; the TG500 OS is the
      socketed IC114 27C040, which is not in the public archive.

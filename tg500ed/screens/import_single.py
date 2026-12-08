@@ -29,6 +29,7 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
+from tg500 import sampleplan
 from tg500ed.ui.legend import Legend
 from tg500ed.ui.status import status_class
 
@@ -322,9 +323,12 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             assigned = self._assignments.get(index)
             target = "--" if assigned is None else f"{assigned:02d}"
             state = "-" if assigned is None else self._slot_text(assigned)
+            name = str(getattr(record, "name", record))
+            if sampleplan.record_needs_samples(record):
+                name += " (s)"
             table.add_row(
                 f"{_record_number(record):02d}",
-                str(getattr(record, "name", record)),
+                name,
                 target,
                 state,
                 self._target_now(index, record),

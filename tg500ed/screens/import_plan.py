@@ -24,6 +24,7 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
+from tg500 import sampleplan
 from tg500ed.ui.legend import Legend
 from tg500ed.ui.status import status_class
 
@@ -225,7 +226,16 @@ class ImportPlanScreen(ModalScreen[Any | None]):
             table.add_row(
                 str(index),
                 str(getattr(step, "kind", "")),
-                str(getattr(step, "source_name", "") or "-"),
+                (
+                    f"{getattr(step, 'source_name', '') or '-'}"
+                    + (
+                        " (s)"
+                        if sampleplan.payload_needs_samples(
+                            getattr(step, "kind", None), getattr(step, "data", b"")
+                        )
+                        else ""
+                    )
+                ),
                 f"{getattr(step.target, 'bank', '?')} "
                 f"{getattr(step.target, 'slot', 0):02d}",
                 "selected" if getattr(step, "root", False) else "dependency",
