@@ -1905,6 +1905,44 @@ def _cmd_sample_bank_send(device: Bridge | None, args: argparse.Namespace) -> No
     )
 
 
+def _wave_disk_companion(path: Path) -> Path | None:
+    """Find a wave-only Disk2 beside a directory Disk1 (same file name)."""
+    try:
+        candidates = path.parent.parent.glob(f"*/{path.name}")
+    except OSError:
+        return None
+    for candidate in candidates:
+        if candidate == path or not candidate.is_file():
+            continue
+        try:
+            data = candidate.read_bytes()
+        except OSError:
+            continue
+        if wvall.is_wave_only_disk(data):
+            return candidate
+    return None
+
+
+def _sample_wave_source(
+    args: argparse.Namespace,
+) -> tuple[bytes, wvall.WaveImage, Path]:
+    """Load the image and, for a 1 MB two-disk set, concatenate its PCM."""
+    path = Path(args.image)
+    data = path.read_bytes()
+    image = wvall.parse(data)
+    secondary = (
+        Path(args.wave_disk2)
+        if getattr(args, "wave_disk2", None)
+        else _wave_disk_companion(path)
+    )
+    if secondary is not None:
+        try:
+            data, image = wvall.combine_disks(data, secondary.read_bytes())
+        except (OSError, wvall.WvallError) as exc:
+            raise CliError(f"cannot combine the wave disks: {exc}", code=2) from exc
+    return data, image, path
+
+
 def _source_samples(directory: Path) -> dict[int, sds.SdsSample]:
     """Load a directory of captured SDS samples, keyed by source number."""
     files = sorted(directory.glob("sample*.syx"))
@@ -2220,8 +2258,7 @@ def _cmd_sample_import_records(  # noqa: C901, PLR0912, PLR0915 - plan/send/reco
 
 def _cmd_sample_import(device: Bridge | None, args: argparse.Namespace) -> None:
     """Send a source's samples/keymaps, optionally followed by its records."""
-    data = Path(args.image).read_bytes()
-    image = wvall.parse(data)
+    data, image, _image_path = _sample_wave_source(args)
     if args.records:
         _cmd_sample_import_records(device, args, data, image)
     else:
@@ -3216,6 +3253,12 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         help="send selected WVALL waveforms and keymaps, then stop",
     )
     sp.add_argument("image", help="path to the .G01 or SY85WVALL image")
+    sp.add_argument(
+        "--wave-disk2",
+        default=None,
+        metavar="FILE",
+        help="wave-data Disk2 of a 1 MB two-disk set (auto-detected beside Disk1)",
+    )
     sp.add_argument(
         "--waveform",
         type=int,

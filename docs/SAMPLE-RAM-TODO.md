@@ -166,7 +166,8 @@ Supplied archives (filenames; kept outside this repository):
   free-slot selection/report, `parse_voice_wave` (bank offset 119, 14-bit wave
   number at 120-121), `source_waveform`/`voice_source_waveform`, and
   `plan_sample_voices`/`plan_samples_for_records`/`plan_waveform_samples`
-  (strict reuse vs append; dedupe; wave-number remaps).
+  (strict reuse vs append; dedupe; wave-number remaps). Two-disk 1 MB sets
+  are combined by `wvall.combine_disks`.
 - Executor: `tg500.sampleexec.execute_sample_import` models backup → samples →
   keymaps → batch verify → records with `PhaseResult`/`ExecutionResult`.
   `BridgeSampleExecutor` drives a real `Bridge` with open-loop SDS, `0040SA`

@@ -182,7 +182,6 @@ class Sample:
         """
         return (
             self.base >= 0
-            and self.base % 2 == 0
             and 0 < self.frames <= 0x80000
             and 0 <= self.loop_start <= self.loop_end <= self.frames
         )
@@ -411,7 +410,9 @@ def _key_ranges(samples: list[tuple[int, int, bytes]]) -> list[tuple[int, int]]:
 def _parse_sample(index: int, raw: bytes, low: int, high: int) -> Sample:
     if len(raw) < SAMPLE_RECORD_LENGTH:
         raise WvallError(f"sample {index:02d} record is truncated")
-    base = int.from_bytes(raw[7:9], "big")
+    # The 1 MB wave images use a three-byte frame base at 6..8; the 512 KB
+    # layout stores zero in raw[6], so the same decode works for both.
+    base = int.from_bytes(raw[6:9], "big")
     loop_start = _hml(raw[8:11]) - base + 1
     loop_end = _mlh(raw[11:14]) - base
     frames = _hml(raw[14:17]) - base + 1
@@ -453,8 +454,8 @@ def parse(data: bytes, offset: int | None = None) -> WaveImage:
     )
     flag_start = offset + SAMPLE_FLAG_OFFSET
     flags = bytes(data[flag_start : flag_start + SAMPLE_FLAG_COUNT])
-    present = sum(1 for flag in flags if flag)
-    record_count = present or SAMPLE_FLAG_COUNT
+    present_indices = [index for index, flag in enumerate(flags) if flag]
+    record_count = (max(present_indices) + 1) if present_indices else SAMPLE_FLAG_COUNT
     directory_end = SAMPLE_TABLE_OFFSET + record_count * SAMPLE_RECORD_LENGTH
     if len(data) < offset + directory_end:
         raise WvallError("WVALL image is too short for its sample records")
@@ -474,15 +475,23 @@ def parse(data: bytes, offset: int | None = None) -> WaveImage:
     if not used:
         return WaveImage(offset=offset, names=names, sample_flags=flags, waveforms=())
 
+    # The directory's runtime address depends on the wave-memory size.  A
+    # 1 MB image (e.g. ProPiano) uses a different bias from the 512 KB sets.
+    # Infer it from the first used waveform and the first used sample record.
+    _first_wave_index, first_runtime = used[0]
+    first_sample_index = present_indices[0] if present_indices else 0
+    inferred_bias = first_runtime - (
+        SAMPLE_TABLE_OFFSET + first_sample_index * SAMPLE_RECORD_LENGTH
+    )
+    bias = inferred_bias if inferred_bias > 0 else WAVE_TABLE_BIAS
+
     waveforms: list[Waveform] = []
     for position, (wave_index, runtime) in enumerate(used):
         next_runtime = (
-            used[position + 1][1]
-            if position + 1 < len(used)
-            else WAVE_TABLE_BIAS + directory_end
+            used[position + 1][1] if position + 1 < len(used) else bias + directory_end
         )
-        start = runtime - WAVE_TABLE_BIAS
-        end = next_runtime - WAVE_TABLE_BIAS
+        start = runtime - bias
+        end = next_runtime - bias
         if (
             start < SAMPLE_TABLE_OFFSET
             or end > directory_end
@@ -527,6 +536,45 @@ def parse(data: bytes, offset: int | None = None) -> WaveImage:
         sample_flags=flags,
         waveforms=tuple(waveforms),
     )
+
+
+def is_wave_only_disk(data: bytes) -> bool:
+    """Whether ``data`` is a wave-data disk with no waveform directory.
+
+    The second disk of a 1 MB two-disk set (e.g. ProPiano Disk2) carries only
+    PCM after a short header: its flags and waveform table are all zero.
+    """
+    if not any(data.startswith(sig, 0) for sig in WVALL_SIGNATURES):
+        return False
+    if len(data) < SAMPLE_TABLE_OFFSET:
+        return False
+    flags = data[SAMPLE_FLAG_OFFSET : SAMPLE_FLAG_OFFSET + SAMPLE_FLAG_COUNT]
+    table = data[WAVE_TABLE_OFFSET : WAVE_TABLE_OFFSET + WAVE_COUNT * 2]
+    return not any(flags) and not any(table)
+
+
+def wave_disk_pcm_offset(data: bytes) -> int:
+    """The PCM start of a wave-only disk, or the normal WVALL PCM offset."""
+    return 0x400 if is_wave_only_disk(data) else PCM_OFFSET
+
+
+def combine_disks(primary: bytes, secondary: bytes) -> tuple[bytes, WaveImage]:
+    """Combine a 1 MB set's directory disk and its wave-data disk.
+
+    ``primary`` (Disk1) contains the embedded ``SY85WVALL`` directory and the
+    first part of the PCM.  ``secondary`` (Disk2) is a wave-only disk whose
+    PCM continues immediately after Disk1's PCM.  The returned buffer starts
+    at the primary's WVALL signature, so its PCM is at the normal
+    ``PCM_OFFSET`` and sample bases address the concatenated stream.
+    """
+    image = parse(primary)
+    if not image.waveforms:
+        raise WvallError("the primary disk has no waveform directory")
+    if not is_wave_only_disk(secondary):
+        raise WvallError("the secondary disk is not a wave-only SY85WVALL file")
+    start = wave_disk_pcm_offset(secondary)
+    combined = primary[image.offset :] + secondary[start:]
+    return combined, parse(combined)
 
 
 def pcm_words(

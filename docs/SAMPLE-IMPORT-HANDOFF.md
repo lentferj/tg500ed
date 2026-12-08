@@ -51,6 +51,21 @@ assignment directly: position the unit on the printed start screen and confirm.
 It drives the same proven switch sequence as `panel-assign`; `A` repeats the
 offer later.  No CLI is required for this step.
 
+### Two-disk 1 MB sets
+
+Some sets ship as `Disk1/*.G01` (SY85ALL voices, with an embedded SY85WVALL
+directory and the first PCM part) and `Disk2/*.G01` (a wave-only SY85WVALL
+file with the remaining PCM).  The decoder now:
+
+- reads the 1 MB sample-record layout (three-byte frame base and sparse sample
+  slots such as 20–29);
+- infers the waveform-directory bias instead of assuming the 512 KB `0xA904`;
+- concatenates Disk2's PCM at its compact `0x400` start.
+
+The CLI auto-detects the same-named disk under a sibling `Disk*` directory,
+or takes `--wave-disk2 FILE`.  The TUI does the same and asks for the embedded
+PCM rate when there is no `Samples/` directory.
+
 ### Multiple import runs
 
 A clean wave RAM is not enough by itself: each source set starts its waveform

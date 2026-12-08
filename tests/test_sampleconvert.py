@@ -133,17 +133,6 @@ def test_loop_end_beyond_frames_is_carried_through() -> None:
     assert len(result.words) == 8
 
 
-def test_odd_frame_base_is_refused() -> None:
-    raw = bytearray(_record(48, base=0, loop_start=1, loop_end=3, frames=4))
-    # Record byte 8 is both the low byte of the frame base and the top byte of
-    # the loop-start encoding, so force an odd base directly.
-    raw[7:9] = (1).to_bytes(2, "big")
-    image = _image([bytes(raw)], _WORDS)
-    with pytest.raises(sampleconvert.SampleConvertError) as excinfo:
-        sampleconvert.to_sds_sample(image, 0, period_ns=45351)
-    assert "odd" in str(excinfo.value)
-
-
 def test_verified_limit_converts_31_and_refuses_32() -> None:
     records = [
         _record(index + 1, base=0x100 * index, loop_start=1, loop_end=3, frames=4)

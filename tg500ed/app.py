@@ -720,6 +720,7 @@ class Tg500edApp(App):
         self._pending_panel_waves: tuple[int, ...] = ()
         self._pending_panel_image: Any = None
         self._panel_assignment_pending: bool = False
+        self._import_sample_period_ns: int | None = None
         self._waveform_base: int = self._load_waveform_base()
         #: The explicit map the single/multiple screen returned, kept so a
         #: cancelled plan can reopen the same assignments.
@@ -4361,6 +4362,7 @@ class Tg500edApp(App):
             records=tuple(records),
             device=None,
         )
+        self._import_sample_period_ns = None
         self._import_source_bank = kind
         self._import_source_bank_options = []
         self._import_mode = None
@@ -4563,6 +4565,7 @@ class Tg500edApp(App):
             self._set_status(f"import: {exc}")
             return
         self._import_source = source
+        self._import_sample_period_ns = None
         self._import_source_bank = None
         self._import_mode = None
         self._import_source_slot = None
@@ -4687,6 +4690,41 @@ class Tg500edApp(App):
             and getattr(record, "name", "")
         ]
 
+    def _wave_disk_companion(self, path: Path) -> Path | None:
+        """Find the wave-data Disk2 beside a 1 MB set's directory Disk1."""
+        try:
+            candidates = path.parent.parent.glob(f"*/{path.name}")
+        except OSError:
+            return None
+        for candidate in candidates:
+            if candidate == path or not candidate.is_file():
+                continue
+            try:
+                data = candidate.read_bytes()
+            except OSError:
+                continue
+            if wvall.is_wave_only_disk(data):
+                return candidate
+        return None
+
+    def _import_wave_source(self) -> tuple[bytes, Any, Path] | None:
+        """Read the import source's wave image, combining a two-disk set."""
+        source = self._import_source
+        if source is None:
+            return None
+        path = Path(str(getattr(source, "path", "") or ""))
+        if not path.is_file():
+            return None
+        try:
+            data = path.read_bytes()
+            image = wvall.parse(data)
+            companion = self._wave_disk_companion(path)
+            if companion is not None:
+                data, image = wvall.combine_disks(data, companion.read_bytes())
+            return data, image, path
+        except Exception:
+            return None
+
     def _import_wave_image(self) -> Any:
         """Decode the wave image beside the import source, if it has one.
 
@@ -4695,16 +4733,8 @@ class Tg500edApp(App):
         This only reads the selected file off disk; it never opens a port or
         sends anything.
         """
-        source = self._import_source
-        if source is None:
-            return None
-        path = str(getattr(source, "path", "") or "")
-        if not path or not Path(path).is_file():
-            return None
-        try:
-            return wvall.parse(Path(path).read_bytes())
-        except Exception:
-            return None
+        found = self._import_wave_source()
+        return None if found is None else found[1]
 
     def _wave_state_path(self) -> Path:
         config_path = Path(self._config_path)
@@ -4821,12 +4851,13 @@ class Tg500edApp(App):
         self._pending_sample_done = False
         self._pending_waveform_count = 0
 
-        image = self._import_wave_image()
-        if image is None:
+        found = self._import_wave_source()
+        if found is None:
             self._pending_sample_warnings = [
                 "no SY85WVALL image in the source; records only"
             ]
             return plan
+        wave_data, image, _wave_path = found
 
         source = self._import_source
         if source is None:
@@ -4936,13 +4967,30 @@ class Tg500edApp(App):
                 for entry in sample_plan.samples
                 if entry.source_number not in captured
             ]
-            if missing:
+            if missing and self._import_sample_period_ns is not None:
+                try:
+                    samples = sampleexec.samples_from_image(
+                        wave_data,
+                        image,
+                        sample_plan,
+                        period_ns=int(self._import_sample_period_ns),
+                    )
+                    keymaps = sampleexec.keymaps_for_plan(image, sample_plan)
+                except Exception as exc:
+                    warnings.append(f"sample inputs unavailable: {exc}")
+                else:
+                    self._pending_sample_inputs = (samples, keymaps)
+                    warnings.append(
+                        f"samples and keymaps will be sent before the "
+                        f"records ({len(samples)} sample(s), embedded PCM)"
+                    )
+            elif missing:
                 warnings.append(
                     "SDS samples are missing for "
                     + ", ".join(f"{number:02d}" for number in missing)
                     + "; the sample phase is unavailable. Put a Samples/ "
-                    "directory beside the source file or use the CLI with "
-                    "--period-ns."
+                    "directory beside the source file or choose the embedded "
+                    "PCM sample rate when the import starts."
                 )
             else:
                 try:
@@ -5257,6 +5305,12 @@ class Tg500edApp(App):
         if not result:
             self._choose_import_target_bank()
             return
+        self._with_sample_rate(lambda: self._single_mapping_done_now(result))
+
+    def _single_mapping_done_now(self, result: list[tuple[Any, int]] | None) -> None:
+        if not result:
+            self._choose_import_target_bank()
+            return
         if self._import_running:
             self._set_status("import already running; press Esc to stop it")
             return
@@ -5504,7 +5558,49 @@ class Tg500edApp(App):
             slots=[slot],
         )
 
+    def _with_sample_rate(self, cont: Any) -> None:
+        """Ask for the embedded PCM rate when a two-disk set has no SDS."""
+        found = self._import_wave_source()
+        if found is None:
+            cont()
+            return
+        _data, image, _path = found
+        if self._import_sample_period_ns is not None:
+            cont()
+            return
+        if not any(wave.samples for wave in image.waveforms):
+            cont()
+            return
+        if self._source_sds_samples(image):
+            cont()
+            return
+        from tg500ed.screens.import_choice import ImportChoiceScreen
+
+        rates = (
+            ("44.1 kHz", 22675),
+            ("22.05 kHz", 45351),
+            ("36 kHz", 27778),
+        )
+        self.push_screen(
+            ImportChoiceScreen(
+                "Embedded PCM sample rate",
+                [label for label, _period in rates],
+                0,
+            ),
+            lambda index: self._sample_rate_chosen(index, rates, cont),
+        )  # type: ignore[arg-type]
+
+    def _sample_rate_chosen(self, index: int | None, rates: Any, cont: Any) -> None:
+        if index is None:
+            self._set_status("import cancelled at the sample rate")
+            return
+        self._import_sample_period_ns = int(rates[index][1])
+        cont()
+
     def _start_g01_plan(self, bank_key: str, slot: int) -> None:
+        self._with_sample_rate(lambda: self._start_g01_plan_now(bank_key, slot))
+
+    def _start_g01_plan_now(self, bank_key: str, slot: int) -> None:
         if self._import_running:
             self._set_status("import already running; press Esc to stop it")
             return
@@ -5772,21 +5868,17 @@ class Tg500edApp(App):
         base = int(self._pending_panel_base)
         last = base + len(waves) - 1
         start = "W00 Assign (first block)" if base == 0 else f"W{base - 1:02d} Assign"
-        selections = " ".join(f"--waveform {number}" for number in waves)
-        source = str(getattr(self._import_source, "path", "") or "")
-        command = (
-            f"tg500cli panel-assign {source} --waveform-offset {base} {selections}"
-            if source
-            else f"tg500cli panel-assign IMAGE --waveform-offset {base} {selections}"
-        )
         self.push_screen(
             ConfirmScreen(
-                "Samples, keymaps and records are written.\n\n"
-                f"Waveform Enable/From/To is still pending for "
-                f"W{base:02d}-W{last:02d}.\n"
-                f"Put the unit on {start}, then choose Assign waveforms.\n\n"
-                f"Equivalent CLI:\n{command}\n\n"
-                "There is no waveform-table readback; verify the panel.",
+                "Samples, keymaps and records\n"
+                "are written.\n\n"
+                f"Enable/From/To is pending for\n"
+                f"W{base:02d}-W{last:02d}.\n\n"
+                "On the unit's LCD, open:\n"
+                f"  Wave Edit > {start}\n\n"
+                "Then choose Assign waveforms.\n"
+                "The app drives the switches.\n"
+                "No readback: verify the panel.",
                 confirm="Assign waveforms",
                 cancel="Later",
                 danger=True,

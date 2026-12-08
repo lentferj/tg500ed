@@ -306,3 +306,66 @@ def test_resolve_period_ns_rejects_out_of_range(period_ns: int) -> None:
     sample = wvall.parse(_image()).waveforms[0].samples[0]
     with pytest.raises(wvall.WvallError):
         wvall.resolve_period_ns(sample, period_ns)
+
+
+def _hml_bytes(value: int) -> bytes:
+    return bytes(((value >> 16) & 0x7F, (value >> 8) & 0xFF, value & 0xFF))
+
+
+def _mlh_bytes(value: int) -> bytes:
+    return bytes(((value >> 8) & 0xFF, value & 0xFF, (value >> 16) & 0x7F))
+
+
+def test_parse_sample_reads_the_1mb_three_byte_base() -> None:
+    # ProPiano Disk1 sample 21: base 0x00B801, 45,871 frames.
+    raw = bytes.fromhex(
+        "0f 55 2b 00 10 1a 00 b8 01 18 ae 6b 30 01 01 6b 2f 02 "
+        "00 01 3f 00 00 00 28 3f 3f ff 0e 00"
+    )
+
+    sample = wvall._parse_sample(21, raw, 43, 47)
+
+    assert sample.base == 0x00B801
+    assert sample.frames == 45871
+    assert sample.loop_start == 24750
+    assert sample.loop_end == 45871
+
+
+def test_combine_disks_reads_pcm_across_the_disk_boundary() -> None:
+    bias = 0x3776
+    base = 0x100
+    record = bytearray(wvall.SAMPLE_RECORD_LENGTH)
+    record[0] = 0x0F
+    record[1] = 0x55
+    record[2] = 48
+    record[6:9] = base.to_bytes(3, "big")
+    record[8:11] = _hml_bytes(base)
+    record[11:14] = _mlh_bytes(base + 3)
+    record[14:17] = _hml_bytes(base + 3)
+    record[17:29] = bytes.fromhex("0200013f000000283f3fff00")
+    primary = bytearray(wvall.PCM_OFFSET)
+    primary[:9] = b"SY85WVALL"
+    primary[wvall.WAVE_NAME_OFFSET + 20 * 8 : wvall.WAVE_NAME_OFFSET + 21 * 8] = (
+        b"PROPIANO"
+    )
+    primary[wvall.SAMPLE_FLAG_OFFSET + 20] = 1
+    runtime = bias + wvall.SAMPLE_TABLE_OFFSET + 20 * 30
+    primary[wvall.WAVE_TABLE_OFFSET + 40 : wvall.WAVE_TABLE_OFFSET + 42] = (
+        runtime.to_bytes(2, "big")
+    )
+    start = wvall.SAMPLE_TABLE_OFFSET + 20 * 30
+    primary[start : start + 30] = record
+    # Two sample words live in Disk1, the remaining two in Disk2.
+    primary += b"".join(
+        word.to_bytes(2, "big", signed=True) for word in (0,) * 0x100 + (11, 12)
+    )
+    secondary = bytearray(0x400)
+    secondary[:9] = b"SY85WVALL"
+    pair = b"".join(word.to_bytes(2, "big", signed=True) for word in (13, 14))
+    secondary += pair
+
+    combined, image = wvall.combine_disks(bytes(primary), bytes(secondary))
+
+    sample = image.waveforms[0].samples[0]
+    assert (sample.index, sample.base, sample.frames) == (20, base, 4)
+    assert wvall.pcm_words(combined, sample, offset=image.offset) == (11, 12, 13, 14)

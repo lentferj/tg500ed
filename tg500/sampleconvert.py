@@ -83,11 +83,6 @@ def to_sds_sample(  # noqa: PLR0913 - the callers set every SDS field
             f"sample {number} has negative frame base {sample.base}; "
             f"refusing to convert"
         )
-    if sample.base % 2 != 0:
-        raise SampleConvertError(
-            f"sample {number} has odd frame base {sample.base}; PCM is 16-bit "
-            f"so its first word is not byte-aligned"
-        )
     if sample.frames <= 0:
         raise SampleConvertError(
             f"sample {number} has {sample.frames} frames at base {sample.base}; "

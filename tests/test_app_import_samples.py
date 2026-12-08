@@ -500,8 +500,9 @@ async def test_offer_panel_assignment_names_the_start_screen_and_command(
         screen = app.screen
         assert isinstance(screen, ConfirmScreen)
         assert "W00 Assign (first block)" in screen.prompt_text
-        assert "--waveform 10 --waveform 9" in screen.prompt_text
+        assert "Wave Edit > W00 Assign (first block)" in screen.prompt_text
         assert "W00-W01" in screen.prompt_text
+        assert "--waveform" not in screen.prompt_text
 
 
 @pytest.mark.asyncio
