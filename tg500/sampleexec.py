@@ -37,6 +37,7 @@ __all__ = [
     "PHASE_RECORDS",
     "PHASE_SAMPLES",
     "PHASE_VERIFY",
+    "SAMPLE_RAM_BYTES",
     "STATUS_FAILED",
     "STATUS_OK",
     "STATUS_SKIPPED",
@@ -48,6 +49,7 @@ __all__ = [
     "execute_sample_import",
     "keymaps_for_plan",
     "retarget_samples",
+    "sample_ram_error",
     "samples_from_image",
 ]
 
@@ -65,6 +67,9 @@ PHASE_VERIFY: str = "verify"
 
 #: The phase that writes the voice and performance records.
 PHASE_RECORDS: str = "records"
+
+#: The TG500's maximum user wave memory with two SYEMB06 boards.
+SAMPLE_RAM_BYTES: int = 1024 * 1024
 
 #: The phase finished successfully.
 STATUS_OK: str = "ok"
@@ -475,6 +480,37 @@ class BridgeSampleExecutor:
             if not got.matches(want):
                 failures.append(f"keymap {number:03d}: read-back differs")
         return failures
+
+
+def sample_ram_error(
+    occupied_slots: Sequence[Any],
+    plan: sampleplan.SamplePlan,
+    samples: Mapping[int, sds.SdsSample],
+) -> str:
+    """Return a sample-RAM overflow message, or ``""`` when the plan fits.
+
+    The TG500 stores 16-bit words, so a sample consumes ``frames * 2`` bytes.
+    ``occupied_slots`` is the pre-import inventory; ``samples`` is keyed by
+    the plan's source number, exactly as the executor receives it.
+    """
+    used = sum(
+        max(0, int(getattr(slot, "frames", 0))) * 2
+        for slot in occupied_slots
+        if getattr(slot, "occupied", False)
+    )
+    planned = 0
+    for entry in plan.samples:
+        sample = samples.get(entry.source_number)
+        if sample is None:
+            continue
+        planned += max(0, int(sample.header.frames)) * 2
+    if used + planned <= SAMPLE_RAM_BYTES:
+        return ""
+    return (
+        f"sample RAM would overflow: {used // 1024} KB used + "
+        f"{planned // 1024} KB planned exceeds {SAMPLE_RAM_BYTES // 1024} KB; "
+        "free samples or run Wave Initialize first"
+    )
 
 
 def execute_sample_import(  # noqa: PLR0913 - the contract fixes this keyword API.

@@ -2115,6 +2115,9 @@ def _cmd_sample_import_waves(
     if not plan.samples:
         raise CliError("the selected waveforms need no sample sends", code=2)
     samples, keymaps = _sample_import_inputs(args, data, image, plan)
+    fit_error = sampleexec.sample_ram_error(slots, plan, samples)
+    if fit_error:
+        raise CliError(fit_error, code=2)
     _print_sample_plan(plan, empty_target=False)
     _print_wave_assignment(image, plan)
     _run_sample_import(device, args, plan, samples, keymaps)
@@ -2226,6 +2229,9 @@ def _cmd_sample_import_records(  # noqa: C901, PLR0912, PLR0915 - plan/send/reco
     if plan.samples or plan.keymaps:
         _require_sds_writable(device)
         samples, keymaps = _sample_import_inputs(args, data, image, plan)
+        fit_error = sampleexec.sample_ram_error(slots, plan, samples)
+        if fit_error:
+            raise CliError(fit_error, code=2)
 
     safety: dict[str, Path] = {}
 

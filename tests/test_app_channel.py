@@ -13,6 +13,14 @@ from tg500ed.app import Tg500edApp
 from tg500ed.demo import DemoDevice
 
 
+def test_ui_state_save_does_not_clobber_the_channel(tmp_path: Path) -> None:
+    path = str(tmp_path / "config.toml")
+    config.save_channel(12, path)
+    config.save_ui_state(bank="int1-voices", slot=3, path=path)
+
+    assert config.load_channel(path) == 12
+
+
 def test_config_round_trip(tmp_path: Path) -> None:
     path = str(tmp_path / "config.toml")
     assert config.load_channel(path) is None
@@ -83,3 +91,40 @@ async def test_pick_channel_modal() -> None:
         await pilot.press("escape")
         await pilot.pause()
         assert not isinstance(app.screen, PromptScreen)
+
+
+@pytest.mark.asyncio
+async def test_prompt_channel_survives_a_restart(tmp_path: Path) -> None:
+    path = str(tmp_path / "config.toml")
+    first = Tg500edApp(device=DemoDevice(), demo=True, config_path=path)
+    async with first.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("c")
+        await pilot.pause()
+        await pilot.press("backspace")
+        await pilot.press("1")
+        await pilot.press("3")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert first.channel == 12
+
+    second = Tg500edApp(device=DemoDevice(), demo=True, config_path=path)
+    async with second.run_test() as pilot:
+        await pilot.pause()
+        assert second.channel == 12
+    assert config.load_channel(path) == 12
+
+
+@pytest.mark.asyncio
+async def test_channel_survives_a_restart(tmp_path: Path) -> None:
+    path = str(tmp_path / "config.toml")
+    first = Tg500edApp(device=DemoDevice(), demo=True, config_path=path)
+    async with first.run_test() as pilot:
+        await pilot.pause()
+        first._set_channel(12)
+        await pilot.pause()
+
+    second = Tg500edApp(device=DemoDevice(), demo=True, config_path=path)
+    async with second.run_test() as pilot:
+        await pilot.pause()
+        assert second.channel == 12

@@ -723,6 +723,28 @@ def test_bridge_executor_backup_marker_and_keymap_verify(tmp_path: Path) -> None
     assert adapter.verify_keymaps([(50, payload)]) == []
 
 
+def test_sample_ram_error_reports_an_overflow() -> None:
+    plan = sampleplan.SamplePlan(
+        samples=(sampleplan.PlannedSampleSend(3, 0, 1),), policy="append"
+    )
+    sample = _sample(3)
+    occupied = [SimpleNamespace(occupied=True, frames=600_000)]
+
+    error = sampleexec.sample_ram_error(occupied, plan, {3: sample})
+
+    assert "would overflow" in error
+    assert "600000" not in error  # the message reports KB, not frames
+
+
+def test_sample_ram_error_accepts_a_fitting_plan() -> None:
+    plan = sampleplan.SamplePlan(
+        samples=(sampleplan.PlannedSampleSend(3, 0, 1),), policy="append"
+    )
+    occupied = [SimpleNamespace(occupied=True, frames=1000)]
+
+    assert sampleexec.sample_ram_error(occupied, plan, {3: _sample(3)}) == ""
+
+
 def test_bridge_executor_header_verification_does_not_download() -> None:
     adapter = sampleexec.BridgeSampleExecutor(_KeymapBridge(_keymap_payload()))
     expected = _sample(50)

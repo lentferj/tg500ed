@@ -684,6 +684,8 @@ class Tg500edApp(App):
         self._restoring_ui: bool = False
         #: Id of the Textual UI thread, so workers can post status safely.
         self._ui_thread: int | None = None
+        self._status_text: str = ""
+        self._sample_memory_text: str = ""
         #: Background import state (progress line and Esc-cancel).
         self._import_running: bool = False
         self._import_cancelled: bool = False
@@ -723,6 +725,7 @@ class Tg500edApp(App):
         self._panel_assignment_pending: bool = False
         self._import_sample_period_ns: int | None = None
         self._import_sample_verify: str = "full"
+        self._last_sample_slots: Any = ()
         self._waveform_base: int = self._load_waveform_base()
         #: The explicit map the single/multiple screen returned, kept so a
         #: cancelled plan can reopen the same assignments.
@@ -787,6 +790,7 @@ class Tg500edApp(App):
 
     def on_mount(self) -> None:
         self._ui_thread = threading.get_ident()
+        self.set_timer(1.0, self._sample_memory_scan)
         bank_table = self.query_one("#bank-table", DataTable)
         bank_table.add_column("Bank")
         slot_table = self.query_one("#slot-table", DataTable)
@@ -877,13 +881,61 @@ class Tg500edApp(App):
         refused: bool = False,
         attention: bool = False,
     ) -> None:
+        self._status_text = str(text)
+        self._render_status()
         status = self.query_one("#status", Static)
-        status.update(_literal(text))
         kind = status_class(text, refused=refused, attention=attention)
         status.remove_class("attention")
         status.remove_class("refused")
         if kind:
             status.add_class(kind)
+
+    def _render_status(self) -> None:
+        """Render the status text plus the optional sample-memory segment."""
+        text = self._status_text
+        if self._sample_memory_text:
+            text = (
+                f"{text}  ·  {self._sample_memory_text}"
+                if text
+                else self._sample_memory_text
+            )
+        try:
+            self.query_one("#status", Static).update(_literal(text))
+        except Exception:
+            pass
+
+    @staticmethod
+    def _sample_memory_from_slots(slots: Any) -> str:
+        """Format used/total sample RAM from an inventory, or ``""``."""
+        used = sum(
+            max(0, int(getattr(slot, "frames", 0))) * 2
+            for slot in slots
+            if getattr(slot, "occupied", False)
+        )
+        if used <= 0:
+            return ""
+        total = 1024 * 1024
+        kb = (used + 1023) // 1024
+        percent = round(used * 100 / total)
+        return f"Sample RAM {kb}/1024 KB ({percent}%)"
+
+    def _set_sample_memory_text(self, text: str) -> None:
+        self._sample_memory_text = str(text)
+        self._render_status()
+
+    @work(thread=True)
+    def _sample_memory_scan(self) -> None:
+        """Read the sample inventory once and show used/total wave RAM."""
+        if self.demo or self.profile != "tg500" or self.device is None:
+            return
+        if self._import_running:
+            return
+        try:
+            slots = sampleplan.inventory(self.device, timeout=0.45)
+        except Exception:
+            return
+        text = self._sample_memory_from_slots(slots)
+        self.call_from_thread(self._set_sample_memory_text, text)
 
     def _populate_banks(self) -> None:
         table = self.query_one("#bank-table", DataTable)
@@ -1227,6 +1279,11 @@ class Tg500edApp(App):
             )
         except Exception:
             pass
+
+    def on_unmount(self) -> None:
+        """Persist the MIDI channel even if the app is closed without a save."""
+        if getattr(self, "_persist_ui", False):
+            self._remember_channel(self.channel)
 
     def _save_ui_state(self) -> None:
         """Persist bank, slot, view and filters; best effort, never fatal."""
@@ -2632,7 +2689,8 @@ class Tg500edApp(App):
             self._set_channel(value - 1)
 
         self.push_screen(
-            PromptScreen("MIDI channel (1-16):", str(self.channel + 1)), apply
+            PromptScreen(f"MIDI channel (1-16), currently {self.channel + 1}:", ""),
+            apply,
         )  # type: ignore[arg-type]
 
     def action_undo(self) -> None:
@@ -4792,11 +4850,14 @@ class Tg500edApp(App):
     def _sample_inventory_occupied(self) -> tuple[set[int], str]:
         """Read the target sample slots, or assume empty in demo mode."""
         if self.demo or self.device is None or isinstance(self.device, DemoDevice):
+            self._last_sample_slots = ()
             return set(), "demo mode: sample slots are assumed empty"
         try:
             slots = sampleplan.inventory(self.device, timeout=2.0)
         except Exception as exc:
+            self._last_sample_slots = ()
             return set(), f"sample inventory unavailable: {exc}"
+        self._last_sample_slots = tuple(slots)
         return {slot.number for slot in slots if slot.occupied}, ""
 
     def _sample_plan_for_import(self) -> tuple[Any, Any, list[str]]:
@@ -5024,6 +5085,15 @@ class Tg500edApp(App):
         else:
             warnings.append("no user-RAM voices in this plan need samples")
 
+        if self._pending_sample_inputs is not None:
+            fit_error = sampleexec.sample_ram_error(
+                self._last_sample_slots,
+                sample_plan,
+                self._pending_sample_inputs[0],
+            )
+            if fit_error:
+                warnings.append(fit_error)
+                self._pending_sample_inputs = None
         self._pending_sample_plan = sample_plan
         self._pending_sample_image = image
         self._pending_sample_warnings = warnings
@@ -5849,6 +5919,7 @@ class Tg500edApp(App):
             if progress is not None:
                 self.call_from_thread(self._dismiss_import_progress, progress)
             if ok:
+                self.call_from_thread(self._sample_memory_scan)
                 self.call_from_thread(self._offer_panel_assignment)
 
     def _import_progress_step(  # noqa: PLR0913, PLR0917 - one call per field
@@ -5972,7 +6043,9 @@ class Tg500edApp(App):
                 (
                     warning
                     for warning in self._pending_sample_warnings
-                    if "unavailable" in warning or "missing" in warning
+                    if "unavailable" in warning
+                    or "missing" in warning
+                    or "overflow" in warning
                 ),
                 "sample inputs are unavailable",
             )

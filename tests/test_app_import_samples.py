@@ -546,3 +546,32 @@ async def test_assign_waves_without_a_pending_plan_is_reported(
         await pilot.pause()
         status = str(app.query_one("#status", Static).render())
     assert "no waveform assignment is pending" in status
+
+
+def test_sample_memory_formats_used_and_total() -> None:
+    slots = [
+        sampleplan.SampleSlot(number=0, occupied=True, frames=262144),
+        sampleplan.SampleSlot(number=1, occupied=False, frames=1000),
+    ]
+
+    text = Tg500edApp._sample_memory_from_slots(slots)
+
+    assert text == "Sample RAM 512/1024 KB (50%)"
+    assert Tg500edApp._sample_memory_from_slots([]) == ""
+
+
+@pytest.mark.asyncio
+async def test_status_line_appends_sample_memory(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._set_status("ready")
+        app._set_sample_memory_text("Sample RAM 512/1024 KB (50%)")
+        await pilot.pause()
+        text = str(app.query_one("#status", Static).render())
+        assert "ready" in text
+        assert "Sample RAM 512/1024 KB (50%)" in text
+
+        app._set_sample_memory_text("")
+        await pilot.pause()
+        assert "ready" in str(app.query_one("#status", Static).render())
