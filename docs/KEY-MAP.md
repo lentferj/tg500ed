@@ -43,7 +43,7 @@ this file mirrors the application shell, not every modal.
 | z | undo | Undo (family key; `u` also works) |
 | Z | undo_all | Undo all (family key; `U` also works) |
 | w | arm_write | Arm write |
-| W | wave_ram | Wave RAM / sample map (read-only) |
+| W | wave_ram | Wave RAM / sample map (read-only; source manifest, free slots) |
 | N | init | Init record |
 | Ctrl+N | init_bank | Init every record in the focused bank |
 | Ctrl+O | remote | Remote panel |
@@ -109,6 +109,16 @@ records (writes already sent stay undoable). Library performance/multi imports
 now pull their referenced voices from the library by provenance and rewrite
 the pointers; the flat `i` send does not rewrite them and warns instead. See
 `docs/IMPORT-DEPENDENCIES.md` for the rules and remaining limits.
+
+The sample phase is review-only. `W` stays read-only: it reads `0040SA`
+keymaps and SDS headers, shows the `SY85WVALL` worksheet, builds a source
+manifest from the `.G01`/`SY85WVALL` chosen with `o`, and lists the free
+sample slots. It writes nothing. The import preview (`I` → plan) shows a
+read-only sample/keymap table (sample number, frames, target slot,
+waveform, role) and a red "panel assignment required" row while waveform
+Enable/From/To and names are unconfirmed. The import write (`ctrl+s`/`i` in
+the preview) still writes records only: it never sends samples or keymaps
+and does not assign waveforms; Enable/From/To and names stay panel-only.
 
 Stored-record editors (voice, performance, multi, drum, setup) are editable
 when the slot is a writable internal record: `+`/`-` change the focused

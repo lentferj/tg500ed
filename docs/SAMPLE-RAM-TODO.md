@@ -1,8 +1,10 @@
 # Sample RAM, wave memory and SY85 disk images — TODO
 
-Status: **in progress** (2026-12-05). The container structure is now decoded
-and exposed by `tg500cli g01-info`; voice conversion and the `SY85WVAL` wave
-container remain.`
+Status: **library complete, no CLI yet** (2026-12-08). On branch
+`sample-import` the `SY85WVALL` PCM decode and a sample conversion, planning
+and executor model now exist as library APIs. There is still no CLI subcommand
+for WVALL→SDS, no real-device executor adapter, and waveform assignment and
+names remain panel-only.
 
 ## What is known
 
@@ -146,6 +148,37 @@ Supplied archives (filenames; kept outside this repository):
   the `.G01` is not a floppy filesystem image (`SY85ALL` archive), so it does
   not solve this. It would only help if a genuine floppy image were involved.
 
+## Sample-import branch implementation (2026-12-08)
+
+- PCM: `tg500.wvall.pcm_words` extracts signed 16-bit big-endian words at
+  `+0x2000` using the sample base/frames and refuses out-of-range ranges/odd
+  bases.
+- Rate: `resolve_period_ns` never guesses; the caller must pass an explicit
+  SDS `period_ns` (1..0x1FFFFF). The 30-byte record's rate identity mapping is
+  still unknown.
+- Conversion: `tg500.sampleconvert.to_sds_sample` builds an `sds.SdsSample`
+  (header fields, loop carried through, `sds.build_file`/`parse_file`
+  round-trip tested). Samples 0..31 only; sample >=32 and undecodable fields
+  raise `SampleConvertError`. There is no CLI command for this yet;
+  `sample-bank-send` still consumes existing SDS files.
+- Inventory/manifest: `tg500.sampleplan` provides `Manifest` (schema v1,
+  JSON), `inventory` (SDS headers + `0040SA`, tolerant), `manifest_from_image`,
+  free-slot selection/report, `parse_voice_wave` (bank offset 119, 14-bit wave
+  number at 120-121), `source_waveform`/`voice_source_waveform`, and
+  `plan_sample_voices`/`plan_samples_for_records` (strict reuse vs append;
+  dedupe; wave-number remaps).
+- Executor: `tg500.sampleexec.execute_sample_import` models backup → samples →
+  keymaps → batch verify → records with `PhaseResult`/`ExecutionResult`;
+  fake-device only, never opens MIDI, never runs Wave Initialize. Real command
+  mapping is in `docs/SAMPLE-IMPORT-EXECUTOR.md`.
+- UI: the import preview shows sample/keymap rows plus a red panel-assignment
+  row; the `W` window builds a manifest from a loaded `.G01`/`SY85WVALL` and
+  shows free sample slots. Both are read-only; `ctrl+s` writes records only.
+- Tests: `tests/test_wvall.py`, `test_sampleconvert.py`,
+  `test_sampleconvert_corpus.py`, `test_sampleplan.py`, `test_sampleexec.py`,
+  `test_import_plan_samples.py`, `test_sample_ram_manifest.py`,
+  `test_app_import_samples.py`.
+
 ## Workflow that works today
 
 1. Convert the `.G01` with SYTG (Windows, or Wine if the GUI runs) to SysEx
@@ -181,6 +214,9 @@ banks.
      including sample ranges and Org/Low/High.
    - `SY85WVAL` decoding remains for sets that only ship the disk image (the
      Ambient/Techno sets also provide the same samples as SDS).
+   - done (library): `SY85WVALL` PCM extraction and `to_sds_sample` SDS
+     conversion now exist for samples 0..31; the rate is explicit and 32+ is
+     refused.
 1. **SDS core** (`tg500/sds.py`)
    - done: dump request, header, data packets, ACK/NAK/WAIT/CANCEL, XOR
      checksum, 7-bit packing, 16-bit word coding.
@@ -256,9 +292,13 @@ banks.
      ("Synth 3"), then batch W00-W25. The character entry is slow (roughly
      10-20 minutes of switch taps) and purely cosmetic; the sound is complete
      without it. Target names are in the WVALL worksheet.
+    - **branch code (2026-12-08)**: `tg500.sampleplan` only plans keymaps and
+      wave-number remaps; it cannot read or write `0040WV`, so the
+      Enable/From/To confirmation and the names remain manual.
 7. **Library/set integration**
    - Import a sample set (SDS folder + metadata), show it in the library, and
      batch-send as one operation with a progress line and cancel.
+   - not implemented; the import-preview sample phase is review-only.
 8. **Firmware / undocumented bulk**
    - done: IC101 is the H8/532 mask-ROM boot image; the TG500 OS is the
      socketed IC114 27C040, which is not in the public archive.
@@ -280,6 +320,8 @@ banks.
 - Keep the original `.syx` files untouched; write only new backups.
 - Wave assignments cannot be restored by MIDI, so a sample backup without the
   annotation sidecar is incomplete by design; say so in the UI.
+- The branch executor is fake-device only: no command in it opens MIDI or
+  writes wave RAM, and the record UI write never sends samples or keymaps.
 
 ## Embedded `SY85WVALL` in a `.G01`
 
