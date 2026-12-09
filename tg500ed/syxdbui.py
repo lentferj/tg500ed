@@ -62,6 +62,7 @@ LIBRARY_KEY_HINTS: tuple[str, ...] = (
     "D dedupe",
     "E erase",
     "A assets",
+    "B backup",
     "esc/q close",
 )
 
@@ -123,6 +124,7 @@ class Tg500LibraryScreen(LibraryScreen):
 
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         Binding("A", "show_assets", "Assets", show=True),
+        Binding("B", "backup_library", "Backup", show=True),
     ]
 
     def __init__(
@@ -166,6 +168,24 @@ class Tg500LibraryScreen(LibraryScreen):
             self._say("no sample assets linked to this row", refused=True)
             return
         self.app.push_screen(AssetSetScreen(lines, title="Sample Assets"))
+
+    def action_backup_library(self) -> None:
+        """Copy the library, its sidecar and the device manifest."""
+        from tg500ed.safety import new_safety_dir
+
+        try:
+            destination = new_safety_dir("library-backup-")
+            copied = libraryassets.backup_library(
+                getattr(self._library, "path", None), destination
+            )
+        except Exception as exc:
+            self._say(f"library backup failed: {exc}", refused=True)
+            return
+        self._say(
+            f"library backup: {len(copied)} file(s) in {destination}"
+            if copied
+            else "library backup: nothing to copy (in-memory library)"
+        )
 
     def stage_import(
         self, rows: list[Any] | None = None, *, error: str | None = None

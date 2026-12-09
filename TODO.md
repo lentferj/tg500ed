@@ -67,7 +67,8 @@ Still open:
   `library-assets capture --period-ns`. The grouped resolver in
   [docs/SAMPLE-LIBRARY-PLAN.md](docs/SAMPLE-LIBRARY-PLAN.md) is still
   planned.
-- **Library backup UI.** `library-assets backup DIR` copies the three files;
-  no TUI action yet.
+- **Library backup/restore.** `B` in the library and
+  `library-assets backup DIR` copy the library, sidecar and device manifest;
+  there is no restore command yet.
 - **`db-send --with-samples`.** The TUI sends missing samples; the single
   `db-send` CLI path still writes records only.

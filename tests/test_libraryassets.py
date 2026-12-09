@@ -16,7 +16,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from tg500 import dumps, messages, sds, waveassets, wvall
+import pytest
+
+from tg500 import dumps, messages, sds, syxdb, waveassets, wvall
 from tg500ed import libraryassets
 
 _WORDS: tuple[int, ...] = (100, -100, 200, -200) + (0,) * 252 + (300, -300, 400, -400)
@@ -238,3 +240,28 @@ def test_helpers_tolerate_no_store() -> None:
     assert libraryassets.asset_counts(None, [row]) == (0, 0)
     assert libraryassets.capture_and_link(None, library, "x.G01") == 0
     assert libraryassets.reconcile(None, library) == 0
+
+
+def test_backup_library_copies_the_library_and_sidecar(tmp_path: Path) -> None:
+    library = tmp_path / "library.db"
+    with syxdb.SyxLibrary(str(library)):
+        pass
+    sidecar = Path(libraryassets.asset_path_for(str(library)))
+    with waveassets.WaveAssetStore(sidecar):
+        pass
+    state = sidecar.with_name("wave_device_state.json")
+    state.write_text("{}", encoding="utf-8")
+
+    destination = tmp_path / "backup"
+    copied = libraryassets.backup_library(str(library), destination)
+    assert {copy.name for _source, copy in copied} == {
+        "library.db",
+        "wave_assets.sqlite",
+        "wave_device_state.json",
+    }
+    assert (destination / "library.db").is_file()
+
+    with pytest.raises(waveassets.WaveAssetError):
+        libraryassets.backup_library(str(library), destination)
+    assert len(libraryassets.backup_library(str(library), destination, force=True)) == 3
+    assert libraryassets.backup_library(":memory:", tmp_path / "memory") == []

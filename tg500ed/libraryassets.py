@@ -27,6 +27,7 @@ so a library without a sidecar behaves exactly as it did before.
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
@@ -40,6 +41,7 @@ __all__ = [
     "asset_marker",
     "asset_path_for",
     "asset_summary",
+    "backup_library",
     "capture_and_link",
     "open_asset_store",
     "reconcile",
@@ -265,6 +267,51 @@ def reconcile(
             continue
         total += capture_and_link(store, library, str(path), period_ns=period_ns)
     return total
+
+
+def _device_state_path(library_path: str | None) -> Path:
+    """The device manifest that belongs with the library's sidecar."""
+    return Path(asset_path_for(library_path)).with_name("wave_device_state.json")
+
+
+def backup_library(
+    library_path: str | None,
+    destination: str | Path,
+    *,
+    force: bool = False,
+) -> list[tuple[Path, Path]]:
+    """Copy the library, its sidecar and the device manifest into a directory.
+
+    Returns ``(source, copy)`` pairs for the files that existed.  A missing
+    file is skipped rather than failing the backup; an in-memory library has
+    nothing persistent to copy.  A non-empty destination is refused unless
+    ``force`` is set.
+    """
+    if library_path in (None, ":memory:"):
+        return []
+    target = Path(destination)
+    if target.exists():
+        if not target.is_dir():
+            raise waveassets.WaveAssetError(f"{target} is not a directory")
+        if any(target.iterdir()) and not force:
+            raise waveassets.WaveAssetError(
+                f"{target} is not empty; pass force to overwrite"
+            )
+    target.mkdir(parents=True, exist_ok=True)
+    library = Path(str(library_path))
+    sources = (
+        library,
+        Path(asset_path_for(library_path)),
+        _device_state_path(library_path),
+    )
+    copied: list[tuple[Path, Path]] = []
+    for source in sources:
+        if not source.is_file():
+            continue
+        copy = target / source.name
+        shutil.copy2(source, copy)
+        copied.append((source, copy))
+    return copied
 
 
 def record_has_assets(store: waveassets.WaveAssetStore | None, record: Any) -> bool:

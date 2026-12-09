@@ -223,6 +223,7 @@ what the unit is missing. The design and its gaps are in
   `library-assets stats`, `library-assets sets`, and
   `library-assets backup DIR` (library + sidecar + device state).
   `db-import` captures assets by default; `--no-samples` skips it.
+  In the library window, `B` takes the same backup into `backups/safety/`.
 - The device manifest is `wave_device_state.json` beside the sidecar. It is a
   cache for waveform bases, never the authority for sample reuse.
 
