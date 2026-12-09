@@ -437,11 +437,8 @@ def _write_rows(  # noqa: C901, PLR0912, PLR0915
     planned: list[tuple[Any, int, dumps.Record]] = []
     sequential = first
     for index, row in enumerate(rows):
-        row_id = getattr(row, "id", None)
-        # Try id first, then positional index (for SourceRow without .id)
-        key = row_id if isinstance(row_id, int) else index
-        if key in payloads:
-            data = bytes(payloads[key])
+        if index in payloads:
+            data = bytes(payloads[index])
         else:
             data = bytes(getattr(row, "record", b"") or b"")
         # stored slot: the row's own slot when it is a valid index here,
@@ -772,7 +769,9 @@ class Tg500LibrarySender:
         store = None
         try:
             store = librarywavesend.asset_store_for(app)
-            ids = librarywavesend.resolve_record_ids(app, rows)
+            ids = librarywavesend.resolve_record_ids(
+                app, rows, library=getattr(self, "library", None)
+            )
             sets = store.sets_for_records(ids)
         except Exception:
             sets = []

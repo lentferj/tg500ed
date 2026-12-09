@@ -265,3 +265,42 @@ def test_backup_library_copies_the_library_and_sidecar(tmp_path: Path) -> None:
         libraryassets.backup_library(str(library), destination)
     assert len(libraryassets.backup_library(str(library), destination, force=True)) == 3
     assert libraryassets.backup_library(":memory:", tmp_path / "memory") == []
+
+
+def test_wave_source_paths_scans_a_bounded_prefix(tmp_path: Path) -> None:
+    """The embedded-image test reads only a prefix, not the whole file."""
+    plain = tmp_path / "disk.G01x"  # suffix is not a wave container
+    assert plain.suffix.lower() not in {".g01", ".g02"}
+    # Place the tag beyond the scan window and pad the rest of the file.
+    plain.write_bytes(
+        b"\x00" * (libraryassets._WVALL_SCAN_BYTES + 8) + b"SY85WVALL" + b"\x00" * 32
+    )
+    assert (
+        libraryassets.wave_source_paths([SimpleNamespace(source_path=str(plain))]) == []
+    )
+    # A real container keeps its tag inside the first 128 KiB.
+    real = tmp_path / "disk.G01x"
+    real.write_bytes(b"\x00" * (128 * 1024) + b"SY85WVALL" + b"\x00" * 32)
+    assert libraryassets.wave_source_paths(
+        [SimpleNamespace(source_path=str(real))]
+    ) == [str(real)]
+
+
+def test_backup_library_copies_wal_sidecars(tmp_path: Path) -> None:
+    """A WAL-mode database is backed up with its -wal and -shm files."""
+    library = tmp_path / "library.db"
+    with syxdb.SyxLibrary(str(library)):
+        pass
+    Path(f"{library}-wal").write_bytes(b"wal")
+    Path(f"{library}-shm").write_bytes(b"shm")
+
+    destination = tmp_path / "backup"
+    copied = libraryassets.backup_library(str(library), destination)
+
+    assert {copy.name for _source, copy in copied} >= {
+        "library.db",
+        "library.db-wal",
+        "library.db-shm",
+    }
+    assert (destination / "library.db-wal").read_bytes() == b"wal"
+    assert (destination / "library.db-shm").read_bytes() == b"shm"

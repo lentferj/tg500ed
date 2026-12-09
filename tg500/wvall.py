@@ -52,6 +52,7 @@ __all__ = [
     "KEY_CODE_STEP",
     "LOOP_FORWARD",
     "LOWEST_KEY",
+    "MAX_PITCH_OFFSET",
     "PCM_OFFSET",
     "PITCH_NEUTRAL",
     "PITCH_NEUTRAL_CODE",
@@ -134,6 +135,14 @@ KEY_CODE_STEP = 256 / 3
 PITCH_NEUTRAL = bytes((0x00, 0x20, 0x00, 0x0A))
 #: The same neutral pitch as a 16-bit code, the form the sample record uses.
 PITCH_NEUTRAL_CODE = 0x200A
+
+#: Largest pitch shift a sample record may express, in pitch units.
+#:
+#: 22.05 kHz is ``994`` units below the 44.1 kHz base and 11.025 kHz is
+#: ``1988``; two octaves either way is the useful range.  A larger shift
+#: cannot be a real rate and would wrap the 16-bit keymap code into a
+#: plausible-looking but wrong pitch, so it is refused instead.
+MAX_PITCH_OFFSET = 2048
 
 
 def pitch_bytes(code: int) -> bytes:
@@ -248,8 +257,16 @@ class Sample:
 
         The keymap's ``0x200A`` is neutral and its original-key field already
         supplies the key code, so the shift is applied downwards from neutral.
+        A shift outside :data:`MAX_PITCH_OFFSET` is refused because masking it
+        would produce a legal-looking but audibly wrong pitch.
         """
-        return (PITCH_NEUTRAL_CODE - self.pitch_offset) & 0xFFFF
+        offset = self.pitch_offset
+        if not -MAX_PITCH_OFFSET <= offset <= MAX_PITCH_OFFSET:
+            raise WvallError(
+                f"sample {self.index:02d} pitch offset {offset} is outside "
+                f"±{MAX_PITCH_OFFSET}"
+            )
+        return (PITCH_NEUTRAL_CODE - offset) & 0xFFFF
 
 
 @dataclass(frozen=True)

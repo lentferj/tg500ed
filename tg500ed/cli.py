@@ -3382,7 +3382,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         type=int,
         default=None,
         metavar="N",
-        help="override the 22.05 kHz embedded base period (SDS headers still win)",
+        help="override the 44.1 kHz embedded base period (SDS headers still win)",
     )
     sp.add_argument(
         "--samples",
@@ -3433,7 +3433,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         type=int,
         default=None,
         metavar="N",
-        help="override the 22.05 kHz embedded base period (SDS headers still win)",
+        help="override the 44.1 kHz embedded base period (SDS headers still win)",
     )
     ap.add_argument(
         "--samples",
@@ -3463,7 +3463,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         type=int,
         default=None,
         metavar="N",
-        help="override the 22.05 kHz embedded base period (SDS headers still win)",
+        help="override the 44.1 kHz embedded base period (SDS headers still win)",
     )
 
     sp = sub.add_parser("sample-info", help="probe the unit's SDS sample slots")

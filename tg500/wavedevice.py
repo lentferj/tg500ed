@@ -107,12 +107,14 @@ class PlannedWaveSample:
     Attributes:
         sample: The StoredSample (or duck type) to send.
         target_slot: The device sample slot number (0..63) it will occupy.
-        source_wave: The source waveform number this sample belongs to.
+        source_waves: Every source waveform that references this sample.
+            Identical PCM can serve several waveforms; they share one device
+            slot, so each waveform still needs its own panel assignment.
     """
 
     sample: Any
     target_slot: int
-    source_wave: int
+    source_waves: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -129,6 +131,10 @@ class PlannedWaveSend:
             where from/to are the first/last source sample numbers in that wave.
         base: The first new waveform base assigned in this plan (or 0 if none).
         set_digests: The set digests in the order they were assigned bases.
+        set_assignments: ``(set_digest, base, waveform_count)`` for every set
+            that received a base, in input order.  Commit uses these directly
+            instead of re-deriving bases from the (independently ordered)
+            panel rows.
     """
 
     samples: tuple[PlannedWaveSample, ...]
@@ -137,18 +143,7 @@ class PlannedWaveSend:
     panel: tuple[tuple[int, str, int, int], ...]
     base: int
     set_digests: tuple[str, ...]
-
-
-# ---------------------------------------------------------------------------
-# Internal extended plan for commit_wave_state
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _PlannedWaveSendInternal(PlannedWaveSend):
-    """Internal extension of PlannedWaveSend with per-set waveform counts."""
-
-    set_waveform_counts: tuple[int, ...] = field(default_factory=tuple)
+    set_assignments: tuple[tuple[str, int, int], ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -188,18 +183,28 @@ def _keymap_digest(payload: bytes) -> str:
 def _collect_samples_and_keymaps(
     sets: Sequence[Any],
 ) -> tuple[
-    list[tuple[Any, int, int]],
+    list[tuple[Any, tuple[int, ...], int]],
     dict[int, tuple[int, bytes]],
+    dict[int, str],
 ]:
     """Collect all samples and keymaps from sets, deduplicated by digest.
 
+    A sample digest is collected once even when several waveforms use the
+    same PCM; the ``source_waves`` tuple keeps every waveform association so
+    the panel step still assigns each of them.
+
     Returns:
-        all_samples: List of (sample, source_wave, source_number) in first-seen order.
+        all_samples: List of (sample, source_waves, source_number) in
+            first-seen order.
         all_keymaps: Dict mapping source_number -> (source_wave, payload).
+        number_digests: Map from every collected sample number to its digest,
+            including numbers that share PCM with an earlier sample.
     """
-    all_samples: list[tuple[Any, int, int]] = []
+    all_samples: list[tuple[Any, tuple[int, ...], int]] = []
+    by_digest: dict[str, int] = {}
+    wave_lists: list[list[int]] = []
     all_keymaps: dict[int, tuple[int, bytes]] = {}
-    seen_sample_digests: set[str] = set()
+    number_digests: dict[int, str] = {}
     seen_keymap_digests: set[str] = set()
 
     for wave_set in sets:
@@ -211,10 +216,17 @@ def _collect_samples_and_keymaps(
                 if getattr(sample, "number", None) not in waveform_sample_numbers:
                     continue
                 digest = _sample_digest(sample)
-                if digest not in seen_sample_digests:
-                    seen_sample_digests.add(digest)
+                number_digests[getattr(sample, "number", 0)] = digest
+                position = by_digest.get(digest)
+                if position is None:
+                    position = len(all_samples)
+                    by_digest[digest] = position
                     src_num = getattr(sample, "number", 0)
-                    all_samples.append((sample, source_wave, src_num))
+                    all_samples.append((sample, (), src_num))
+                    wave_lists.append([])
+                waves = wave_lists[position]
+                if source_wave not in waves:
+                    waves.append(source_wave)
 
             for source_number, keymap in getattr(wave_set, "keymaps", {}).items():
                 if source_number not in waveform_sample_numbers:
@@ -224,30 +236,36 @@ def _collect_samples_and_keymaps(
                     seen_keymap_digests.add(kdigest)
                     all_keymaps[source_number] = (source_wave, keymap.payload)
 
-    return all_samples, all_keymaps
+    resolved = [
+        (sample, tuple(waves), source_number)
+        for (sample, _waves, source_number), waves in zip(
+            all_samples, wave_lists, strict=True
+        )
+    ]
+    return resolved, all_keymaps, number_digests
 
 
 def _allocate_slots(
-    all_samples: list[tuple[Any, int, int]],
+    all_samples: list[tuple[Any, tuple[int, ...], int]],
     present_map: Mapping[str, int],
     occupied_set: set[int],
-) -> tuple[dict[str, int], list[tuple[Any, int, int]]]:
+) -> tuple[dict[str, int], list[tuple[Any, tuple[int, ...], int]]]:
     """Determine target slots for all samples.
 
     Returns:
         sample_to_slot: Mapping from sample digest to target slot.
-        missing_samples: List of (sample, source_wave,
+        missing_samples: List of (sample, source_waves,
             source_number) for missing samples.
     """
     sample_to_slot: dict[str, int] = {}
-    missing_samples: list[tuple[Any, int, int]] = []
+    missing_samples: list[tuple[Any, tuple[int, ...], int]] = []
 
-    for sample, source_wave, source_number in all_samples:
+    for sample, source_waves, source_number in all_samples:
         digest = _sample_digest(sample)
         if digest in present_map:
             sample_to_slot[digest] = present_map[digest]
         else:
-            missing_samples.append((sample, source_wave, source_number))
+            missing_samples.append((sample, source_waves, source_number))
 
     free_slots = sampleplan.select_free_slots(
         occupied_set, count=len(missing_samples), limit=64
@@ -260,18 +278,18 @@ def _allocate_slots(
 
 
 def _build_planned_samples(
-    all_samples: list[tuple[Any, int, int]],
+    all_samples: list[tuple[Any, tuple[int, ...], int]],
     sample_to_slot: Mapping[str, int],
 ) -> list[PlannedWaveSample]:
     """Build PlannedWaveSample entries for all samples."""
     planned: list[PlannedWaveSample] = []
-    for sample, source_wave, _ in all_samples:
+    for sample, source_waves, _ in all_samples:
         digest = _sample_digest(sample)
         planned.append(
             PlannedWaveSample(
                 sample=sample,
                 target_slot=sample_to_slot[digest],
-                source_wave=source_wave,
+                source_waves=source_waves,
             )
         )
     return planned
@@ -279,19 +297,25 @@ def _build_planned_samples(
 
 def _build_planned_keymaps(
     all_keymaps: Mapping[int, tuple[int, bytes]],
-    all_samples: list[tuple[Any, int, int]],
+    number_digests: Mapping[int, str],
     sample_to_slot: Mapping[str, int],
 ) -> list[tuple[int, bytes]]:
-    """Build keymap entries for every source sample that has a keymap."""
+    """Build keymap entries for every source sample that has a keymap.
+
+    Identical PCM can arrive under two source numbers that now share one
+    target slot; the first keymap wins so the slot is never written twice.
+    """
     planned: list[tuple[int, bytes]] = []
-    sample_by_number: dict[int, Any] = {sn: s for s, _, sn in all_samples}
+    seen_slots: set[int] = set()
 
     for source_number, (_source_wave, payload) in all_keymaps.items():
-        sample = sample_by_number.get(source_number)
-        if sample is None:
+        digest = number_digests.get(source_number)
+        if digest is None:
             continue
-        digest = _sample_digest(sample)
         target_slot = sample_to_slot[digest]
+        if target_slot in seen_slots:
+            continue
+        seen_slots.add(target_slot)
         planned.append((target_slot, payload))
 
     return planned
@@ -450,30 +474,39 @@ def plan_wave_send(
     occupied_set = set(occupied)
     present_map = dict(present)
 
-    all_samples, all_keymaps = _collect_samples_and_keymaps(sets)
+    all_samples, all_keymaps, number_digests = _collect_samples_and_keymaps(sets)
     sample_to_slot, _missing_samples = _allocate_slots(
         all_samples, present_map, occupied_set
     )
     planned_samples = _build_planned_samples(all_samples, sample_to_slot)
-    planned_keymaps = _build_planned_keymaps(all_keymaps, all_samples, sample_to_slot)
+    planned_keymaps = _build_planned_keymaps(
+        all_keymaps, number_digests, sample_to_slot
+    )
     (
-        _set_bases,
+        set_bases,
         bases_in_order,
         set_digests_in_order,
         first_new_base,
         sets_with_waves,
     ) = _assign_bases(sets, state)
     remaps, panel_rows = _build_remaps_and_panel(sets_with_waves, bases_in_order)
-    set_waveform_counts = tuple(_waveform_count(ws) for ws in sets)
+    set_assignments = tuple(
+        (
+            getattr(ws, "set_digest", ""),
+            set_bases[getattr(ws, "set_digest", "")],
+            _waveform_count(ws),
+        )
+        for ws in sets_with_waves
+    )
 
-    return _PlannedWaveSendInternal(
+    return PlannedWaveSend(
         samples=tuple(planned_samples),
         keymaps=tuple(planned_keymaps),
         remaps=remaps,
         panel=tuple(panel_rows),
         base=first_new_base,
         set_digests=tuple(set_digests_in_order),
-        set_waveform_counts=set_waveform_counts,
+        set_assignments=set_assignments,
     )
 
 
@@ -515,56 +548,57 @@ def remap_voice_payload(payload: bytes, remaps: Mapping[int, int]) -> bytes:
 # ---------------------------------------------------------------------------
 
 
+def _assignments_from_panel(
+    plan: PlannedWaveSend,
+) -> tuple[tuple[str, int, int], ...]:
+    """Derive set assignments from panel rows for a hand-built plan.
+
+    The planner records assignments directly; this fallback exists only for
+    callers that construct a :class:`PlannedWaveSend` without them.  Panel
+    rows are grouped into contiguous ascending runs in ``set_digests`` order.
+    """
+    rows = list(plan.panel)
+    if not rows:
+        return ()
+    assignments: list[tuple[str, int, int]] = []
+    row_index = 0
+    for set_digest in plan.set_digests:
+        if row_index >= len(rows):
+            break
+        base = rows[row_index][0]
+        count = 0
+        while row_index < len(rows) and rows[row_index][0] == base + count:
+            count += 1
+            row_index += 1
+        assignments.append((set_digest, base, count))
+    if row_index != len(rows):
+        raise WaveDeviceError(
+            "panel rows do not match the planned sets; cannot commit wave state"
+        )
+    return tuple(assignments)
+
+
 def commit_wave_state(state: DeviceWaveState, plan: PlannedWaveSend) -> DeviceWaveState:
     """Update DeviceWaveState with the plan's assignments and return a new state.
 
-    Updates set_bases for each set_digest in the plan to their assigned bases,
-    and advances next_waveform to max(next_waveform, base + waveform_count)
-    for each set.  Saves the state and returns the new frozen instance.
+    Updates set_bases for each planned set to its assigned base, and advances
+    next_waveform to cover every assigned block.  Saves the state and returns
+    the new frozen instance.
 
     Args:
         state: The current DeviceWaveState.
-        plan: The PlannedWaveSend that was executed (may be internal variant).
+        plan: The PlannedWaveSend that was executed.
 
     Returns:
         A new DeviceWaveState with updated fields.
     """
-    if isinstance(plan, _PlannedWaveSendInternal):
-        set_waveform_counts = plan.set_waveform_counts
-    else:
-        set_waveform_counts = ()
-
+    assignments = plan.set_assignments or _assignments_from_panel(plan)
     new_set_bases = dict(state.set_bases)
     new_next_waveform = state.next_waveform
 
-    panel_rows = list(plan.panel)
-    row_idx = 0
-    for set_digest, wave_count in zip(
-        plan.set_digests, set_waveform_counts, strict=True
-    ):
-        if wave_count == 0:
-            continue
-        if row_idx >= len(panel_rows):
-            break
-        base = panel_rows[row_idx][0]
+    for set_digest, base, wave_count in assignments:
         new_set_bases[set_digest] = base
         new_next_waveform = max(new_next_waveform, base + wave_count)
-        row_idx += wave_count
-
-    remaining_digests = list(plan.set_digests)[len(set_waveform_counts) :]
-    for _set_digest in remaining_digests:
-        if row_idx >= len(panel_rows):
-            break
-        base = panel_rows[row_idx][0]
-        count = 0
-        expected = base
-        while row_idx < len(panel_rows) and panel_rows[row_idx][0] == expected:
-            count += 1
-            expected += 1
-            row_idx += 1
-        if count > 0:
-            new_set_bases[_set_digest] = base
-            new_next_waveform = max(new_next_waveform, base + count)
 
     new_state = DeviceWaveState(
         next_waveform=new_next_waveform,

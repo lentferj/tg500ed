@@ -4343,8 +4343,8 @@ class Tg500edApp(App):
                         store,
                         live_library,
                         source_path,
-                        # Library capture uses SDS headers or the 22.05 kHz
-                        # base + stored pitch; a device-import period is not
+                        # Library capture uses SDS headers or the 44.1 kHz
+                        # base + stored pitch offset; a device-import period is not
                         # a property of the library source.
                         period_ns=None,
                     )
@@ -6122,14 +6122,16 @@ class Tg500edApp(App):
             pass
 
     def start_library_wave_send(
-        self, rows: list[Any], *, ids: list[int] | None = None
+        self, rows: list[Any], *, ids: list[int] | None = None, library: Any = None
     ) -> bool:
         """Start a background library wave send with progress and panel assignment.
 
         Returns True if started (or refused due to conflicting operation), False
         if no linked wave assets were found.
         """
-        # Fast synchronous check for linked assets
+        # Fast synchronous check for linked assets.  Keep this store open and
+        # hand it to the worker: reopening it would race with a concurrent
+        # import that could change the set list between the check and the send.
         from tg500ed import librarywavesend
 
         store = librarywavesend.asset_store_for(self)
@@ -6137,15 +6139,20 @@ class Tg500edApp(App):
             check_ids = (
                 ids
                 if ids is not None
-                else librarywavesend.resolve_record_ids(self, rows)
+                else librarywavesend.resolve_record_ids(self, rows, library=library)
             )
             sets = store.sets_for_records(check_ids)
-        finally:
+        except Exception:
             try:
                 store.close()
             except Exception:
                 pass
+            raise
         if not sets:
+            try:
+                store.close()
+            except Exception:
+                pass
             return False
 
         # Refuse if another operation is running
@@ -6154,6 +6161,10 @@ class Tg500edApp(App):
             or self._panel_assignment_running
             or self._library_wave_running
         ):
+            try:
+                store.close()
+            except Exception:
+                pass
             self._set_status(
                 "library send refused: another operation is running", refused=True
             )
@@ -6169,8 +6180,6 @@ class Tg500edApp(App):
         self._library_wave_running = True
         self._import_cancelled = False
         self.push_screen(progress)
-        # Start the worker with the store reopened
-        store = librarywavesend.asset_store_for(self)
         self._library_wave_worker(store, rows, ids=check_ids)
         return True
 

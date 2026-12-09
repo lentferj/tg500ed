@@ -27,7 +27,7 @@ schema: records are linked by id through :meth:`WaveAssetStore.link_record`,
 and the sidecar can later migrate into the shared store without changing the
 link keys.  Capturing does not guess a rate: a captured ``Samples/``
 directory's SDS headers are authoritative; otherwise embedded WVALL PCM is
-stored at the wave memory's 22.05 kHz base with the record's own pitch code,
+stored at the wave memory's 44.1 kHz base with the record's own pitch offset,
 and an explicit ``period_ns`` overrides that base.
 """
 
@@ -36,7 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -206,7 +206,7 @@ class StoredWaveSet:
         return None
 
 
-_SCHEMA = """
+_SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS sample_data (
     digest TEXT PRIMARY KEY,
     bits INTEGER NOT NULL,
@@ -240,7 +240,7 @@ CREATE TABLE IF NOT EXISTS wave_set_sample (
     source_number INTEGER NOT NULL,
     sample_digest TEXT NOT NULL REFERENCES sample_data(digest),
     keymap_digest TEXT REFERENCES sample_keymap(digest),
-    pitch INTEGER NOT NULL DEFAULT 8266,
+    pitch INTEGER NOT NULL DEFAULT {wvall.PITCH_NEUTRAL_CODE},
     rate_source TEXT NOT NULL DEFAULT 'sds',
     PRIMARY KEY (set_id, source_number)
 );
@@ -325,6 +325,74 @@ def _sds_sample(directory: Path | None, number: int) -> sds.SdsSample | None:
         return sds.parse_file(data)
     except sds.SdsError:
         return None
+
+
+def _stored_samples_and_pitches(
+    directory: Path | None,
+    data: bytes,
+    plan: sampleplan.SamplePlan,
+    by_number: Mapping[int, wvall.Sample],
+    period_ns: int | None,
+) -> tuple[list[StoredSample], dict[int, int]]:
+    """Convert a plan's samples and choose each keymap pitch.
+
+    Captured SDS headers win; otherwise explicit ``period_ns`` or the
+    embedded 44.1 kHz base is used, with the record's pitch offset carried
+    into the keymap.
+    """
+    samples: list[StoredSample] = []
+    keymap_pitch: dict[int, int] = {}
+    for entry in plan.samples:
+        number = entry.source_number
+        captured = _sds_sample(directory, number)
+        if captured is not None:
+            pitch = wvall.PITCH_NEUTRAL_CODE
+            rate_source = "sds"
+        elif period_ns is not None:
+            try:
+                captured = sampleconvert.to_sds_sample(
+                    data, number, period_ns=period_ns
+                )
+            except sampleconvert.SampleConvertError as exc:
+                raise WaveAssetError(
+                    f"cannot convert sample {number:02d}: {exc}"
+                ) from exc
+            pitch = wvall.PITCH_NEUTRAL_CODE
+            rate_source = "explicit"
+        else:
+            try:
+                captured = sampleconvert.to_sds_sample(
+                    data, number, period_ns=EMBEDDED_BASE_PERIOD_NS
+                )
+            except sampleconvert.SampleConvertError as exc:
+                raise WaveAssetError(
+                    f"cannot convert sample {number:02d}: {exc}"
+                ) from exc
+            source_sample = by_number.get(number)
+            pitch = (
+                source_sample.keymap_pitch_code
+                if source_sample is not None
+                else wvall.PITCH_NEUTRAL_CODE
+            )
+            rate_source = "embedded-base"
+        keymap_pitch[number] = pitch
+        header = captured.header
+        samples.append(
+            StoredSample(
+                digest=sample_digest(captured),
+                number=number,
+                bits=header.bits,
+                period_ns=header.period_ns,
+                frames=header.frames,
+                loop_start=header.loop_start,
+                loop_end=header.loop_end,
+                loop_type=header.loop_type,
+                pcm=_pcm_bytes(captured.words),
+                pitch=pitch,
+                rate_source=rate_source,
+            )
+        )
+    return samples, keymap_pitch
 
 
 def _stored_waveforms(
@@ -438,7 +506,7 @@ class WaveAssetStore:
         if "pitch" not in columns:
             self._connection.execute(
                 "ALTER TABLE wave_set_sample ADD COLUMN "
-                "pitch INTEGER NOT NULL DEFAULT 8266"
+                f"pitch INTEGER NOT NULL DEFAULT {wvall.PITCH_NEUTRAL_CODE}"
             )
         if "rate_source" not in columns:
             self._connection.execute(
@@ -458,7 +526,7 @@ class WaveAssetStore:
 
     # --- capture ----------------------------------------------------------
 
-    def capture_source(  # noqa: C901, PLR0911, PLR0912, PLR0915 - one branch per shape
+    def capture_source(  # noqa: C901, PLR0911, PLR0912 - one branch per shape
         self,
         source_path: str | Path,
         *,
@@ -471,8 +539,8 @@ class WaveAssetStore:
         Disk2 is combined automatically) and TG500 records that reference it.
         Samples come from ``sds_dir`` (or a sibling ``Samples``/``samples``
         directory) when captured SDS files exist.  Otherwise the embedded PCM
-        is stored at the wave memory's 22.05 kHz base period and the record's
-        own pitch code is preserved in the keymap; ``period_ns`` overrides
+        is stored at the wave memory's 44.1 kHz base period and the record's
+        own pitch offset is preserved in the keymap; ``period_ns`` overrides
         that base for a caller who knows the source rate.
 
         Returns the stored set, reusing an existing one with the same content,
@@ -542,59 +610,9 @@ class WaveAssetStore:
             for waveform in image.waveforms
             for sample in waveform.samples
         }
-        keymap_pitch: dict[int, int] = {}
-
-        samples: list[StoredSample] = []
-        for entry in plan.samples:
-            number = entry.source_number
-            captured = _sds_sample(directory, number)
-            if captured is not None:
-                pitch = wvall.PITCH_NEUTRAL_CODE
-                rate_source = "sds"
-            elif period_ns is not None:
-                try:
-                    captured = sampleconvert.to_sds_sample(
-                        data, number, period_ns=period_ns
-                    )
-                except sampleconvert.SampleConvertError as exc:
-                    raise WaveAssetError(
-                        f"cannot convert sample {number:02d}: {exc}"
-                    ) from exc
-                pitch = wvall.PITCH_NEUTRAL_CODE
-                rate_source = "explicit"
-            else:
-                try:
-                    captured = sampleconvert.to_sds_sample(
-                        data, number, period_ns=EMBEDDED_BASE_PERIOD_NS
-                    )
-                except sampleconvert.SampleConvertError as exc:
-                    raise WaveAssetError(
-                        f"cannot convert sample {number:02d}: {exc}"
-                    ) from exc
-                source_sample = by_number.get(number)
-                pitch = (
-                    source_sample.keymap_pitch_code
-                    if source_sample is not None
-                    else wvall.PITCH_NEUTRAL_CODE
-                )
-                rate_source = "embedded-base"
-            keymap_pitch[number] = pitch
-            header = captured.header
-            samples.append(
-                StoredSample(
-                    digest=sample_digest(captured),
-                    number=number,
-                    bits=header.bits,
-                    period_ns=header.period_ns,
-                    frames=header.frames,
-                    loop_start=header.loop_start,
-                    loop_end=header.loop_end,
-                    loop_type=header.loop_type,
-                    pcm=_pcm_bytes(captured.words),
-                    pitch=pitch,
-                    rate_source=rate_source,
-                )
-            )
+        samples, keymap_pitch = _stored_samples_and_pitches(
+            directory, data, plan, by_number, period_ns
+        )
 
         keymap_payloads = sampleexec.keymaps_for_plan(
             image, plan, volume=0, pitch_by_number=keymap_pitch

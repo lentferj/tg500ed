@@ -105,21 +105,29 @@ def asset_store_for(app: Any) -> waveassets.WaveAssetStore:
     return waveassets.WaveAssetStore(_asset_path_for_library(library_path))
 
 
-def resolve_record_ids(app: Any, rows: list[Any]) -> list[int]:
+def resolve_record_ids(
+    app: Any, rows: list[Any], *, library: Any | None = None
+) -> list[int]:
     """Resolve library record IDs from rows.
 
     Rows from the shared library screen (``SourceRow``) do not carry the
     database ``id``.  This function resolves them by full record digest
-    against the library at ``app.library_path`` (or the default when None).
+    against ``library`` when the caller has it (the live screen always does,
+    including an in-memory demo library), otherwise against the library at
+    ``app.library_path`` (or the default when None).
 
     Raises ``ValueError`` if any row cannot be resolved.
     """
-    library_path = getattr(app, "library_path", None)
-    lib = (
-        syxdb.SyxLibrary(library_path)
-        if library_path is not None
-        else syxdb.SyxLibrary()
-    )
+    lib = library
+    opened = False
+    if lib is None:
+        library_path = getattr(app, "library_path", None)
+        lib = (
+            syxdb.SyxLibrary(library_path)
+            if library_path is not None
+            else syxdb.SyxLibrary()
+        )
+        opened = True
     try:
         # Build digest -> id index
         index: dict[str, int] = {}
@@ -146,10 +154,11 @@ def resolve_record_ids(app: Any, rows: list[Any]) -> list[int]:
             ids.append(index[digest])
         return ids
     finally:
-        try:
-            lib.close()
-        except Exception:
-            pass
+        if opened:
+            try:
+                lib.close()
+            except Exception:
+                pass
 
 
 def plan_for_rows(
@@ -184,11 +193,17 @@ def _target_wave_for_source(plan: wavedevice.PlannedWaveSend, source_wave: int) 
 
 
 def _sample_digest_for_entry(entry: wavedevice.PlannedWaveSample) -> str:
+    """The full PCM digest used by the planner, or a stored digest fallback.
+
+    The planner hashes the sample's PCM (``to_sds``), never the manifest
+    digest, so the send list must use the same hash or an already-present
+    sample can be mistaken for a missing one.
+    """
     sample = entry.sample
+    if hasattr(sample, "to_sds"):
+        return waveassets.sample_digest(sample.to_sds())
     digest = getattr(sample, "digest", "")
-    if isinstance(digest, str) and digest:
-        return digest
-    return ""
+    return digest if isinstance(digest, str) else ""
 
 
 def synthetic_plan(
@@ -203,17 +218,23 @@ def synthetic_plan(
     del slots  # capacity is checked by the caller from the real inventory
     present_digests = set(present)
     present_slots = set(present.values())
-    missing = [
-        entry
-        for entry in plan.samples
-        if _sample_digest_for_entry(entry) not in present_digests
-        and entry.target_slot not in present_slots
-    ]
+    missing: list[wavedevice.PlannedWaveSample] = []
+    for entry in plan.samples:
+        if _sample_digest_for_entry(entry) in present_digests:
+            continue
+        if entry.target_slot in present_slots:
+            raise wavedevice.WaveDeviceError(
+                f"planned sample slot {entry.target_slot} is already occupied; "
+                "refusing to overwrite an existing sample"
+            )
+        missing.append(entry)
     sample_sends = [
         sampleplan.PlannedSampleSend(
             source_number=entry.target_slot,
             target_slot=entry.target_slot,
-            waveform_number=_target_wave_for_source(plan, entry.source_wave),
+            waveform_number=_target_wave_for_source(
+                plan, entry.source_waves[0] if entry.source_waves else 0
+            ),
         )
         for entry in missing
     ]
@@ -258,7 +279,7 @@ def panel_rows(
             target_slots = [
                 entry.target_slot
                 for entry in plan.samples
-                if entry.source_wave == waveform.number
+                if waveform.number in entry.source_waves
             ]
             if not target_slots:
                 continue
@@ -291,10 +312,13 @@ def panel_steps(
         extra = max(0, to_slot - from_slot)
         steps = list(panelseq.assignment_steps(extra, advance=False))
         if gap:
-            # ``assignment_steps(advance=False)`` ends its prefix with
-            # ``enter``; the advance taps belong after it, exactly where the
-            # single ``plus`` sits when ``advance=True``.
-            steps[4:4] = ["plus"] * gap
+            # ``assignment_steps(advance=False)`` opens with a fixed
+            # ``exit, exit, exit, enter`` prefix and then edits the current
+            # waveform.  The advance taps belong directly after that first
+            # ``enter``, exactly where the single ``plus`` sits when
+            # ``advance=True``.
+            insert_at = steps.index("enter") + 1
+            steps[insert_at:insert_at] = ["plus"] * gap
         result.append((target_wave, tuple(steps)))
         previous = int(target_wave)
     return result
@@ -303,9 +327,10 @@ def panel_steps(
 def remapped_payloads(rows: list[Any], remaps: dict[int, int]) -> dict[int, bytes]:
     """Remapped voice payloads for rows whose waveform reference changed.
 
-    Keys are the row's ``id`` when it is an int, otherwise the row's
-    positional index in ``rows`` (so callers without database IDs can still
-    look up by position).
+    Keys are the row's positional index in ``rows``.  Position is the only
+    key that is unambiguous when a selection mixes database rows (with an
+    ``id``) and hand-off rows such as ``SourceRow`` (without one); the writer
+    looks payloads up by the same position.
     """
     payloads: dict[int, bytes] = {}
     for index, row in enumerate(rows):
@@ -314,9 +339,7 @@ def remapped_payloads(rows: list[Any], remaps: dict[int, int]) -> dict[int, byte
         original = bytes(getattr(row, "record", b""))
         remapped = wavedevice.remap_voice_payload(original, remaps)
         if remapped != original:
-            row_id = getattr(row, "id", None)
-            key = row_id if isinstance(row_id, int) else index
-            payloads[key] = remapped
+            payloads[index] = remapped
     return payloads
 
 

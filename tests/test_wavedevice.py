@@ -797,3 +797,122 @@ def test_plan_wave_send_keymap_without_sample(keymap_a, waveform_0, temp_state_p
 
     assert len(plan.samples) == 0
     assert len(plan.keymaps) == 0  # keymap ignored because no sample
+
+
+# ---------------------------------------------------------------------------
+# Regression tests: shared PCM and set assignment recording
+# ---------------------------------------------------------------------------
+
+
+def _shared_pcm_set() -> FakeStoredWaveSet:
+    """Two waveforms referencing distinct sample numbers with identical PCM."""
+    sample_x = FakeStoredSample(digest="x" + "0" * 63, number=0)
+    sample_y = FakeStoredSample(digest="y" + "0" * 63, number=1)
+    return FakeStoredWaveSet(
+        id=7,
+        set_digest="shared" + "0" * 57,
+        source_path="/fake/shared.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(sample_x, sample_y),
+        keymaps={
+            0: FakeStoredKeymap(digest="kx" + "0" * 62),
+            1: FakeStoredKeymap(digest="ky" + "0" * 62),
+        },
+        waveforms=(
+            FakeStoredWaveform(
+                number=0, name="First", samples=(0,), from_sample=0, to_sample=0
+            ),
+            FakeStoredWaveform(
+                number=1, name="Second", samples=(1,), from_sample=1, to_sample=1
+            ),
+        ),
+    )
+
+
+def test_plan_wave_send_shared_pcm_keeps_both_waveforms(temp_state_path):
+    """Identical PCM under two waveforms sends one sample but keeps both waves."""
+    wave_set = _shared_pcm_set()
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+
+    plan = wavedevice.plan_wave_send(
+        [wave_set], occupied=set(), state=state, present={}
+    )
+
+    # One device slot, because the PCM is byte-identical.
+    assert len(plan.samples) == 1
+    assert plan.samples[0].source_waves == (0, 1)
+    # Both waveforms still need their own panel assignment.
+    assert [row[0] for row in plan.panel] == [0, 1]
+
+
+def test_plan_wave_send_shared_pcm_writes_keymap_once(temp_state_path):
+    """Two source numbers sharing a target slot write that keymap once."""
+    wave_set = _shared_pcm_set()
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+
+    plan = wavedevice.plan_wave_send(
+        [wave_set], occupied=set(), state=state, present={}
+    )
+
+    slots = [slot for slot, _payload in plan.keymaps]
+    assert len(slots) == 1
+    assert slots == [plan.samples[0].target_slot]
+
+
+def test_plan_wave_send_records_set_assignments(set1, set2, temp_state_path):
+    """The planner records (digest, base, count) for the commit step."""
+    state = wavedevice.DeviceWaveState(
+        next_waveform=3, set_bases={}, path=temp_state_path
+    )
+
+    plan = wavedevice.plan_wave_send(
+        [set1, set2], occupied=set(), state=state, present={}
+    )
+
+    assert plan.set_assignments == (
+        (set1.set_digest, 3, 1),
+        (set2.set_digest, 4, 1),
+    )
+
+
+def test_commit_wave_state_reused_base_below_new_set(set1, set2, temp_state_path):
+    """A reused base below a newly allocated one commits to the right set."""
+    state = wavedevice.DeviceWaveState(
+        next_waveform=0,
+        set_bases={set2.set_digest: 5},
+        path=temp_state_path,
+    )
+
+    plan = wavedevice.plan_wave_send(
+        [set1, set2], occupied=set(), state=state, present={}
+    )
+    # set1 is new (base 0), set2 reuses base 5: the panel order is not sorted
+    # by target wave, so the commit must use the recorded assignments.
+    assert [row[0] for row in plan.panel] == [0, 5]
+
+    new_state = wavedevice.commit_wave_state(state, plan)
+
+    assert new_state.set_bases[set1.set_digest] == 0
+    assert new_state.set_bases[set2.set_digest] == 5
+    assert new_state.next_waveform == 6
+
+
+def test_commit_wave_state_falls_back_to_panel_rows(set1, temp_state_path):
+    """A hand-built plan without assignments still commits from panel rows."""
+    plan = wavedevice.PlannedWaveSend(
+        samples=(),
+        keymaps=(),
+        remaps={},
+        panel=((4, "Wave0", 0, 0),),
+        base=4,
+        set_digests=(set1.set_digest,),
+    )
+    state = wavedevice.DeviceWaveState(
+        next_waveform=0, set_bases={}, path=temp_state_path
+    )
+
+    new_state = wavedevice.commit_wave_state(state, plan)
+
+    assert new_state.set_bases[set1.set_digest] == 4
+    assert new_state.next_waveform == 5

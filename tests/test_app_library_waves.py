@@ -309,7 +309,7 @@ async def test_start_library_wave_send_refuses_when_import_running(
         "tg500ed.librarywavesend.asset_store_for", lambda _app: StoreWithSets()
     )
     monkeypatch.setattr(
-        "tg500ed.librarywavesend.resolve_record_ids", lambda _app, _rows: [1]
+        "tg500ed.librarywavesend.resolve_record_ids", lambda _app, _rows, **_kw: [1]
     )
 
     async with app.run_test() as pilot:
@@ -457,7 +457,7 @@ def test_Tg500LibrarySender_send_routes_to_app_start_library_wave_send_when_sets
         "tg500ed.librarywavesend.asset_store_for", lambda _app: StoreWithSets()
     )
     monkeypatch.setattr(
-        "tg500ed.librarywavesend.resolve_record_ids", lambda _app, _rows: [1]
+        "tg500ed.librarywavesend.resolve_record_ids", lambda _app, _rows, **_kw: [1]
     )
     monkeypatch.setattr("tg500ed.screens.library_send._gate_refusal", lambda _app: None)
 
@@ -504,7 +504,7 @@ def test_Tg500LibrarySender_send_calls_write_rows_when_no_sets(
         "tg500ed.librarywavesend.asset_store_for", lambda _app: EmptyStore()
     )
     monkeypatch.setattr(
-        "tg500ed.librarywavesend.resolve_record_ids", lambda _app, _rows: [1]
+        "tg500ed.librarywavesend.resolve_record_ids", lambda _app, _rows, **_kw: [1]
     )
     monkeypatch.setattr("tg500ed.screens.library_send._gate_refusal", lambda _app: None)
 
@@ -694,3 +694,88 @@ async def test_write_rows_looks_up_payloads_by_position_when_no_id(
         assert any(b"Overrid" in f for f in device.sent)
         # And not contain "Original"
         assert not any(b"Original" in f for f in device.sent)
+
+
+def test_resolve_record_ids_uses_the_live_library(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A passed-in in-memory library is used; no library is reopened by path."""
+    lib = syxdb.SyxLibrary(":memory:")
+    payload = b"x" * 206
+    record_id = lib.insert_record(kind="voice", record=payload, name="DemoVoice")
+
+    class SourceRow:
+        def __init__(self, record: bytes, name: str):
+            self.record = record
+            self.name = name
+            self.kind = "voice"
+
+    def refuse_reopen(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("resolve_record_ids must not reopen the library")
+
+    monkeypatch.setattr("tg500ed.librarywavesend.syxdb.SyxLibrary", refuse_reopen)
+    try:
+        # library_path=None would otherwise fall back to the default database.
+        app = SimpleNamespace(library_path=None)
+        ids = librarywavesend.resolve_record_ids(
+            app, [SourceRow(payload, "DemoVoice")], library=lib
+        )
+    finally:
+        lib.close()
+
+    assert ids == [record_id]
+
+
+@pytest.mark.asyncio
+async def test_start_library_wave_send_opens_the_store_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The probe store is handed to the worker instead of being reopened."""
+    app = Tg500edApp(
+        device=cast(Any, SimpleNamespace(transport=object(), channel=0)),
+        demo=False,
+        port="fake",
+        library_path=str(tmp_path / "library.db"),
+        config_path=str(tmp_path / "config.toml"),
+    )
+
+    class StoreWithSets:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def sets_for_records(self, ids: list[int]) -> list:
+            return [SimpleNamespace()]
+
+        def close(self) -> None:
+            self.closed = True
+
+    opened: list[StoreWithSets] = []
+
+    def make_store(_app: Any) -> StoreWithSets:
+        store = StoreWithSets()
+        opened.append(store)
+        return store
+
+    received: dict[str, Any] = {}
+
+    def record_worker(store: Any, rows: list[Any], *, ids: Any = None) -> None:
+        received["store"] = store
+        received["ids"] = ids
+        store.close()
+
+    monkeypatch.setattr("tg500ed.librarywavesend.asset_store_for", make_store)
+    monkeypatch.setattr(
+        "tg500ed.librarywavesend.resolve_record_ids", lambda _app, _rows, **_kw: [1]
+    )
+    monkeypatch.setattr(app, "_library_wave_worker", record_worker)
+    monkeypatch.setattr(app, "_cancel_import", lambda: None)
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_running = False
+        assert app.start_library_wave_send([Row(1, "voice", b"x")]) is True
+
+    assert len(opened) == 1
+    assert received["store"] is opened[0]
+    assert received["ids"] == [1]
+    assert opened[0].closed is True

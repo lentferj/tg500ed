@@ -93,6 +93,11 @@ def _field(record: Any, name: str) -> Any:
 
 #: The embedded wave-memory image's own tag; a plain record file may carry it.
 _WVALL_MAGIC = b"SY85WVALL"
+#: How much of a record file to scan for the embedded wave image.
+#:
+#: Real ``.G01`` containers place ``SY85WVALL`` at 80-128 KiB, so a bounded
+#: prefix is enough and avoids reading a whole disk image just to test it.
+_WVALL_SCAN_BYTES = 256 * 1024
 
 
 def _looks_like_wave_source(value: str) -> bool:
@@ -115,7 +120,8 @@ def _looks_like_wave_source(value: str) -> bool:
     try:
         if not path.is_file():
             return False
-        return _WVALL_MAGIC in path.read_bytes()
+        with path.open("rb") as handle:
+            return _WVALL_MAGIC in handle.read(_WVALL_SCAN_BYTES)
     except OSError:
         return False
 
@@ -299,11 +305,20 @@ def backup_library(
             )
     target.mkdir(parents=True, exist_ok=True)
     library = Path(str(library_path))
-    sources = (
+    sources: list[Path] = [
         library,
         Path(asset_path_for(library_path)),
         _device_state_path(library_path),
-    )
+    ]
+    # A WAL-mode SQLite database is only consistent together with its
+    # journal sidecars.  The shipped store uses the default rollback journal,
+    # but a database created or opened by another tool may not, so copy the
+    # sidecars whenever they exist.
+    for base in list(sources):
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(f"{base}{suffix}")
+            if sidecar.is_file():
+                sources.append(sidecar)
     copied: list[tuple[Path, Path]] = []
     for source in sources:
         if not source.is_file():

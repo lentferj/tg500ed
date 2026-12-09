@@ -464,3 +464,52 @@ def test_schema_v1_is_migrated_with_pitch_columns(tmp_path: Path) -> None:
     connection.close()
     assert {"pitch", "rate_source"} <= columns
     assert version == waveassets.SCHEMA_VERSION
+
+
+def test_new_schema_pitch_default_is_neutral(tmp_path: Path) -> None:
+    """A row that omits pitch stores the neutral keymap code, not a sharp one."""
+    path = tmp_path / "store.sqlite"
+    with waveassets.WaveAssetStore(path):
+        pass
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "INSERT INTO wave_set_sample "
+        "(set_id, position, source_number, sample_digest) "
+        "VALUES (1, 0, 0, 'digest')"
+    )
+    pitch = connection.execute(
+        "SELECT pitch FROM wave_set_sample WHERE set_id = 1"
+    ).fetchone()[0]
+    connection.close()
+
+    assert pitch == wvall.PITCH_NEUTRAL_CODE
+
+
+def test_migrated_v1_pitch_default_is_neutral(tmp_path: Path) -> None:
+    """The ALTER TABLE default matches the schema default after migration."""
+    path = tmp_path / "v1-default.sqlite"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        "CREATE TABLE wave_set_sample ("
+        "set_id INTEGER NOT NULL, position INTEGER NOT NULL, "
+        "source_number INTEGER NOT NULL, sample_digest TEXT NOT NULL, "
+        "keymap_digest TEXT, PRIMARY KEY (set_id, source_number));"
+        "PRAGMA user_version = 1;"
+    )
+    connection.commit()
+    connection.close()
+
+    with waveassets.WaveAssetStore(path):
+        pass
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "INSERT INTO wave_set_sample "
+        "(set_id, position, source_number, sample_digest) "
+        "VALUES (2, 0, 0, 'digest')"
+    )
+    pitch = connection.execute(
+        "SELECT pitch FROM wave_set_sample WHERE set_id = 2"
+    ).fetchone()[0]
+    connection.close()
+
+    assert pitch == wvall.PITCH_NEUTRAL_CODE

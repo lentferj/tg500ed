@@ -65,8 +65,8 @@ Implemented on `sample-library`; not yet merged:
 
 Still open:
 
-- **Base+pitch hardware check.** Embedded PCM is stored at the 22.05 kHz
-  base with the record's pitch code, so no rate prompt is needed. One A/B
+- **Base+pitch hardware check.** Embedded PCM is stored at the 44.1 kHz
+  base with the record's pitch offset, so no rate prompt is needed. One A/B
   check against an SDS-at-source-rate send is still owed; see
   [docs/SAMPLE-LIBRARY-PLAN.md](docs/SAMPLE-LIBRARY-PLAN.md).
 - **Library backup/restore.** `B` in the library and

@@ -178,7 +178,7 @@ def test_send_selection_reuses_present_and_remaps(
     assert captured["panel_assignment_confirmed"] is False
     payloads = written["payloads"]
     assert isinstance(payloads, dict)
-    remapped = payloads[7]
+    remapped = payloads[0]
     assert remapped[119] == 3
     assert remapped[121] == 0  # target waveform base 0
     assert result.sent_samples == 1
@@ -278,3 +278,75 @@ def test_send_uses_old_path_when_no_assets(
     assert called["wave"] is False
     assert called["old"] is True
     assert store.closed is True
+
+
+def _shared_pcm_wave_set() -> SimpleNamespace:
+    """One set whose two waveforms reference identical PCM at different slots."""
+    first = FakeSample("digest-first", 4, (7, 8, 9))
+    second = FakeSample("digest-second", 5, (7, 8, 9))
+    return SimpleNamespace(
+        id=9,
+        set_digest="shared-pcm",
+        waveforms=(
+            SimpleNamespace(
+                number=0, name="First", samples=(4,), from_sample=4, to_sample=4
+            ),
+            SimpleNamespace(
+                number=1, name="Second", samples=(5,), from_sample=5, to_sample=5
+            ),
+        ),
+        samples=(first, second),
+        keymaps={},
+    )
+
+
+def test_panel_rows_keeps_a_row_for_each_shared_pcm_waveform(
+    tmp_path: Path,
+) -> None:
+    """Two waveforms sharing one sample slot still get two panel rows."""
+    wave_set = _shared_pcm_wave_set()
+    state = wavedevice.DeviceWaveState.load(str(tmp_path / "state.json"))
+    plan = wavedevice.plan_wave_send(
+        [wave_set], occupied=set(), state=state, present={}
+    )
+
+    rows = librarywavesend.panel_rows([wave_set], plan)  # type: ignore[list-item]
+
+    assert len(rows) == 2
+    # Both waveforms point at the single target slot the shared PCM occupies.
+    slot = plan.samples[0].target_slot
+    assert [row[2] for row in rows] == [slot, slot]
+    assert [row[3] for row in rows] == [slot, slot]
+
+
+def test_synthetic_plan_refuses_to_overwrite_a_present_slot(tmp_path: Path) -> None:
+    """A missing sample planned onto an occupied slot raises instead of reusing."""
+    plan = wavedevice.PlannedWaveSend(
+        samples=(
+            wavedevice.PlannedWaveSample(
+                sample=FakeSample("digest-missing", 4),
+                target_slot=9,
+                source_waves=(0,),
+            ),
+        ),
+        keymaps=(),
+        remaps={},
+        panel=(),
+        base=0,
+        set_digests=(),
+    )
+
+    with pytest.raises(wavedevice.WaveDeviceError, match="already occupied"):
+        librarywavesend.synthetic_plan(plan, {"other-digest": 9}, [])
+
+
+def test_remapped_payloads_keys_by_position_even_when_rows_have_ids() -> None:
+    """Positional keys cannot collide with a database row's id."""
+    server_row = Row(1, "voice", voice_payload(3, 2))
+    hand_off_row = Row(0, "voice", voice_payload(3, 2))
+
+    payloads = librarywavesend.remapped_payloads([server_row, hand_off_row], {2: 0})
+
+    assert set(payloads) == {0, 1}
+    assert payloads[0] == payloads[1]
+    assert payloads[0][121] == 0  # wave 2 remapped to 0

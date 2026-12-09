@@ -34,8 +34,8 @@ non-contiguous reused/new blocks.
 
 Library import captures assets when the source has a `.G01`/`.G02` image, a
 sibling `Samples/` directory, or an embedded `SY85WVALL` tag. Embedded PCM
-uses SDS headers when present, otherwise the 22.05 kHz wave-memory base plus
-the record's own pitch code; `--period-ns` overrides that base. The library
+uses SDS headers when present, otherwise the 44.1 kHz wave-memory base plus
+the record's own pitch offset; `--period-ns` overrides that base. The library
 import path needs no rate prompt.
 
 ## 1. Determining the source sample rate locally

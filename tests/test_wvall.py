@@ -422,3 +422,33 @@ def test_wave_only_disk_accepts_pcm_after_compact_header(signature: bytes) -> No
     disk[: len(signature)] = signature
     assert wvall.is_wave_only_disk(bytes(disk))
     assert wvall.wave_disk_pcm_offset(bytes(disk)) == wvall.WAVE_DISK_PCM_OFFSET
+
+
+def test_keymap_pitch_code_refuses_an_impossible_offset() -> None:
+    """A pitch offset beyond the rate range raises rather than wrapping."""
+    import dataclasses
+
+    base = _pcm_sample(0, 1)
+    raw = bytearray(30)
+    offset = wvall.MAX_PITCH_OFFSET + 1
+    raw[4:6] = (wvall.key_code(base.original_key) + 125 + offset).to_bytes(2, "big")
+    sample = dataclasses.replace(base, raw=bytes(raw))
+
+    assert sample.pitch_offset == offset
+    with pytest.raises(wvall.WvallError, match="outside"):
+        _ = sample.keymap_pitch_code
+
+
+def test_keymap_pitch_code_accepts_the_two_octave_limit() -> None:
+    """Exactly MAX_PITCH_OFFSET is still encodable."""
+    import dataclasses
+
+    base = _pcm_sample(0, 1)
+    raw = bytearray(30)
+    raw[4:6] = (
+        wvall.key_code(base.original_key) + 125 + wvall.MAX_PITCH_OFFSET
+    ).to_bytes(2, "big")
+    sample = dataclasses.replace(base, raw=bytes(raw))
+
+    code = sample.keymap_pitch_code
+    assert 0 <= code <= 0xFFFF
