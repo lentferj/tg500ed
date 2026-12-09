@@ -389,6 +389,149 @@ def _missing_library_references(  # noqa: C901 - one ref walk
     return unique
 
 
+def _write_rows(  # noqa: C901, PLR0912, PLR0915
+    app: Any, rows: list[Any], *, payloads: dict[int, bytes] | None = None
+) -> dict[str, Any]:
+    """Write library rows to stored slots (no asset handling)."""
+    from tg500 import backup, dumps, messages
+    from tg500.undo import WriteSession
+    from tg500ed.safety import new_safety_dir
+
+    rows = list(rows or ())
+    if not rows:
+        raise ValueError("nothing to send: the selection is empty")
+
+    refusal = _gate_refusal(app)
+    if refusal is not None:
+        raise ValueError(refusal)
+
+    device = getattr(app, "device", None)
+    if device is None:
+        raise ValueError("no device; nothing sent")
+
+    kinds = {str(getattr(row, "kind", "")) for row in rows}
+    if len(kinds) != 1:
+        raise ValueError(f"send needs a single record kind, got {sorted(kinds)}")
+    kind = kinds.pop()
+    fmt = _kind_fmt().get(kind)
+    if fmt is None:
+        raise ValueError(f"cannot send kind {kind!r} to a stored slot")
+    target = _writable_target(app, kind)
+    if target is None:
+        raise ValueError(f"no writable stored bank for kind {kind!r}")
+    mt = getattr(target, "memory_type", None)
+    first = int(getattr(target, "first", 0))
+    count = int(getattr(target, "count", 0))
+    if mt is None or count <= 0:
+        raise ValueError(f"{getattr(target, 'label', kind)} has no stored slots")
+
+    label = getattr(target, "label", getattr(target, "key", kind))
+    target_fmt = str(getattr(target, "format", fmt) or fmt)
+    if target_fmt != fmt:
+        raise ValueError(
+            f"{label} holds {target_fmt}, not the selected record format {fmt}"
+        )
+    payloads = dict(payloads or {})
+    # Plan and validate every target before the first write: an overrun
+    # must refuse without leaving a half-sent selection behind.
+    planned: list[tuple[Any, int, dumps.Record]] = []
+    sequential = first
+    for index, row in enumerate(rows):
+        row_id = getattr(row, "id", None)
+        # Try id first, then positional index (for SourceRow without .id)
+        key = row_id if isinstance(row_id, int) else index
+        if key in payloads:
+            data = bytes(payloads[key])
+        else:
+            data = bytes(getattr(row, "record", b"") or b"")
+        # stored slot: the row's own slot when it is a valid index here,
+        # else sequential from the bank start.  Never walk past the bank:
+        # memory types collide, so an overrun would spill into another
+        # kind's records.
+        slot = getattr(row, "slot", None)
+        if isinstance(slot, bool) or not isinstance(slot, int):
+            mn = sequential
+        elif first <= slot < first + count:
+            mn = slot
+        else:
+            mn = sequential
+        if not first <= mn < first + count:
+            raise ValueError(f"{label} has {count} slot(s); refusing to write {mn:03d}")
+        try:
+            frame = messages.bulk_dump(0, fmt, mt, mn, data)
+            record = dumps.parse_dump(frame)
+        except ValueError as exc:
+            raise ValueError(f"bad record for {kind}: {exc}") from exc
+        if record.fmt != fmt:
+            raise ValueError(f"bad record format for {kind}: {record.fmt!r}")
+        planned.append((row, mn, record))
+        sequential = mn + 1
+
+    # A targeted safety copy of exactly the slots about to change; the
+    # gate is already armed with the session's full backup, so no second
+    # whole-unit dump is needed.
+    gate = _gate(app)
+    destination = new_safety_dir("pre-library-send-")
+    targets = tuple(
+        backup.BackupTarget(
+            bank=target.key,
+            index=mn - first,
+            fmt=fmt,
+            mt=mt,
+            mn=mn,
+            label=f"{label} {mn:03d}",
+        )
+        for _row, mn, _record in planned
+    )
+    try:
+        safety_backup = backup.backup_targets(device, destination, targets)
+    except Exception as exc:
+        raise ValueError(f"safety backup failed; nothing sent: {exc}") from exc
+    _attach_gate(device, gate)
+
+    # Reuse the one shared session so earlier import/init/store inverses
+    # remain undoable after a library send.
+    shared = getattr(app, "_shared_session", None)
+    session = None
+    if callable(shared):
+        try:
+            session = shared(device, gate)
+        except Exception:
+            session = None
+    if not isinstance(session, WriteSession):
+        session = WriteSession(device)
+        app.session = session
+    app.gate = gate
+    app.backup = safety_backup
+
+    for row, mn, record in planned:
+        name = str(getattr(row, "name", "?"))
+        session.write(record, action=f"library-send {kind} {label} {mn:03d} ({name})")
+
+    n = len(rows)
+    dependency_warning = ""
+    missing = _missing_library_references(app, rows)
+    if missing:
+        shown = "; ".join(missing[:2])
+        if len(missing) > 2:
+            shown += f"; +{len(missing) - 2} more"
+        dependency_warning = f" · dependency warning: {shown}"
+    try:
+        app._set_status(
+            f"sent {n} record(s) to stored slot(s); "
+            f"safety backup at {safety_backup.directory}; undo available"
+            f"{dependency_warning}"
+        )
+    except Exception:
+        pass
+    return {
+        "label": label,
+        "slots": [mn for _row, mn, _record in planned],
+        "safety": str(safety_backup.directory),
+        "session": session,
+    }
+
+
 def _writable_target(app: Any, kind: str) -> Any:
     """First writable, present stored bank of ``kind`` in the profile, or None."""
     profile = getattr(getattr(app, "device", None), "profile", None)
@@ -602,16 +745,16 @@ class Tg500LibrarySender:
     taken (``backup.backup_targets``), not a second whole-unit dump.  Each
     record is written through :class:`tg500.undo.WriteSession` to a writable
     stored slot (read-back verified), and the inverse is kept on
-    ``app.session`` for undo.
+    ``app.session`` for undo.  When the selection has linked wave assets, the
+    missing samples/keymaps are sent first and the records are remapped.
     """
 
     def __init__(self, app: Any) -> None:
         self._app = app
 
     def send(self, bank: Any) -> None:  # noqa: C901, PLR0912, PLR0915
-        from tg500 import backup, dumps, messages
-        from tg500.undo import WriteSession
-        from tg500ed.safety import new_safety_dir
+        """Send a library selection, using linked wave assets when present."""
+        from tg500ed import librarywavesend
 
         app = self._app
         rows = list(getattr(bank, "rows", ()) or ())
@@ -626,118 +769,61 @@ class Tg500LibrarySender:
         if device is None:
             raise ValueError("no device; nothing sent")
 
-        kinds = {str(getattr(row, "kind", "")) for row in rows}
-        if len(kinds) != 1:
-            raise ValueError(f"send needs a single record kind, got {sorted(kinds)}")
-        kind = kinds.pop()
-        fmt = _kind_fmt().get(kind)
-        if fmt is None:
-            raise ValueError(f"cannot send kind {kind!r} to a stored slot")
-        target = _writable_target(app, kind)
-        if target is None:
-            raise ValueError(f"no writable stored bank for kind {kind!r}")
-        mt = getattr(target, "memory_type", None)
-        first = int(getattr(target, "first", 0))
-        count = int(getattr(target, "count", 0))
-        if mt is None or count <= 0:
-            raise ValueError(f"{getattr(target, 'label', kind)} has no stored slots")
-
-        label = getattr(target, "label", getattr(target, "key", kind))
-        target_fmt = str(getattr(target, "format", fmt) or fmt)
-        if target_fmt != fmt:
-            raise ValueError(
-                f"{label} holds {target_fmt}, not the selected record format {fmt}"
-            )
-        # Plan and validate every target before the first write: an overrun
-        # must refuse without leaving a half-sent selection behind.
-        planned: list[tuple[Any, int, dumps.Record]] = []
-        sequential = first
-        for row in rows:
-            data = bytes(getattr(row, "record", b"") or b"")
-            # stored slot: the row's own slot when it is a valid index here,
-            # else sequential from the bank start.  Never walk past the bank:
-            # memory types collide, so an overrun would spill into another
-            # kind's records.
-            slot = getattr(row, "slot", None)
-            if isinstance(slot, bool) or not isinstance(slot, int):
-                mn = sequential
-            elif first <= slot < first + count:
-                mn = slot
-            else:
-                mn = sequential
-            if not first <= mn < first + count:
-                raise ValueError(
-                    f"{label} has {count} slot(s); refusing to write {mn:03d}"
-                )
-            try:
-                frame = messages.bulk_dump(0, fmt, mt, mn, data)
-                record = dumps.parse_dump(frame)
-            except ValueError as exc:
-                raise ValueError(f"bad record for {kind}: {exc}") from exc
-            if record.fmt != fmt:
-                raise ValueError(f"bad record format for {kind}: {record.fmt!r}")
-            planned.append((row, mn, record))
-            sequential = mn + 1
-
-        # A targeted safety copy of exactly the slots about to change; the
-        # gate is already armed with the session's full backup, so no second
-        # whole-unit dump is needed.
-        gate = _gate(app)
-        destination = new_safety_dir("pre-library-send-")
-        targets = tuple(
-            backup.BackupTarget(
-                bank=target.key,
-                index=mn - first,
-                fmt=fmt,
-                mt=mt,
-                mn=mn,
-                label=f"{label} {mn:03d}",
-            )
-            for _row, mn, _record in planned
-        )
+        store = None
         try:
-            safety = backup.backup_targets(device, destination, targets)
-        except Exception as exc:
-            raise ValueError(f"safety backup failed; nothing sent: {exc}") from exc
-        _attach_gate(device, gate)
-
-        # Reuse the one shared session so earlier import/init/store inverses
-        # remain undoable after a library send.
-        shared = getattr(app, "_shared_session", None)
-        session = None
-        if callable(shared):
-            try:
-                session = shared(device, gate)
-            except Exception:
-                session = None
-        if not isinstance(session, WriteSession):
-            session = WriteSession(device)
-            app.session = session
-        app.gate = gate
-        app.backup = safety
-
-        for row, mn, record in planned:
-            name = str(getattr(row, "name", "?"))
-            session.write(
-                record, action=f"library-send {kind} {label} {mn:03d} ({name})"
-            )
-
-        n = len(rows)
-        dependency_warning = ""
-        missing = _missing_library_references(app, rows)
-        if missing:
-            shown = "; ".join(missing[:2])
-            if len(missing) > 2:
-                shown += f"; +{len(missing) - 2} more"
-            dependency_warning = f" · dependency warning: {shown}"
-        try:
-            app._set_status(
-                f"sent {n} record(s) to stored slot(s); "
-                f"safety backup at {safety.directory}; undo available"
-                f"{dependency_warning}"
-            )
+            store = librarywavesend.asset_store_for(app)
+            ids = librarywavesend.resolve_record_ids(app, rows)
+            sets = store.sets_for_records(ids)
         except Exception:
-            pass
+            sets = []
+        if store is not None and not sets:
+            try:
+                store.close()
+            except Exception:
+                pass
+            store = None
+
+        # When linked wave assets exist, prefer the app's async wave send
+        # (background worker with progress + panel assignment).  Fall back to
+        # the synchronous path only when the app lacks the method.
+        if sets and store is not None:
+            start_wave_send = getattr(app, "start_library_wave_send", None)
+            if callable(start_wave_send) and start_wave_send(rows, ids=ids):
+                # The app's worker owns its own store; close the probe handle.
+                try:
+                    store.close()
+                except Exception:
+                    pass
+                return
+            # Fallback: synchronous send_selection (for CLI / older adapters)
+            try:
+                result = librarywavesend.send_selection(app, store, rows, ids=ids)
+            finally:
+                try:
+                    store.close()
+                except Exception:
+                    pass
+            panel = ""
+            if result.panel:
+                shown = ", ".join(
+                    f'W{wave:02d} "{name}" {first:02d}-{last:02d}'
+                    for wave, name, first, last in result.panel[:3]
+                )
+                if len(result.panel) > 3:
+                    shown += f", +{len(result.panel) - 3} more"
+                panel = f" · panel assignment needed: {shown}"
+            try:
+                app._set_status(
+                    f"sent {len(rows)} record(s) to stored slot(s); "
+                    "samples sent "
+                    f"{result.sent_samples}, reused {result.reused_samples}; "
+                    f"undo available{panel}"
+                )
+            except Exception:
+                pass
+            return
+
+        _write_rows(app, rows)
 
 
 # Aliases.

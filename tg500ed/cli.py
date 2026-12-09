@@ -30,6 +30,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
+import sqlite3
 import sys
 import time
 from collections.abc import Callable
@@ -57,6 +59,7 @@ from tg500 import (
     sampleplan,
     sds,
     syxdb,
+    waveassets,
     wvall,
 )
 from tg500.bridge import (
@@ -68,6 +71,7 @@ from tg500.bridge import (
     list_ports,
 )
 from tg500.undo import SessionGate, UndoError, WriteSession
+from tg500ed import libraryassets
 from vinsynlib import render
 from vinsynlib.cli import add_common_arguments, make_parser, validate_common
 from vinsynlib.midi import render_ports
@@ -795,6 +799,31 @@ def _db_path(args: argparse.Namespace) -> str:
     return getattr(args, "db", None) or syxdb.default_path()
 
 
+def _capture_import_samples(lib: syxdb.SyxLibrary, args: argparse.Namespace) -> None:
+    """Capture a db-import's sample assets best-effort; never fail the import."""
+    try:
+        with waveassets.WaveAssetStore(libraryassets.asset_path_for(lib.path)) as store:
+            period_ns = getattr(args, "period_ns", None)
+            samples = getattr(args, "samples", None)
+            stored = store.capture_source(
+                args.file,
+                period_ns=period_ns,
+                sds_dir=samples,
+            )
+            if stored is None:
+                return
+            linked = libraryassets.capture_and_link(
+                store,
+                lib,
+                args.file,
+                period_ns=period_ns,
+                sds_dir=samples,
+            )
+        print(f"linked sample assets to {linked} record(s)")
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        print(f"warning: sample assets not captured: {exc}")
+
+
 def _cmd_db_import(device: Bridge | None, args: argparse.Namespace) -> None:
     source = importer.read_import(args.file)
     path = _db_path(args)
@@ -810,7 +839,109 @@ def _cmd_db_import(device: Bridge | None, args: argparse.Namespace) -> None:
                 name=source_record.name,
             )
             ids.append(rid)
+        if not getattr(args, "no_samples", False):
+            _capture_import_samples(lib, args)
     print(f"imported {len(ids)} record(s) into {path}")
+
+
+# --- library sample assets ---------------------------------------------------
+
+
+def _library_assets_stats(store: waveassets.WaveAssetStore) -> None:
+    stats = store.stats()
+    print(
+        f"samples {stats['samples']}, keymaps {stats['keymaps']}, "
+        f"sets {stats['sets']}, links {stats['links']}"
+    )
+    print(f"sidecar {store.path}")
+
+
+def _library_assets_sets(
+    store: waveassets.WaveAssetStore, _lib: syxdb.SyxLibrary
+) -> None:
+    stored_sets = store.list_sets()
+    if not stored_sets:
+        print("no wave sets")
+        return
+    for stored in stored_sets:
+        links = len(store.record_ids(stored.id))
+        print(
+            f"set {stored.id} {stored.set_digest[:12]} "
+            f"{stored.source_container} samples={len(stored.samples)} "
+            f"waves={len(stored.waveforms)} links={links} "
+            f"{stored.source_path}"
+        )
+
+
+def _library_assets_capture(
+    store: waveassets.WaveAssetStore,
+    lib: syxdb.SyxLibrary,
+    args: argparse.Namespace,
+) -> None:
+    period_ns = getattr(args, "period_ns", None)
+    samples = getattr(args, "samples", None)
+    stored = store.capture_source(args.file, period_ns=period_ns, sds_dir=samples)
+    if stored is None:
+        print(
+            f"no sample assets captured: {args.file} has no readable wave "
+            "image, no user-RAM sample dependency, or needs --period-ns for "
+            "embedded PCM"
+        )
+        return
+    linked = libraryassets.capture_and_link(
+        store, lib, args.file, period_ns=period_ns, sds_dir=samples
+    )
+    print(
+        f"set {stored.set_digest[:12]} samples {len(stored.samples)} "
+        f"waves {len(stored.waveforms)} keymaps {len(stored.keymaps)} "
+        f"linked {linked} record(s)"
+    )
+
+
+def _library_assets_backup(args: argparse.Namespace) -> None:
+    library_path = _db_path(args)
+    if library_path == ":memory:":
+        print("skipped :memory: (in-memory library)")
+        return
+    library = Path(library_path)
+    sidecar = Path(libraryassets.asset_path_for(library_path))
+    device_state = sidecar.with_name("wave_device_state.json")
+    destination = Path(args.dir)
+    if destination.exists():
+        if not destination.is_dir():
+            raise CliError(f"{destination} is not a directory", code=2)
+        if any(destination.iterdir()) and not args.force:
+            raise CliError(
+                f"{destination} is not empty; pass --force to overwrite", code=2
+            )
+    destination.mkdir(parents=True, exist_ok=True)
+    for source in (library, sidecar, device_state):
+        if not source.is_file():
+            print(f"skipped {source} (not found)")
+            continue
+        target = destination / source.name
+        shutil.copy2(source, target)
+        print(f"copied {source} -> {target}")
+
+
+def _cmd_library_assets(_device: Bridge | None, args: argparse.Namespace) -> None:
+    if args.assets_command == "backup":
+        _library_assets_backup(args)
+        return
+    path = _db_path(args)
+    with syxdb.SyxLibrary(path) as lib:
+        try:
+            with waveassets.WaveAssetStore(
+                libraryassets.asset_path_for(lib.path)
+            ) as store:
+                if args.assets_command == "stats":
+                    _library_assets_stats(store)
+                elif args.assets_command == "sets":
+                    _library_assets_sets(store, lib)
+                else:
+                    _library_assets_capture(store, lib, args)
+        except (sqlite3.Error, waveassets.WaveAssetError) as exc:
+            raise CliError(str(exc), code=2) from exc
 
 
 def _cmd_db_list(_device: Bridge | None, args: argparse.Namespace) -> None:
@@ -2779,6 +2910,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
     "db-reindex": _cmd_db_reindex,
     "db-capture": _cmd_db_capture,
     "db-send": _cmd_db_send,
+    "library-assets": _cmd_library_assets,
     "fx": _cmd_fx,
     "set-fx": _cmd_set_fx,
     "pctable": _cmd_pctable,
@@ -2788,7 +2920,7 @@ _COMMANDS: dict[str, Callable[..., None]] = {
 }
 
 #: Commands that read local data and must not connect at all.
-_OFFLINE = {"ports", "banks", "list", "find"}
+_OFFLINE = {"ports", "banks", "list", "find", "library-assets"}
 
 #: Commands that change the unit and need both gate flags before connecting.
 _WRITE_COMMANDS = {
@@ -3241,6 +3373,24 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp = sub.add_parser("db-import", help="import records into a sysex library")
     sp.add_argument("file")
     sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+    sp.add_argument(
+        "--no-samples",
+        action="store_true",
+        help="do not capture the imported file's sample assets",
+    )
+    sp.add_argument(
+        "--period-ns",
+        type=int,
+        default=None,
+        metavar="N",
+        help="SDS sample period for embedded PCM (default: read Samples/)",
+    )
+    sp.add_argument(
+        "--samples",
+        default=None,
+        metavar="DIR",
+        help="directory of captured sampleNN.syx files",
+    )
 
     sp = sub.add_parser("db-list", help="list library records")
     sp.add_argument("--db", default=None, metavar="PATH", help="library path")
@@ -3270,6 +3420,52 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp.add_argument("id", type=int)
     sp.add_argument("note")
     sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+
+    sp = sub.add_parser(
+        "library-assets", help="inspect or capture a library's sample assets"
+    )
+    assets = sp.add_subparsers(dest="assets_command", required=True)
+
+    ap = assets.add_parser("capture", help="capture a file's samples and link rows")
+    ap.add_argument("file")
+    ap.add_argument("--db", default=None, metavar="PATH", help="library path")
+    ap.add_argument(
+        "--period-ns",
+        type=int,
+        default=None,
+        metavar="N",
+        help="SDS sample period for embedded PCM",
+    )
+    ap.add_argument(
+        "--samples",
+        default=None,
+        metavar="DIR",
+        help="directory of captured sampleNN.syx files",
+    )
+
+    ap = assets.add_parser("stats", help="summarize the sample asset sidecar")
+    ap.add_argument("--db", default=None, metavar="PATH", help="library path")
+
+    ap = assets.add_parser("sets", help="list captured wave sets")
+    ap.add_argument("--db", default=None, metavar="PATH", help="library path")
+
+    ap = assets.add_parser("backup", help="copy the library and its sidecar files")
+    ap.add_argument("dir")
+    ap.add_argument("--db", default=None, metavar="PATH", help="library path")
+    ap.add_argument(
+        "--force", action="store_true", help="copy into a non-empty directory"
+    )
+
+    ap = assets.add_parser("link", help="alias of capture: link rows to assets")
+    ap.add_argument("file")
+    ap.add_argument("--db", default=None, metavar="PATH", help="library path")
+    ap.add_argument(
+        "--period-ns",
+        type=int,
+        default=None,
+        metavar="N",
+        help="SDS sample period for embedded PCM",
+    )
 
     sp = sub.add_parser("sample-info", help="probe the unit's SDS sample slots")
     sp.add_argument("--first", type=int, default=0)

@@ -1,10 +1,35 @@
 # Sample assets in the library: implementation plan
 
-Status: design plan, 2026-12-08. The current library stores only the four
-Yamaha bulk record kinds (voice, drum, performance, multi). Samples and
-waveform worksheets are planned and sent, but they are not part of a library
-row yet. This plan adds that missing layer without pretending the TG500 can
-report its waveform table.
+Status: implemented on the `sample-library` branch (2026-12-09), except the
+grouped embedded-rate resolver and a TUI backup action. The library originally
+stored only the four Yamaha bulk record kinds (voice, drum, performance,
+multi); samples and waveform worksheets were planned and sent, but were not
+part of a library row. This plan added that missing layer without pretending
+the TG500 can report its waveform table.
+
+## What was built
+
+| Piece | Module |
+| --- | --- |
+| Content-addressed sidecar store | `tg500/waveassets.py` |
+| Capture/link, `(s)` marker, detail | `tg500ed/libraryassets.py` |
+| Missing-only device plan + manifest | `tg500/wavedevice.py` |
+| Send orchestration (samples → keymaps → records) | `tg500ed/librarywavesend.py` |
+| TUI progress, panel prompt, `A` modal | `tg500ed/app.py`, `tg500ed/syxdbui.py` |
+| CLI capture/stats/sets/backup, `db-import` capture | `tg500ed/cli.py` |
+
+Device reuse is decided by a **full PCM hash of every occupied slot**
+(`wavedevice.target_sample_digests`), not by the manifest alone. Keymaps are
+rewritten from the stored set on every send. Waveform bases are dense and
+persisted in `wave_device_state.json` beside the sidecar; panel rows carry
+**target** sample slots, and the sequence advances by the gap between
+non-contiguous reused/new blocks.
+
+Library import captures assets when the source has a `.G01`/`.G02` image, a
+sibling `Samples/` directory, or an embedded `SY85WVALL` tag. Embedded PCM
+still needs `--period-ns` (CLI) or a sibling SDS set; the library import path
+has no rate prompt yet, so that case is a documented gap rather than a silent
+guess.
 
 ## 1. Determining the source sample rate locally
 

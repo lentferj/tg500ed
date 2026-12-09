@@ -91,6 +91,9 @@ __all__ = ["KEY_HINTS", "HelpModal", "Tg500edApp", "main"]
 #: Setup bindings, used only to explain a failed write on real hardware.
 _SETUP_BINDINGS = model.bind_table(params.SETUP)
 
+#: Distinguishes "the asset store was never opened" from an opened ``None``.
+_UNSET = object()
+
 
 class HelpModal(ModalScreen[None]):
     """The shared key map, opened with ``?``."""
@@ -723,6 +726,10 @@ class Tg500edApp(App):
         self._pending_panel_image: Any = None
         self._pending_panel_source: str = ""
         self._panel_assignment_pending: bool = False
+        #: Library wave send (background worker with progress + panel assignment)
+        self._pending_panel_ranges: tuple[tuple[int, str, int, int], ...] = ()
+        self._library_wave_running: bool = False
+        self._library_wave_progress: Any = None
         self._import_sample_period_ns: int | None = None
         self._import_sample_verify: str = "full"
         self._last_sample_slots: Any = ()
@@ -743,6 +750,11 @@ class Tg500edApp(App):
         #: not move the main browser's import folder.
         self._library_import_folder: str | None = None
         self._library_import_cursor: int = 0
+        #: The sample-asset sidecar beside the library, opened on first use
+        #: and owned by the app; the library screen only borrows it.
+        self._asset_store: Any = _UNSET
+        #: Source files staged for the library's next asset reconciliation.
+        self._pending_library_assets: list[str] = []
         #: The chooser options currently on screen (source banks / targets).
         self._import_source_bank_options: list[str] = []
         self._import_target_options: list[Any] = []
@@ -4246,6 +4258,19 @@ class Tg500edApp(App):
     action_sample_ram = action_wave_ram
     action_wave_memory = action_wave_ram
 
+    @property
+    def asset_store(self) -> Any:
+        """The sample-asset sidecar beside the library, opened once.
+
+        ``None`` when it cannot be opened: the library must still work
+        without its optional wave data.
+        """
+        if self._asset_store is _UNSET:
+            from tg500ed.libraryassets import open_asset_store
+
+            self._asset_store = open_asset_store(self)
+        return self._asset_store
+
     def _open_library(self) -> None:
         """``L``: open the shared sysex-library window.
 
@@ -4302,6 +4327,26 @@ class Tg500edApp(App):
                         source_path=str(getattr(source, "path", path) or ""),
                     )
                 )
+            # Best effort: capture the wave assets now when the live library
+            # is reachable, and let the screen's refill reconcile the rows
+            # this import is about to insert. A failure here never blocks
+            # the import itself.
+            source_path = str(getattr(source, "path", path) or path)
+            self._pending_library_assets = [source_path] if source_path else []
+            try:
+                from tg500ed import libraryassets
+
+                store = self.asset_store
+                live_library = getattr(screen, "library", None)
+                if store is not None and live_library is not None:
+                    libraryassets.capture_and_link(
+                        store,
+                        live_library,
+                        source_path,
+                        period_ns=self._import_sample_period_ns,
+                    )
+            except Exception:
+                pass
             stage_import(rows)
 
         picker = FilePickerScreen(
@@ -6073,8 +6118,172 @@ class Tg500edApp(App):
         except Exception:
             pass
 
+    def start_library_wave_send(
+        self, rows: list[Any], *, ids: list[int] | None = None
+    ) -> bool:
+        """Start a background library wave send with progress and panel assignment.
+
+        Returns True if started (or refused due to conflicting operation), False
+        if no linked wave assets were found.
+        """
+        # Fast synchronous check for linked assets
+        from tg500ed import librarywavesend
+
+        store = librarywavesend.asset_store_for(self)
+        try:
+            check_ids = (
+                ids
+                if ids is not None
+                else librarywavesend.resolve_record_ids(self, rows)
+            )
+            sets = store.sets_for_records(check_ids)
+        finally:
+            try:
+                store.close()
+            except Exception:
+                pass
+        if not sets:
+            return False
+
+        # Refuse if another operation is running
+        if (
+            self._import_running
+            or self._panel_assignment_running
+            or self._library_wave_running
+        ):
+            self._set_status(
+                "library send refused: another operation is running", refused=True
+            )
+            return True
+
+        # Push progress screen (import it locally to avoid circular imports)
+        from tg500ed.screens.import_progress import ImportProgressScreen
+
+        progress = ImportProgressScreen(
+            total=0, on_stop=self._cancel_import, verb="sending samples"
+        )
+        self._library_wave_progress = progress
+        self._library_wave_running = True
+        self._import_cancelled = False
+        self.push_screen(progress)
+        # Start the worker with the store reopened
+        store = librarywavesend.asset_store_for(self)
+        self._library_wave_worker(store, rows, ids=check_ids)
+        return True
+
+    @work(thread=True)
+    def _library_wave_worker(
+        self, store: Any, rows: list[Any], *, ids: list[int] | None = None
+    ) -> None:
+        from tg500ed import librarywavesend
+
+        try:
+            result = librarywavesend.send_selection(
+                self,
+                store,
+                rows,
+                verify=self._import_sample_verify,
+                cancel=lambda: self._import_cancelled,
+                on_status=lambda text: self.call_from_thread(
+                    self._library_wave_status, text
+                ),
+                ids=ids,
+            )
+        except Exception as exc:
+            try:
+                store.close()
+            except Exception:
+                pass
+            self.call_from_thread(self._library_wave_failed, str(exc))
+            return
+        try:
+            store.close()
+        except Exception:
+            pass
+        self.call_from_thread(self._library_wave_done, result)
+
+    def _library_wave_status(self, text: str) -> None:
+        progress = self._library_wave_progress
+        if progress is not None:
+            try:
+                progress.set_status(text)
+            except Exception:
+                pass
+        else:
+            self._set_status(text)
+
+    def _library_wave_done(self, result: Any) -> None:
+        self._library_wave_running = False
+        progress = self._library_wave_progress
+        self._library_wave_progress = None
+        if progress is not None:
+            try:
+                progress.dismiss()
+            except Exception:
+                pass
+        # Store panel assignment data from the plan
+        self._pending_panel_ranges = result.panel
+        self._pending_panel_base = result.plan.base
+        self._pending_panel_waves = tuple(row[0] for row in result.panel)
+        self._pending_panel_image = None
+        self._pending_panel_source = ""
+        self._panel_assignment_pending = bool(result.panel)
+        self._set_status(
+            f"library send: samples sent {result.sent_samples}, "
+            f"reused {result.reused_samples}"
+        )
+        if result.panel:
+            self._offer_panel_assignment()
+
+    def _library_wave_failed(self, message: str) -> None:
+        self._library_wave_running = False
+        progress = self._library_wave_progress
+        self._library_wave_progress = None
+        if progress is not None:
+            try:
+                progress.dismiss()
+            except Exception:
+                pass
+        self._set_status(f"library send failed: {message}", refused=True)
+
     def _offer_panel_assignment(self, *, force: bool = False) -> None:
         """Offer the proven switch sequence after a successful import."""
+        # Use panel ranges from library wave send when available
+        if self._pending_panel_ranges:
+            rows = self._pending_panel_ranges
+            if not rows or (not self._panel_assignment_pending and not force):
+                return
+            # Build confirmation text from the target waveform/slot rows
+            shown_rows = rows[:4]
+            shown = ", ".join(
+                f'W{wave:02d} "{name}" {first:02d}-{last:02d}'
+                for wave, name, first, last in shown_rows
+            )
+            if len(rows) > 4:
+                shown += f", +{len(rows) - 4} more"
+            # The range sequence always starts at W00 and advances to each
+            # target, so a reused block below a new one still lands right.
+            start = "W00 Assign (first block)"
+            self.push_screen(
+                ConfirmScreen(
+                    "Samples, keymaps and records\n"
+                    "are written.\n\n"
+                    f"Enable/From/To is pending for:\n"
+                    f"  {shown}\n\n"
+                    "On the unit's LCD, open:\n"
+                    f"  Wave Edit > {start}\n\n"
+                    "Then choose Assign waveforms.\n"
+                    "The app drives the switches.\n"
+                    "No readback: verify the panel.",
+                    confirm="Assign waveforms",
+                    cancel="Later",
+                    danger=True,
+                ),
+                self._panel_assignment_confirmed,  # type: ignore[arg-type]
+            )
+            return
+
+        # Fallback: original image-based path
         waves = self._pending_panel_waves
         if not waves or (not self._panel_assignment_pending and not force):
             return
@@ -6120,29 +6329,49 @@ class Tg500edApp(App):
         self._panel_assignment_worker()
 
     @work(thread=True)
-    def _panel_assignment_worker(self) -> None:
+    def _panel_assignment_worker(self) -> None:  # noqa: C901
         try:
-            image = self._pending_panel_image
-            if image is None and self._pending_panel_source:
-                found = self._load_wave_source_path(Path(self._pending_panel_source))
-                if found is not None:
-                    image = found[1]
-            if image is None:
-                raise ValueError("no source image for the waveform assignment")
-            assignments = panelseq.waveform_assignments(
-                image,
-                list(self._pending_panel_waves),
-                base=int(self._pending_panel_base),
-            )
-            device = self.device
-            if device is None:
-                raise ValueError("no unit")
-            tapper = panelseq.PanelTapper(device)
-            for _number, _name, _first, _last, _extra, steps in assignments:
-                # Abort if an import starts while we're assigning.
-                if self._import_running:
-                    raise RuntimeError("import started; panel assignment aborted")
-                tapper.run(steps)
+            # Use panel ranges from library wave send when available
+            if self._pending_panel_ranges:
+                from tg500ed import librarywavesend
+
+                steps_list = librarywavesend.panel_steps(
+                    list(self._pending_panel_ranges)
+                )
+                device = self.device
+                if device is None:
+                    raise ValueError("no unit")
+                tapper = panelseq.PanelTapper(device)
+                for _target_wave, steps in steps_list:
+                    # Abort if an import starts while we're assigning.
+                    if self._import_running:
+                        raise RuntimeError("import started; panel assignment aborted")
+                    tapper.run(steps)
+            else:
+                # Fallback: image-based assignment (original import path)
+                image = self._pending_panel_image
+                if image is None and self._pending_panel_source:
+                    found = self._load_wave_source_path(
+                        Path(self._pending_panel_source)
+                    )
+                    if found is not None:
+                        image = found[1]
+                if image is None:
+                    raise ValueError("no source image for the waveform assignment")
+                assignments = panelseq.waveform_assignments(
+                    image,
+                    list(self._pending_panel_waves),
+                    base=int(self._pending_panel_base),
+                )
+                device = self.device
+                if device is None:
+                    raise ValueError("no unit")
+                tapper = panelseq.PanelTapper(device)
+                for _number, _name, _first, _last, _extra, steps in assignments:
+                    # Abort if an import starts while we're assigning.
+                    if self._import_running:
+                        raise RuntimeError("import started; panel assignment aborted")
+                    tapper.run(steps)
         except Exception as exc:
             self._panel_assignment_running = False
             self.call_from_thread(self._panel_assignment_failed, str(exc))
@@ -6153,6 +6382,7 @@ class Tg500edApp(App):
     def _panel_assignment_done(self) -> None:
         self._panel_assignment_pending = False
         self._panel_assignment_running = False
+        self._pending_panel_ranges = ()
         self._save_waveform_base()
         self._set_status(
             "waveform assignment sequence sent; verify Enable/From/To on the panel"

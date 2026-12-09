@@ -204,15 +204,34 @@ Samples 0–49 were untouched.  No Wave Initialize was run.  Details:
   run because the source files already exist; use `tg500cli sample-backup`
   when a wave-RAM dump is wanted.
 
-## Library follow-up
+## Library sample assets
 
-`docs/SAMPLE-LIBRARY-PLAN.md` covers storing sample assets beside sysexdb
-records, the rate resolver, content-addressed deduplication, and missing-only
-device sends. The import browser now marks user-RAM voices with `(s)`.
+The `sample-library` branch stores sample data beside sysexdb and sends only
+what the unit is missing. The design and its gaps are in
+`docs/SAMPLE-LIBRARY-PLAN.md`.
+
+- A `wave_assets.sqlite` sidecar sits beside the library; samples, keymaps and
+  whole wave sets are content-addressed, so identical bytes are stored once.
+- Importing a `.G01`/`.G02` (or a file with a sibling `Samples/` directory or
+  an embedded `SY85WVALL` tag) into the library captures and links its set.
+  Linked rows show `(s)` and the `A` key opens the sample/waveform detail.
+- `i` sends the selection; a wave-aware send hashes every occupied sample slot,
+  uploads only the missing samples, rewrites keymaps, remaps voice wave
+  numbers, writes the records, then offers the panel sequence. The status
+  line reports samples sent and reused.
+- CLI: `tg500cli library-assets capture FILE [--period-ns N] [--samples DIR]`,
+  `library-assets stats`, `library-assets sets`, and
+  `library-assets backup DIR` (library + sidecar + device state).
+  `db-import` captures assets by default; `--no-samples` skips it.
+- The device manifest is `wave_device_state.json` beside the sidecar. It is a
+  cache for waveform bases, never the authority for sample reuse.
+
+Known gaps: the library import path has no embedded-PCM rate prompt (use
+`--period-ns`), there is no TUI backup action, and `db-send` still writes
+records without samples.
 
 ## Review checklist
 
-- Confirm the branch stays on `sample-import`; do not merge to `master`.
 - Re-run `make check` (green at the recorded count above).
 - Review the real-unit state in `docs/SAMPLE-IMPORT-HARDWARE.md`.
 - The record+sample transaction and wave remap are implemented; review the

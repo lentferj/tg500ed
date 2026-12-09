@@ -8,12 +8,15 @@ The full plan is `docs/IMPLEMENTATION-PROMPT.md`.
 
 ## Out of scope for v1
 
-- **Sample RAM, wave memory and SY85 `.G01` images — branch work, see
+- **Sample RAM, wave memory and SY85 `.G01` images, see
   [docs/SAMPLE-RAM-TODO.md](docs/SAMPLE-RAM-TODO.md).** The SY85 `.G01`
-  reader, WVALL PCM/keymap decode, SDS core, sample planning and the
-  `sample-import` executor and the combined record+sample transaction exist
-  on `sample-import`. Waveform Enable/From/To is driven by `panel-assign`;
-  only waveform names remain manual. This is not merged into `master`.
+  reader, WVALL PCM/keymap decode, SDS core, sample planning, the
+  `sample-import` executor and the combined record+sample transaction are
+  merged into `master` (5cb7b18). Waveform Enable/From/To is driven by
+  `panel-assign`; only waveform names remain manual. Library sample assets
+  (sidecar store, capture/link, missing-only send, CLI and TUI) live on the
+  `sample-library` branch; see
+  [docs/SAMPLE-LIBRARY-PLAN.md](docs/SAMPLE-LIBRARY-PLAN.md).
 - **Sequencer editing.** The SY85 profile carries sequencer and rhythm
   data; the TG500 does not have a sequencer in the sense the SY85 does.
   Neither is decoded or driven by v1. The SY85 manuals are read for the
@@ -40,3 +43,31 @@ The full plan is `docs/IMPLEMENTATION-PROMPT.md`.
 - **Factory reset.** Documented as the last resort in
   [DISCLAIMER.md](DISCLAIMER.md). The procedure itself is in Yamaha's
   TG500 Owner's Manual; this program does not send it.
+
+## Library sample assets (`sample-library` branch)
+
+Implemented on `sample-library`; not yet merged:
+
+- sidecar `wave_assets.sqlite` beside sysexdb, content-addressed samples,
+  keymaps and wave sets (`tg500/waveassets.py`);
+- library import capture/link and the `(s)` row marker
+  (`tg500ed/libraryassets.py`, `tg500ed/syxdbui.py`);
+- missing-only device sends with a full PCM hash check, dense waveform
+  blocks, record remap and device manifest
+  (`tg500/wavedevice.py`, `tg500ed/librarywavesend.py`);
+- TUI background send with progress, panel-assignment prompt and the `A`
+  asset-detail modal;
+- CLI `library-assets capture|link|stats|sets|backup` and `db-import`
+  sample capture (`--no-samples` to skip).
+
+Still open:
+
+- **Grouped embedded-rate resolver.** The library import path has no rate
+  prompt; embedded PCM without a sibling `Samples/` directory needs
+  `library-assets capture --period-ns`. The grouped resolver in
+  [docs/SAMPLE-LIBRARY-PLAN.md](docs/SAMPLE-LIBRARY-PLAN.md) is still
+  planned.
+- **Library backup UI.** `library-assets backup DIR` copies the three files;
+  no TUI action yet.
+- **`db-send --with-samples`.** The TUI sends missing samples; the single
+  `db-send` CLI path still writes records only.
