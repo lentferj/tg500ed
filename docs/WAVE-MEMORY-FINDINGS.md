@@ -65,11 +65,12 @@ Start: `+0x2E0 + 30 * sample_number`.
 
 | Offset | Meaning |
 | --- | --- |
-| 0 | `0x00` flag |
-| 1–2 | sample/rate identity (not needed for keymap) |
-| 3–4 | original-key code ×2 (not used by the TG500 sender) |
-| 5–6 | original-key/pitch code (source-dependent; see below) |
-| 7–8 | PCM base in frames, BE16 |
+| 0 | flags (`0x17`, `0x1B`, `0xAA`, …) |
+| 1 | sample-kind marker (`0x55` or `0x00`) |
+| 2 | original key (plain MIDI note) |
+| 3 | `0x00` |
+| 4–5 | 16-bit pitch code (relative to the 44.1 kHz base) |
+| 6–7 | PCM base in frames, BE16 with an implied zero low byte |
 | 8–10 | loop start, **HML** 24-bit, absolute (base-relative after subtract) |
 | 11–13 | loop end, **MLH** 24-bit |
 | 14–16 | sample end, **HML** 24-bit |
@@ -83,10 +84,9 @@ Start: `+0x2E0 + 30 * sample_number`.
 | 27 | `0xFF` |
 | 28–29 | per-sample trailer/checksum |
 
-Confirmed by PCM comparison: samples 0–30 decode cleanly with their base,
-loop and end. Samples 32+ use a different address layout in the same record;
-their original key and waveform grouping are still valid, but their loop/end
-fields are not used by the TG500 keymap sender.
+Confirmed by PCM comparison: every sample, 0–47, matches the captured SDS
+file after the base decode fix. The record layout is the same for all sample
+numbers.
 
 Uncertainties: bytes 20 and 24 are the best candidates for the source
 volume/attenuation and a fixed pitch/key field, but the 30-byte record is not

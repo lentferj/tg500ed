@@ -884,8 +884,7 @@ def _library_assets_capture(
     if stored is None:
         print(
             f"no sample assets captured: {args.file} has no readable wave "
-            "image, no user-RAM sample dependency, or needs --period-ns for "
-            "embedded PCM"
+            "image or no user-RAM sample dependency"
         )
         return
     linked = libraryassets.capture_and_link(
@@ -3383,7 +3382,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         type=int,
         default=None,
         metavar="N",
-        help="SDS sample period for embedded PCM (default: read Samples/)",
+        help="override the 22.05 kHz embedded base period (SDS headers still win)",
     )
     sp.add_argument(
         "--samples",
@@ -3434,7 +3433,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         type=int,
         default=None,
         metavar="N",
-        help="SDS sample period for embedded PCM",
+        help="override the 22.05 kHz embedded base period (SDS headers still win)",
     )
     ap.add_argument(
         "--samples",
@@ -3464,7 +3463,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         type=int,
         default=None,
         metavar="N",
-        help="SDS sample period for embedded PCM",
+        help="override the 22.05 kHz embedded base period (SDS headers still win)",
     )
 
     sp = sub.add_parser("sample-info", help="probe the unit's SDS sample slots")

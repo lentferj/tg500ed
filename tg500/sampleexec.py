@@ -282,6 +282,7 @@ def keymaps_for_plan(
     *,
     volume: int = 0,
     loop_mode: int = wvall.LOOP_FORWARD,
+    pitch_by_number: Mapping[int, int] | None = None,
 ) -> dict[int, bytes]:
     """Build the ``0040SA`` keymap payloads a plan's keymap steps need.
 
@@ -293,14 +294,21 @@ def keymaps_for_plan(
     """
     by_number = _samples_by_number(image)
     payloads: dict[int, bytes] = {}
+    pitch_codes = pitch_by_number or {}
     for entry in plan.keymaps:
         sample = by_number.get(entry.source_number)
         if sample is None:
             raise SampleExecError(
                 f"planned keymap {entry.source_number} is not in the source image"
             )
+        pitch_code = pitch_codes.get(entry.source_number)
+        pitch = (
+            wvall.PITCH_NEUTRAL
+            if pitch_code is None
+            else wvall.pitch_bytes(int(pitch_code))
+        )
         payloads[entry.source_number] = wvall.keymap_payload(
-            sample, volume=volume, loop_mode=loop_mode
+            sample, volume=volume, loop_mode=loop_mode, pitch=pitch
         )
     return payloads
 

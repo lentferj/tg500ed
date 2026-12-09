@@ -25,9 +25,10 @@ once.
 A :class:`WaveAssetStore` is deliberately independent of the shared sysexdb
 schema: records are linked by id through :meth:`WaveAssetStore.link_record`,
 and the sidecar can later migrate into the shared store without changing the
-link keys.  Capturing never guesses a sample rate: embedded WVALL PCM needs an
-explicit ``period_ns`` unless a captured ``Samples/`` directory supplies the
-SDS headers.
+link keys.  Capturing does not guess a rate: a captured ``Samples/``
+directory's SDS headers are authoritative; otherwise embedded WVALL PCM is
+stored at the wave memory's 22.05 kHz base with the record's own pitch code,
+and an explicit ``period_ns`` overrides that base.
 """
 
 from __future__ import annotations
@@ -39,9 +40,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from tg500 import importer, sampleconvert, sampleexec, sampleplan, sds, wvall
+from tg500 import dumps, importer, sampleconvert, sampleexec, sampleplan, sds, wvall
 
 __all__ = [
+    "EMBEDDED_BASE_PERIOD_NS",
     "SCHEMA_VERSION",
     "StoredKeymap",
     "StoredSample",
@@ -54,7 +56,15 @@ __all__ = [
 ]
 
 #: Version of the sidecar schema, stored in SQLite's ``user_version``.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+#: The wave memory's base sample period: 44.1 kHz.
+#:
+#: The WVALL record's pitch offset is a downward shift from this base.
+#: Embedded PCM is stored at this period and the offset is written into the
+#: keymap, so the source playback is reproduced without decoding a separate
+#: rate.  This matches the hardware-verified 44.1 kHz + neutral-pitch import.
+EMBEDDED_BASE_PERIOD_NS = 22675
 
 #: Domain separator so a sample digest can never be confused with another
 #: sha256 of the same bytes.  The header fields and PCM follow it.
@@ -134,6 +144,10 @@ class StoredSample:
     loop_end: int
     loop_type: int
     pcm: bytes
+    #: The 16-bit ``0040SA`` keymap pitch (``0x200A`` neutral).
+    pitch: int = wvall.PITCH_NEUTRAL_CODE
+    #: How ``period_ns`` was chosen: ``sds``, ``explicit`` or ``embedded-base``.
+    rate_source: str = "sds"
 
     def to_sds(self) -> sds.SdsSample:
         """Rebuild the SDS sample, with this stored number as its header number."""
@@ -226,6 +240,8 @@ CREATE TABLE IF NOT EXISTS wave_set_sample (
     source_number INTEGER NOT NULL,
     sample_digest TEXT NOT NULL REFERENCES sample_data(digest),
     keymap_digest TEXT REFERENCES sample_keymap(digest),
+    pitch INTEGER NOT NULL DEFAULT 8266,
+    rate_source TEXT NOT NULL DEFAULT 'sds',
     PRIMARY KEY (set_id, source_number)
 );
 
@@ -401,8 +417,34 @@ class WaveAssetStore:
             )
         self._connection.executescript(_SCHEMA)
         if version < SCHEMA_VERSION:
+            self._migrate(version)
             self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._connection.commit()
+
+    def _migrate(self, version: int) -> None:
+        """Bring an older sidecar up to :data:`SCHEMA_VERSION` in place.
+
+        Version 1 had no per-sample pitch or rate-source provenance; its
+        rows were all SDS-neutral, which the column defaults preserve.
+        """
+        if version >= SCHEMA_VERSION:
+            return
+        columns = {
+            str(row["name"])
+            for row in self._connection.execute(
+                "PRAGMA table_info(wave_set_sample)"
+            ).fetchall()
+        }
+        if "pitch" not in columns:
+            self._connection.execute(
+                "ALTER TABLE wave_set_sample ADD COLUMN "
+                "pitch INTEGER NOT NULL DEFAULT 8266"
+            )
+        if "rate_source" not in columns:
+            self._connection.execute(
+                "ALTER TABLE wave_set_sample ADD COLUMN "
+                "rate_source TEXT NOT NULL DEFAULT 'sds'"
+            )
 
     def close(self) -> None:
         """Close the database connection."""
@@ -416,7 +458,7 @@ class WaveAssetStore:
 
     # --- capture ----------------------------------------------------------
 
-    def capture_source(  # noqa: C901, PLR0911 - one branch per source shape
+    def capture_source(  # noqa: C901, PLR0911, PLR0912, PLR0915 - one branch per shape
         self,
         source_path: str | Path,
         *,
@@ -428,13 +470,14 @@ class WaveAssetStore:
         The file must hold a readable ``SY85WVALL`` image (a sibling wave-only
         Disk2 is combined automatically) and TG500 records that reference it.
         Samples come from ``sds_dir`` (or a sibling ``Samples``/``samples``
-        directory) when captured SDS files exist; the rest are converted from
-        embedded PCM, which needs an explicit ``period_ns`` because the WVALL
-        rate identity has no confirmed SDS mapping.
+        directory) when captured SDS files exist.  Otherwise the embedded PCM
+        is stored at the wave memory's 22.05 kHz base period and the record's
+        own pitch code is preserved in the keymap; ``period_ns`` overrides
+        that base for a caller who knows the source rate.
 
         Returns the stored set, reusing an existing one with the same content,
         or ``None`` when there is nothing capturable: no readable file, no wave
-        image, or embedded PCM without a period.
+        image, or no user-RAM sample dependency.
         """
         path = Path(source_path)
         data = _read_source(path)
@@ -464,9 +507,25 @@ class WaveAssetStore:
             # A wave-only image or a file with no readable bulk record has
             # nothing to link; the image alone is not a library row.
             return None
+        # Plan only voices that actually reference the user-RAM bank.  A file
+        # may also carry voices with a malformed or out-of-range bank (the
+        # ProPiano Disk1 has one with bank 4), and those must not abort the
+        # capture of the rest.
+        user_voices = []
+        for record in source.records:
+            if getattr(record, "kind", None) != dumps.VOICE:
+                continue
+            try:
+                wave = sampleplan.parse_voice_wave(record.raw)
+            except sampleplan.SamplePlanError:
+                continue
+            if wave.bank == sampleplan.VOICE_WAVE_USER_BANK:
+                user_voices.append(record)
+        if not user_voices:
+            return None
         try:
             plan = sampleplan.plan_samples_for_records(
-                source.records,
+                user_voices,
                 source_image=image,
                 occupied=(),
                 limit=64,
@@ -477,20 +536,49 @@ class WaveAssetStore:
         if not plan.samples:
             # No voice in the file references user-RAM samples.
             return None
-        keymap_payloads = sampleexec.keymaps_for_plan(image, plan, volume=0)
         directory = _sds_directory(path, sds_dir)
+        by_number = {
+            sample.index: sample
+            for waveform in image.waveforms
+            for sample in waveform.samples
+        }
+        keymap_pitch: dict[int, int] = {}
 
         samples: list[StoredSample] = []
-        keymaps: dict[int, StoredKeymap] = {}
         for entry in plan.samples:
             number = entry.source_number
             captured = _sds_sample(directory, number)
-            if captured is None:
-                if period_ns is None:
-                    return None
-                captured = sampleconvert.to_sds_sample(
-                    data, number, period_ns=period_ns
+            if captured is not None:
+                pitch = wvall.PITCH_NEUTRAL_CODE
+                rate_source = "sds"
+            elif period_ns is not None:
+                try:
+                    captured = sampleconvert.to_sds_sample(
+                        data, number, period_ns=period_ns
+                    )
+                except sampleconvert.SampleConvertError as exc:
+                    raise WaveAssetError(
+                        f"cannot convert sample {number:02d}: {exc}"
+                    ) from exc
+                pitch = wvall.PITCH_NEUTRAL_CODE
+                rate_source = "explicit"
+            else:
+                try:
+                    captured = sampleconvert.to_sds_sample(
+                        data, number, period_ns=EMBEDDED_BASE_PERIOD_NS
+                    )
+                except sampleconvert.SampleConvertError as exc:
+                    raise WaveAssetError(
+                        f"cannot convert sample {number:02d}: {exc}"
+                    ) from exc
+                source_sample = by_number.get(number)
+                pitch = (
+                    source_sample.keymap_pitch_code
+                    if source_sample is not None
+                    else wvall.PITCH_NEUTRAL_CODE
                 )
+                rate_source = "embedded-base"
+            keymap_pitch[number] = pitch
             header = captured.header
             samples.append(
                 StoredSample(
@@ -503,13 +591,19 @@ class WaveAssetStore:
                     loop_end=header.loop_end,
                     loop_type=header.loop_type,
                     pcm=_pcm_bytes(captured.words),
+                    pitch=pitch,
+                    rate_source=rate_source,
                 )
             )
-            payload = keymap_payloads.get(number)
-            if payload is not None:
-                keymaps[number] = StoredKeymap(
-                    digest=keymap_digest(payload), payload=payload
-                )
+
+        keymap_payloads = sampleexec.keymaps_for_plan(
+            image, plan, volume=0, pitch_by_number=keymap_pitch
+        )
+        keymaps: dict[int, StoredKeymap] = {}
+        for number, payload in keymap_payloads.items():
+            keymaps[number] = StoredKeymap(
+                digest=keymap_digest(payload), payload=payload
+            )
 
         waveforms = _stored_waveforms(image, plan)
         digest = _set_digest(
@@ -573,13 +667,16 @@ class WaveAssetStore:
                 connection.execute(
                     "INSERT INTO wave_set_sample "
                     "(set_id, position, source_number, sample_digest, "
-                    "keymap_digest) VALUES (?, ?, ?, ?, ?)",
+                    "keymap_digest, pitch, rate_source) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (
                         set_id,
                         position,
                         sample.number,
                         sample.digest,
                         None if keymap is None else keymap.digest,
+                        sample.pitch,
+                        sample.rate_source,
                     ),
                 )
             for waveform in waveforms:
@@ -613,8 +710,8 @@ class WaveAssetStore:
         if row is None:
             return None
         sample_rows = connection.execute(
-            "SELECT source_number, sample_digest, keymap_digest "
-            "FROM wave_set_sample WHERE set_id = ? ORDER BY position",
+            "SELECT source_number, sample_digest, keymap_digest, pitch, "
+            "rate_source FROM wave_set_sample WHERE set_id = ? ORDER BY position",
             (set_id,),
         ).fetchall()
         samples: list[StoredSample] = []
@@ -641,6 +738,8 @@ class WaveAssetStore:
                     loop_end=int(data_row["loop_end"]),
                     loop_type=int(data_row["loop_type"]),
                     pcm=bytes(data_row["pcm"]),
+                    pitch=int(sample_row["pitch"]),
+                    rate_source=str(sample_row["rate_source"]),
                 )
             )
             keymap_digest = sample_row["keymap_digest"]

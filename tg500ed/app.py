@@ -4343,7 +4343,10 @@ class Tg500edApp(App):
                         store,
                         live_library,
                         source_path,
-                        period_ns=self._import_sample_period_ns,
+                        # Library capture uses SDS headers or the 22.05 kHz
+                        # base + stored pitch; a device-import period is not
+                        # a property of the library source.
+                        period_ns=None,
                     )
             except Exception:
                 pass

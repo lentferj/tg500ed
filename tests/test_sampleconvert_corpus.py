@@ -59,14 +59,7 @@ def _known_sample(number: int) -> sds.SdsSample:
     return sds.parse_file(path.read_bytes())
 
 
-def _known_period_or_default(number: int) -> int:
-    path = _samples_dir(_corpus_root()) / f"sample{number:02d}.syx"
-    if path.is_file():
-        return sds.parse_file(path.read_bytes()).header.period_ns
-    return 22675
-
-
-@pytest.mark.parametrize("number", range(32))
+@pytest.mark.parametrize("number", range(48))
 def test_conversion_matches_known_sds(image: bytes, number: int) -> None:
     known = _known_sample(number)
     converted = sampleconvert.to_sds_sample(
@@ -87,10 +80,3 @@ def test_conversion_matches_known_sds(image: bytes, number: int) -> None:
         rebuilt.words[: rebuilt.header.frames]
         == converted.words[: rebuilt.header.frames]
     )
-
-
-@pytest.mark.parametrize("number", [32, 47])
-def test_unverified_sample_is_refused(image: bytes, number: int) -> None:
-    period = _known_period_or_default(number)
-    with pytest.raises(sampleconvert.SampleConvertError):
-        sampleconvert.to_sds_sample(image, number, period_ns=period)

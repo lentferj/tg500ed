@@ -33,7 +33,8 @@ def _record(
     raw[2] = org
     raw[4] = 0x10
     raw[5] = 0x28
-    raw[7:9] = base.to_bytes(2, "big")
+    assert base % 256 == 0
+    raw[6:8] = (base >> 8).to_bytes(2, "big")
     raw[8:11] = _hml(base + loop_start - 1)
     raw[11:14] = _mlh(base + loop_end)
     raw[14:17] = _hml(base + frames - 1)
@@ -261,6 +262,8 @@ def test_keymap_payload_round_trip() -> None:
     assert decoded.loop_mode == wvall.LOOP_FORWARD
     assert decoded.volume == 63
     assert decoded.pitch == wvall.PITCH_NEUTRAL
+    assert wvall.pitch_bytes(wvall.PITCH_NEUTRAL_CODE) == wvall.PITCH_NEUTRAL
+    assert wvall.pitch_bytes(0x1028) == bytes((0x00, 0x10, 0x00, 0x28))
     second = wvall.parse_keymap_payload(
         wvall.keymap_payload(image.waveforms[0].samples[1])
     )
@@ -310,8 +313,8 @@ def test_resolve_period_ns_refuses_missing_period() -> None:
     with pytest.raises(wvall.WvallError) as excinfo:
         wvall.resolve_period_ns(sample)
     message = str(excinfo.value)
-    assert "rate identity" in message
-    assert f"{sample.rate_identity:#06x}" in message
+    assert "pitch offset" in message
+    assert str(sample.pitch_offset) in message
 
 
 @pytest.mark.parametrize("period_ns", [0, -1, 0x200000])
@@ -329,8 +332,8 @@ def _mlh_bytes(value: int) -> bytes:
     return bytes(((value >> 8) & 0xFF, value & 0xFF, (value >> 16) & 0x7F))
 
 
-def test_parse_sample_reads_the_1mb_three_byte_base() -> None:
-    # ProPiano Disk1 sample 21: base 0x00B801, 45,871 frames.
+def test_parse_sample_reads_the_aligned_word_base() -> None:
+    # ProPiano Disk1 sample 21: base 0x00B800, 45,872 frames.
     raw = bytes.fromhex(
         "0f 55 2b 00 10 1a 00 b8 01 18 ae 6b 30 01 01 6b 2f 02 "
         "00 01 3f 00 00 00 28 3f 3f ff 0e 00"
@@ -338,10 +341,10 @@ def test_parse_sample_reads_the_1mb_three_byte_base() -> None:
 
     sample = wvall._parse_sample(21, raw, 43, 47)
 
-    assert sample.base == 0x00B801
-    assert sample.frames == 45871
-    assert sample.loop_start == 24750
-    assert sample.loop_end == 45871
+    assert sample.base == 0x00B800
+    assert sample.frames == 45872
+    assert sample.loop_start == 24751
+    assert sample.loop_end == 45872
 
 
 def test_combine_disks_reads_pcm_across_the_disk_boundary() -> None:
@@ -351,7 +354,7 @@ def test_combine_disks_reads_pcm_across_the_disk_boundary() -> None:
     record[0] = 0x0F
     record[1] = 0x55
     record[2] = 48
-    record[6:9] = base.to_bytes(3, "big")
+    record[6:8] = (base >> 8).to_bytes(2, "big")
     record[8:11] = _hml_bytes(base)
     record[11:14] = _mlh_bytes(base + 3)
     record[14:17] = _hml_bytes(base + 3)
@@ -369,9 +372,7 @@ def test_combine_disks_reads_pcm_across_the_disk_boundary() -> None:
     start = wvall.SAMPLE_TABLE_OFFSET + 20 * 30
     primary[start : start + 30] = record
     # Two sample words live in Disk1, the remaining two in Disk2.
-    primary += b"".join(
-        word.to_bytes(2, "big", signed=True) for word in (0,) * 0x100 + (11, 12)
-    )
+    primary += b"".join(word.to_bytes(2, "big", signed=True) for word in (11, 12))
     # Disk2's PCM begins at 0x400 with the words that continue Disk1's
     # stream; the rest of its compact-header window is ordinary PCM.
     secondary = bytearray(_wave_only_disk())
@@ -382,7 +383,23 @@ def test_combine_disks_reads_pcm_across_the_disk_boundary() -> None:
 
     sample = image.waveforms[0].samples[0]
     assert (sample.index, sample.base, sample.frames) == (20, base, 4)
-    assert wvall.pcm_words(combined, sample, offset=image.offset) == (11, 12, 13, 14)
+    assert wvall.pcm_words(
+        combined,
+        sample,
+        offset=image.offset,
+        region_start=wvall.sample_region_start(image),
+    ) == (11, 12, 13, 14)
+
+
+def test_pcm_words_reads_relative_to_the_region_start() -> None:
+    """Absolute SIMM bases address a stream that starts at the lowest base."""
+    words = (1, 2, 3, 4)
+    data = _pcm_image(words)
+    sample = _pcm_sample(0x800, len(words))
+    assert wvall.pcm_words(data, sample, region_start=0x800) == words
+    assert wvall.sample_region_start(wvall.parse(_image())) == 0
+    with pytest.raises(wvall.WvallError, match="below"):
+        wvall.pcm_words(data, _pcm_sample(0x700, 1), region_start=0x800)
 
 
 def test_combine_disks_requires_pcm_on_the_primary_disk() -> None:

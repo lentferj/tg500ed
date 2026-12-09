@@ -57,18 +57,23 @@ Implemented on `sample-library`; not yet merged:
   (`tg500/wavedevice.py`, `tg500ed/librarywavesend.py`);
 - TUI background send with progress, panel-assignment prompt and the `A`
   asset-detail modal;
+- WVALL base decode fixed to the 256-word address (`raw[6:8] << 8`), so
+  every sample number converts; Mega-DX7's 64 samples capture from the
+  non-volatile Disk1/Disk2 pair;
 - CLI `library-assets capture|link|stats|sets|backup` and `db-import`
   sample capture (`--no-samples` to skip).
 
 Still open:
 
-- **Grouped embedded-rate resolver.** The library import path has no rate
-  prompt; embedded PCM without a sibling `Samples/` directory needs
-  `library-assets capture --period-ns`. The grouped resolver in
-  [docs/SAMPLE-LIBRARY-PLAN.md](docs/SAMPLE-LIBRARY-PLAN.md) is still
-  planned.
+- **Base+pitch hardware check.** Embedded PCM is stored at the 22.05 kHz
+  base with the record's pitch code, so no rate prompt is needed. One A/B
+  check against an SDS-at-source-rate send is still owed; see
+  [docs/SAMPLE-LIBRARY-PLAN.md](docs/SAMPLE-LIBRARY-PLAN.md).
 - **Library backup/restore.** `B` in the library and
   `library-assets backup DIR` copy the library, sidecar and device manifest;
   there is no restore command yet.
 - **`db-send --with-samples`.** The TUI sends missing samples; the single
   `db-send` CLI path still writes records only.
+- **SIMM/volatile last-sample truncation.** The ProPiano SIMM Disk2 ends 246
+  words before its last sample's declared frames; capture refuses it rather
+  than padding. The non-volatile variants fit.

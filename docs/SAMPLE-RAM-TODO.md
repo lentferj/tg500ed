@@ -153,13 +153,15 @@ Supplied archives (filenames; kept outside this repository):
 - PCM: `tg500.wvall.pcm_words` extracts signed 16-bit big-endian words at
   `+0x2000` using the sample base/frames and refuses out-of-range ranges/odd
   bases.
-- Rate: `resolve_period_ns` never guesses; the caller must pass an explicit
-  SDS `period_ns` (1..0x1FFFFF). The 30-byte record's rate identity mapping is
-  still unknown.
+- Rate: `resolve_period_ns` never guesses; the device import still requires an
+  explicit SDS `period_ns` (1..0x1FFFFF). The 30-byte record's bytes 1-2 are
+  not a rate (byte 2 is the original key); bytes 4-5 are the playback pitch.
+  The library stores embedded PCM at the 44.1 kHz base and writes the pitch
+  offset into the keymap, so it needs no rate prompt.
 - Conversion: `tg500.sampleconvert.to_sds_sample` builds an `sds.SdsSample`
   (header fields, loop carried through, `sds.build_file`/`parse_file`
-  round-trip tested). Samples 0..31 only; sample >=32 and undecodable fields
-  raise `SampleConvertError`. `sample-import` uses it when no captured SDS
+  round-trip tested). Every sample number converts; the base is a 256-word
+  address and undecodable fields raise `SampleConvertError`. `sample-import` uses it when no captured SDS
   directory is supplied; `sample-bank-send` still consumes existing files.
 - Inventory/manifest: `tg500.sampleplan` provides `Manifest` (schema v1,
   JSON), `inventory` (SDS headers + `0040SA`, tolerant), `manifest_from_image`,
@@ -228,8 +230,8 @@ banks.
    - `SY85WVAL` decoding remains for sets that only ship the disk image (the
      Ambient/Techno sets also provide the same samples as SDS).
    - done (library): `SY85WVALL` PCM extraction and `to_sds_sample` SDS
-     conversion now exist for samples 0..31; the rate is explicit and 32+ is
-     refused.
+     conversion now exist for every sample number; the base is a 256-word
+     address and the rate/pitch policy is in the library plan.
 1. **SDS core** (`tg500/sds.py`)
    - done: dump request, header, data packets, ACK/NAK/WAIT/CANCEL, XOR
      checksum, 7-bit packing, 16-bit word coding.
@@ -356,9 +358,10 @@ The waveform table entries are *runtime* addresses. The sample directory's
 runtime address is `0xA904`, so the file offset is `value - 0xA904`; the next
 non-zero entry (or the end of the directory) gives the number of samples in
 that waveform. The sample record's byte 2 is the plain MIDI **original key**.
-The base/loop/end fields use the SY85 `HML`/`MLH` 24-bit order; samples 32 and
-later put a different address layout in those fields, but their original key
-and waveform grouping are still valid.
+The base/loop/end fields use the SY85 `HML`/`MLH` 24-bit order. The base is a
+16-bit word address with an implied zero low byte (256-word blocks); samples
+32 and later only looked different because the old decode read `raw[8]` as the
+base's low byte.
 
 The key ranges are implicit in the sample order, exactly as the allocation
 chart shows:

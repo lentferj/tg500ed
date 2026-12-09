@@ -54,6 +54,7 @@ __all__ = [
     "LOWEST_KEY",
     "PCM_OFFSET",
     "PITCH_NEUTRAL",
+    "PITCH_NEUTRAL_CODE",
     "SAMPLE_FLAG_OFFSET",
     "SAMPLE_RECORD_LENGTH",
     "SAMPLE_TABLE_OFFSET",
@@ -75,7 +76,9 @@ __all__ = [
     "parse",
     "parse_keymap_payload",
     "pcm_words",
+    "pitch_bytes",
     "resolve_period_ns",
+    "sample_region_start",
 ]
 
 #: The signature is normally ``SY85WVALL``; the short form is accepted for
@@ -129,6 +132,22 @@ KEY_CODE_STEP = 256 / 3
 #: The panel displays ``Pitch = 8202 - wire_code``; ``0x200A`` is Pitch 0.
 #: The old stub ``00 14 00 28`` is ``0x1428`` and displays +3042.
 PITCH_NEUTRAL = bytes((0x00, 0x20, 0x00, 0x0A))
+#: The same neutral pitch as a 16-bit code, the form the sample record uses.
+PITCH_NEUTRAL_CODE = 0x200A
+
+
+def pitch_bytes(code: int) -> bytes:
+    """Encode a 16-bit pitch code as the keymap's four 7-bit bytes.
+
+    ``PITCH_NEUTRAL_CODE`` (``0x200A``) becomes :data:`PITCH_NEUTRAL`.  The
+    sample record stores the code as two bytes; the ``0040SA`` keymap stores
+    the same value with each byte's high bit in its own 7-bit field.
+    """
+    if not 0 <= code <= 0xFFFF:
+        raise ValueError(f"pitch code {code} is outside 16 bits")
+    return _code_bytes(code)
+
+
 #: Forward loop, normal direction.
 LOOP_FORWARD = 0x02
 #: Default wire attenuation for a sample's keymap payload.
@@ -180,11 +199,9 @@ class Sample:
     def timing_valid(self) -> bool:
         """Whether the decoded loop/end fields look like real sample data.
 
-        Samples 32 and later use a different address layout in the same
-        directory; their original key and waveform grouping are still valid,
-        but the loop fields are not meaningful here.  This only checks that
-        the decoded fields are in range: a non-negative base, 1..0x80000
-        frames, and 0 <= loop_start <= loop_end <= frames.
+        The layout is the same for every sample; this only checks that the
+        decoded fields are in range: a non-negative base, 1..0x80000 frames,
+        and 0 <= loop_start <= loop_end <= frames.
         """
         return (
             self.base >= 0
@@ -194,13 +211,45 @@ class Sample:
 
     @property
     def rate_identity(self) -> int:
-        """The record's 16-bit rate/sample identity (record bytes 1-2)."""
+        """The record's bytes 1-2, kept for provenance only.
+
+        This is **not** a rate: byte 2 is the original key and byte 1 is a
+        sample-kind marker.  Use :attr:`pitch_code` for playback pitch.
+        """
         if len(self.raw) < _RATE_IDENTITY_OFFSET + 2:
             raise WvallError(
                 f"sample {self.index:02d} record is too short for its "
                 f"rate identity ({len(self.raw)} bytes)"
             )
         return int.from_bytes(self.raw[1:3], "big")
+
+    @property
+    def pitch_code(self) -> int:
+        """The record's 16-bit playback pitch (record bytes 4-5)."""
+        if len(self.raw) < 6:
+            raise WvallError(
+                f"sample {self.index:02d} record is too short for its pitch"
+            )
+        return int.from_bytes(self.raw[4:6], "big")
+
+    @property
+    def pitch_offset(self) -> int:
+        """The rate/pitch shift from the 44.1 kHz base, in pitch units.
+
+        A 44.1 kHz record has offset 0; a 22.05 kHz record has 994.  The
+        record's own code is ``key_code(original_key) + 125 + offset``, so
+        subtracting the key code and the fixed 125 recovers the shift.
+        """
+        return self.pitch_code - key_code(self.original_key) - 125
+
+    @property
+    def keymap_pitch_code(self) -> int:
+        """The 16-bit pitch to write into the ``0040SA`` keymap.
+
+        The keymap's ``0x200A`` is neutral and its original-key field already
+        supplies the key code, so the shift is applied downwards from neutral.
+        """
+        return (PITCH_NEUTRAL_CODE - self.pitch_offset) & 0xFFFF
 
 
 @dataclass(frozen=True)
@@ -346,19 +395,31 @@ def parse_keymap_payload(payload: bytes) -> Keymap:
     )
 
 
+def sample_region_start(image: WaveImage) -> int:
+    """The lowest sample base in ``image``.
+
+    Normal and 1 MB non-volatile images start at 0.  The volatile/SIMM
+    variants keep absolute wave-memory addresses (around ``0x7C0000``), so
+    their PCM stream begins at the lowest base rather than at word zero.
+    """
+    bases = [sample.base for waveform in image.waveforms for sample in waveform.samples]
+    return min(bases) if bases else 0
+
+
 def resolve_period_ns(sample: Sample, period_ns: int | None = None) -> int:
     """Return an explicit SDS sample period for ``sample``.
 
-    The mapping from the record's rate identity to a sample period is
-    unknown, so this helper never guesses a rate: the caller must pass
-    ``period_ns`` explicitly.  The accepted value is the SDS 3x7-bit period
-    field, ``1..0x1FFFFF`` nanoseconds.
+    The record does not store a rate as such; its pitch offset is relative to
+    the 44.1 kHz base.  This helper therefore never guesses a rate: the
+    caller passes ``period_ns`` explicitly (the library's base+pitch policy
+    computes one).  The accepted value is the SDS 3x7-bit period field,
+    ``1..0x1FFFFF`` nanoseconds.
     """
     if period_ns is None:
         raise WvallError(
-            f"sample {sample.index:02d} rate identity "
-            f"{sample.rate_identity:#06x} has no confirmed period mapping; "
-            f"pass period_ns explicitly"
+            f"sample {sample.index:02d} pitch offset "
+            f"{sample.pitch_offset} has no invented period; pass period_ns "
+            f"explicitly"
         )
     if not 0 < period_ns <= 0x1FFFFF:
         raise WvallError(
@@ -416,9 +477,11 @@ def _key_ranges(samples: list[tuple[int, int, bytes]]) -> list[tuple[int, int]]:
 def _parse_sample(index: int, raw: bytes, low: int, high: int) -> Sample:
     if len(raw) < SAMPLE_RECORD_LENGTH:
         raise WvallError(f"sample {index:02d} record is truncated")
-    # The 1 MB wave images use a three-byte frame base at 6..8; the 512 KB
-    # layout stores zero in raw[6], so the same decode works for both.
-    base = int.from_bytes(raw[6:9], "big")
+    # The base is a 16-bit word address with an implied zero low byte: wave
+    # memory allocates in 256-word (512-byte) blocks.  raw[8] is the high byte
+    # of the loop-start field, not the base's low byte; reading it as part of
+    # the base shortened every sample from 32 upward by one word per 0x100.
+    base = int.from_bytes(raw[6:8], "big") << 8
     loop_start = _hml(raw[8:11]) - base + 1
     loop_end = _mlh(raw[11:14]) - base
     frames = _hml(raw[14:17]) - base + 1
@@ -618,13 +681,20 @@ def combine_disks(primary: bytes, secondary: bytes) -> tuple[bytes, WaveImage]:
 
 
 def pcm_words(
-    data: bytes, sample: Sample, *, offset: int | None = None
+    data: bytes,
+    sample: Sample,
+    *,
+    offset: int | None = None,
+    region_start: int = 0,
 ) -> tuple[int, ...]:
     """Decode one sample's PCM as signed 16-bit big-endian words.
 
     The PCM area begins ``PCM_OFFSET`` bytes after the ``SY85WVALL``
     signature and is mono 16-bit signed big-endian.  Sample ``base`` is in
-    frames, so its first word is at ``offset + PCM_OFFSET + 2 * base``.
+    frames, so its first word is at
+    ``offset + PCM_OFFSET + 2 * (base - region_start)``.  ``region_start`` is
+    the image's lowest base (see :func:`sample_region_start`); it is 0 for
+    normal and non-volatile images and ``0x7C0000`` for the SIMM variants.
     An empty sample (``frames == 0``) decodes to ``()``.
     """
     if offset is None:
@@ -636,6 +706,12 @@ def pcm_words(
             f"sample {sample.index:02d} has negative base {sample.base} "
             f"({sample.frames} frames)"
         )
+    relative = sample.base - region_start
+    if relative < 0:
+        raise WvallError(
+            f"sample {sample.index:02d} base {sample.base} is below the "
+            f"image's first base {region_start}"
+        )
     if sample.frames < 0:
         raise WvallError(
             f"sample {sample.index:02d} has negative frame count "
@@ -643,7 +719,7 @@ def pcm_words(
         )
     if sample.frames == 0:
         return ()
-    start = offset + PCM_OFFSET + 2 * sample.base
+    start = offset + PCM_OFFSET + 2 * relative
     end = start + 2 * sample.frames
     if start < 0 or end > len(data):
         raise WvallError(

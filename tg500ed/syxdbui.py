@@ -322,5 +322,5 @@ def build_library_screen(
         ),
         asset_store=asset_store,
         owns_asset_store=owns_asset_store,
-        asset_period_ns=getattr(app, "_import_sample_period_ns", None),
+        asset_period_ns=None,
     )

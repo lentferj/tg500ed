@@ -18,6 +18,13 @@ the TG500 can report its waveform table.
 | TUI progress, panel prompt, `A` modal | `tg500ed/app.py`, `tg500ed/syxdbui.py` |
 | CLI capture/stats/sets/backup, `db-import` capture | `tg500ed/cli.py` |
 
+The WVALL base is a 16-bit word address with an implied zero low byte
+(256-word blocks).  The earlier 24-bit decode read `raw[8]` as the base's low
+byte and shortened every sample from slot 32 upward by one word per `0x100`;
+after the fix, the Ambient/Techno corpus matches its 48 SDS files exactly,
+including slots 32–47.  The volatile/SIMM variants keep absolute addresses
+and are read relative to the image's lowest base.
+
 Device reuse is decided by a **full PCM hash of every occupied slot**
 (`wavedevice.target_sample_digests`), not by the manifest alone. Keymaps are
 rewritten from the stored set on every send. Waveform bases are dense and
@@ -27,48 +34,56 @@ non-contiguous reused/new blocks.
 
 Library import captures assets when the source has a `.G01`/`.G02` image, a
 sibling `Samples/` directory, or an embedded `SY85WVALL` tag. Embedded PCM
-still needs `--period-ns` (CLI) or a sibling SDS set; the library import path
-has no rate prompt yet, so that case is a documented gap rather than a silent
-guess.
+uses SDS headers when present, otherwise the 22.05 kHz wave-memory base plus
+the record's own pitch code; `--period-ns` overrides that base. The library
+import path needs no rate prompt.
 
 ## 1. Determining the source sample rate locally
 
-There are two source cases.
+### The record has no rate field
 
-### SDS files (`sampleNN.syx`)
+The 30-byte sample record's “rate identity” at bytes 1–2 is a misnomer:
 
-The SDS header carries `period_ns` directly. This is authoritative and already
-used by `sds.parse_file`; no prompt is needed.
+- **byte 2 is the original key**, so `0x5530`, `0x5548` and `0x0054` are just
+  `0x55` plus key 48/72, and `0x00` plus key 84;
+- **bytes 4–5 are the 16-bit pitch code**, the same value the `0040SA` keymap
+  carries (`0x200A` = Pitch 0).
 
-### Embedded `SY85WVALL` PCM
+The only rate evidence is that pitch code. The record's code is
+`key_code(original_key) + 125 + D`; the fixed key code and 125 are format
+bias, so `D` is the rate/pitch shift. Across the Ambient/Techno set (48
+samples with known SDS headers):
 
-The 30-byte sample record has a 16-bit “rate identity” at bytes 1–2, but its
-mapping to an SDS period is **not decoded**. Measurements across the
-Ambient/Techno set (48 samples with known SDS rates) show:
+| Samples | `D` | SDS period | Effective rate |
+|---|---:|---:|---:|
+| 47 samples | 0 | 22675 ns | 44.1 kHz |
+| sample 30 | 994 | 45351 ns | 22.05 kHz |
 
-- 44.1 kHz samples use identities `0x5530`, `0x5548` and `0x0054`;
-- a 22.05 kHz sample also uses `0x0054`.
+So `D` is a downward shift from the **44.1 kHz wave-memory base**: 0 = base,
+994 = one octave down. The keymap's neutral is `0x200A`, so the keymap pitch
+is `0x200A - D`; its original-key field already supplies the key code. The
+ProPiano set (`D = 413`) and the Mega-DX7 set (`D = 569`) then land near
+33.1 kHz and 29.7 kHz, consistent with the model but not independently
+verified.
 
-So the identity is not a rate code on its own, and the current one-prompt-per-
-import model is a heuristic, not a decoded field. It is also too coarse: one
-import can contain samples at different rates.
+### Policy: SDS first, else base + pitch offset
 
-### Recommended rate resolver
+1. If a sibling `Samples/` directory (or `sds_dir`) exists, use each SDS
+   header's `period_ns` and a neutral pitch. This is authoritative.
+2. Otherwise store the embedded PCM at `EMBEDDED_BASE_PERIOD_NS` (22675 ns,
+   44.1 kHz) and write `0x200A - D` into the keymap. The sound is reproduced
+   without decoding a separate rate.
+3. An explicit `--period-ns` overrides the base and uses a neutral pitch, for
+   a caller who knows the source rate.
 
-1. If a sibling `Samples/` directory exists, use each SDS header.
-2. Else if the source asset set was imported before, use the rate stored in its
-   manifest.
-3. Else group planned samples by the only rate hint available (initially the
-   sample record’s rate identity plus the source file) and ask once **per
-   group**, not once per waveform and not once per import. The dialog must list
-   the affected sample numbers.  The current UI still asks one embedded rate
-   per import; the grouped resolver is planned.
-4. Store the chosen period in the sample-set manifest so a later import of the
-   same set is silent.
-5. Keep the explicit `--period-ns` CLI path for scripted imports.
+Each stored sample records `rate_source` (`sds`, `explicit` or
+`embedded-base`) and its keymap `pitch`, so the choice is visible and a later
+correction does not need the source file again. No prompt is needed.
 
-A future decoder for the WVALL rate field can replace step 3 without changing
-the manifest or UI; the resolver is the seam.
+**Validation still owed:** one hardware A/B check that an embedded sample
+played at 44.1 kHz with `0x200A - D` matches the same sample sent at its SDS
+period with a neutral pitch. Until then the base+pitch path is a documented
+inference, not a hardware pass.
 
 ## 2. Marking sample-dependent records
 
@@ -209,8 +224,9 @@ it never claims to have read the table.
 1. **Asset store library** (`tg500/waveassets.py`): schema, content digests,
    `capture_wave_set`, `link_record`, `sets_for_records`, `device_manifest`.
    Tests use the Ambient/Techno and ProPiano fixtures.
-2. **Rate resolver** (`tg500/samplerate.py`): SDS first, stored manifest
-   second, grouped prompt third; CLI `--period-ns` remains.
+2. **Rate policy**: SDS headers first, else the 44.1 kHz base plus the
+   record's pitch offset; `--period-ns` remains the override. Implemented in
+   `capture_source`, not a separate `samplerate.py`.
 3. **Library import integration**: when a `.G01`/WVALL source is imported into
    the library, capture and link its wave set; show `(s)` and asset counts.
 4. **Library send integration**: collect sets, missing-only send, capacity
@@ -226,7 +242,8 @@ it never claims to have read the table.
 - identical wave sets produce one `wave_set` row;
 - a second send with the same device manifest uploads zero samples;
 - a cleared device manifest/inventory uploads the set again;
-- mixed-rate set (Ambient sample 30 at 22.05 kHz) resolves each sample;
+- embedded capture stores the base period and the record's pitch; SDS capture
+  keeps the header period and a neutral pitch;
 - ProPiano Disk1+Disk2 asset capture;
 - sample-RAM overflow is refused before MIDI upload;
 - `(s)` marker appears for bank-3 voices and not for preset/card voices;

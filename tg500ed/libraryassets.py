@@ -386,8 +386,11 @@ def asset_summary(store: waveassets.WaveAssetStore | None, record: Any) -> list[
             remaining = len(stored.samples) - idx
             lines.append(f"... +{remaining} more")
             break
+        pitch = getattr(sample, "pitch", 0x200A)
+        source = getattr(sample, "rate_source", "sds")
         lines.append(
             f"sample {sample.number:03d} {sample.frames} frames "
-            f"{sample.period_ns} ns loop {sample.loop_start}-{sample.loop_end}"
+            f"{sample.period_ns} ns pitch {pitch:#06x} ({source}) "
+            f"loop {sample.loop_start}-{sample.loop_end}"
         )
     return lines

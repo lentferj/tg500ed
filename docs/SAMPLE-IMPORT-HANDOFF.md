@@ -123,9 +123,9 @@ tg500cli sample-import IMAGE --records FILE --to BANK
 - `--plan` is fully offline: it prints source sample → target slot and exits
   without opening the unit.
 - Without `--samples`, embedded PCM is converted using the explicit
-  `--period-ns` (the WVALL rate identity still has no confirmed SDS mapping).
-- With `--samples DIR`, captured `sampleNN.syx` files are used, so samples 32+
-  and files whose rates are already known work.
+  `--period-ns`; the record's pitch offset is relative to the 44.1 kHz base.
+- With `--samples DIR`, captured `sampleNN.syx` files are used; every sample
+  number also converts from the embedded image.
 - The command inventories the unit, plans free slots, renumbers the SDS
   headers, runs the executor and reports every phase.
 - `--volume` defaults to 0 (full volume; wire attenuation 0); 127 is silence.
@@ -195,9 +195,9 @@ Samples 0–49 were untouched.  No Wave Initialize was run.  Details:
 
 ### Product gaps that are not panel work
 
-- **Sample 32+ image conversion is refused.**  Use captured SDS files with
-  `--samples` instead; the WVALL record layout for those samples is not
-  trusted.
+- **SIMM/volatile variants keep absolute bases.** They are read relative to
+  the image's lowest base; a last sample that runs past the shipped Disk2 is
+  refused rather than truncated. The non-volatile variants fit and convert.
 - **No per-sample delete.**  Wave RAM rollback is all-or-nothing: Wave
   Initialize followed by re-send, or append-only cleanup by the operator.
 - **No real sample backup** in the adapter.  The marker is deliberate for this
@@ -227,9 +227,11 @@ what the unit is missing. The design and its gaps are in
 - The device manifest is `wave_device_state.json` beside the sidecar. It is a
   cache for waveform bases, never the authority for sample reuse.
 
-Known gaps: the library import path has no embedded-PCM rate prompt (use
-`--period-ns`), there is no TUI backup action, and `db-send` still writes
-records without samples.
+Embedded PCM is stored at the wave memory's 44.1 kHz base period and the
+record's pitch offset is written into the keymap; a sibling `Samples/`
+directory's SDS headers still win, and `--period-ns` overrides the base. The base+pitch path
+still owes one hardware A/B check. There is no library restore command, and
+`db-send` still writes records without samples.
 
 ## Review checklist
 

@@ -36,7 +36,8 @@ def _record(
     raw[2] = org
     raw[4] = 0x10
     raw[5] = 0x28
-    raw[7:9] = base.to_bytes(2, "big")
+    assert base % 256 == 0
+    raw[6:8] = (base >> 8).to_bytes(2, "big")
     raw[8:11] = _hml(base + loop_start - 1)
     raw[11:14] = _mlh(base + loop_end)
     raw[14:17] = _hml(base + frames - 1)

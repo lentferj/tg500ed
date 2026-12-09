@@ -13,8 +13,8 @@ panel assignment remains manual.
 - **Samples are a separate memory domain.** The record planner never writes
   wave RAM, and a voice bank does not carry its samples.
 - Samples are now **planned and modelled in-library** (`tg500.sampleplan`),
-  and a WVALL sample can be **converted to SDS** for samples 0..31
-  (`tg500.sampleconvert`). Samples 32+ and undecodable fields are refused.
+  and a WVALL sample can be **converted to SDS** for every sample number
+  (`tg500.sampleconvert`). Undecodable fields are refused.
 - Sending a directory of SDS samples and the `0040SA` keymaps is automated in
   the CLI (`sample-bank-send`, `g01-keymap-send`), and `sample-import` runs
   both phases plus verification as one transaction. It is not yet part of the
@@ -22,8 +22,8 @@ panel assignment remains manual.
 - A **whole `.G01` bundle including records and samples** is still **not one
   transaction**: the sample/keymap half is `sample-import`, the record half is
   `import`, and the record importer does not send samples. The embedded PCM
-  can be converted for samples 0..31 with an explicit `--period-ns`; samples
-  32+ must come from captured SDS files.
+  can be converted for every sample number with an explicit `--period-ns`;
+  the base is a 256-word address, not a 24-bit value.
 - The target's waveform table **cannot be read back over MIDI**, so the tool
   cannot verify which waveform number holds which samples.
 - Waveform Enable/From/To is driven by the proven `panel-assign` switch
@@ -43,12 +43,14 @@ panel assignment remains manual.
 
 - `tg500.wvall`: PCM word extraction (`pcm_words`, signed 16-bit big-endian
   mono from `+0x2000`) and `resolve_period_ns`, which requires an explicit
-  `period_ns` because the record's rate identity has no confirmed mapping to
-  a sample period.
+  `period_ns` for the device import. The record's bytes 1-2 are not a rate
+  (byte 2 is the original key); bytes 4-5 are the playback pitch, which the
+  keymap keeps when it stores embedded PCM at the 44.1 kHz base.
 - `tg500.sampleconvert`: `to_sds_sample(...)` builds an `sds.SdsSample` from
-  a WVALL image, a sample number and an explicit `period_ns`. Only samples
-  0..31 are converted (`VERIFIED_SAMPLE_LIMIT = 32`); samples 32 and later,
-  and every undecodable field, are refused with `SampleConvertError`.
+  a WVALL image, a sample number and an explicit `period_ns`. Every sample
+  number uses the same layout; the base is a 256-word address and the PCM is
+  read relative to the image's lowest base. Undecodable fields are refused
+  with `SampleConvertError`.
   `sample-import` uses it when no captured SDS directory is supplied.
 - `tg500.sampleplan`:
   - `Manifest` (schema version 1, JSON round-trip, `panel_assignment`
@@ -140,7 +142,6 @@ What cannot be automated today:
 
 - sending records and samples in one command (`sample-import` covers samples
   and keymaps; `import` covers records);
-- converting embedded PCM for samples 32+ (captured SDS files still work);
 - waveform names (`0040WV` ignored; Enable/From/To has `panel-assign`);
 - verifying the target's waveform table (no readback);
 - tying the three stages into one transaction.
@@ -210,16 +211,16 @@ Status: **Done** — library plus read-only UI.
 
 ### Phase B — WVALL PCM extraction
 
-Status: **Partial** — done for samples 0..31 with an explicit sample rate;
-samples 32+ are refused. No CLI subcommand. The corpus comparison test is
+Status: **Done** for every sample number with an explicit sample rate. No
+CLI subcommand needed for conversion; the corpus comparison test is
 `tests/test_sampleconvert_corpus.py`.
 
 1. Extract each sample's PCM from the WVALL at `+0x2000` using its base and
    frames; decode the rate identity and loop fields.
 2. Convert to SDS (16-bit, rate, loop start/end/type) and compare against the
    known `Samples/*.syx` for the Ambient/Techno set.
-3. Treat samples 32+ whose loop/end layout is uncertain as "verify against a
-   known SDS file or refuse" rather than guessing.
+3. Compare every sample against a known SDS file; the Ambient corpus matches
+   48/48 after the base decode fix.
 
 ### Phase C — sample dependency planner
 
@@ -302,8 +303,9 @@ steps remain open.
   whole set, or restoring everything from a sample backup.
 - **Sample slots are finite (64).** A whole-set plan must check free slots
   and the order; the unit appends.
-- **WVALL samples 32+** have an uncertain loop/end layout; they must be
-  validated against SDS files, not guessed.
+- **WVALL bases are 256-word addresses.** The old 24-bit decode was wrong;
+  the SIMM/volatile variants keep absolute addresses and are read relative
+  to the image's lowest base.
 - **`0040SA` name is ignored** and `0040WV` is ignored; names remain
   panel-only.
 - **Preset/card voices** may need no samples; card banks may be absent.

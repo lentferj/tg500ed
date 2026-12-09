@@ -31,7 +31,8 @@ def _record(
     raw[2] = org
     raw[4] = 0x10
     raw[5] = 0x28
-    raw[7:9] = base.to_bytes(2, "big")
+    assert base % 256 == 0
+    raw[6:8] = (base >> 8).to_bytes(2, "big")
     raw[8:11] = _hml(base + loop_start - 1)
     raw[11:14] = _mlh(base + loop_end)
     raw[14:17] = _hml(base + frames - 1)
@@ -133,14 +134,28 @@ def test_loop_end_beyond_frames_is_carried_through() -> None:
     assert len(result.words) == 8
 
 
-def test_verified_limit_converts_31_and_refuses_32() -> None:
+def test_every_sample_number_converts() -> None:
+    """Samples 32 and 47 use the same layout as 0..31."""
     records = [
         _record(index + 1, base=0x100 * index, loop_start=1, loop_end=3, frames=4)
-        for index in range(33)
+        for index in range(48)
     ]
-    image = _image(records, (0,) * (0x1F00 + 4))
-    result = sampleconvert.to_sds_sample(image, 31, period_ns=45351)
-    assert result.header.number == 31
-    assert result.header.frames == 4
-    with pytest.raises(sampleconvert.SampleConvertError):
-        sampleconvert.to_sds_sample(image, 32, period_ns=45351)
+    image = _image(records, (0,) * (0x100 * 47 + 4))
+    for number in (0, 31, 32, 47):
+        result = sampleconvert.to_sds_sample(image, number, period_ns=45351)
+        assert result.header.number == number
+        assert result.header.frames == 4
+
+
+def test_absolute_bases_are_read_from_the_region_start() -> None:
+    """A SIMM-style image starts its PCM stream at the lowest base."""
+    records = [
+        _record(48, base=0x800, loop_start=1, loop_end=3, frames=4),
+        _record(72, base=0x900, loop_start=1, loop_end=3, frames=4),
+    ]
+    padding = (0,) * 0xFC
+    image = _image(records, (1, 2, 3, 4, *padding, 5, 6, 7, 8))
+    first = sampleconvert.to_sds_sample(image, 0, period_ns=22675)
+    second = sampleconvert.to_sds_sample(image, 1, period_ns=22675)
+    assert first.words == (1, 2, 3, 4)
+    assert second.words == (5, 6, 7, 8)

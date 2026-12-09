@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -31,21 +32,23 @@ def _mlh(value: int) -> bytes:
     return bytes(((value >> 8) & 0xFF, value & 0xFF, (value >> 16) & 0x7F))
 
 
-def _record(
+def _record(  # noqa: PLR0913
     org: int,
     *,
     base: int,
     loop_start: int,
     loop_end: int,
     frames: int,
+    pitch_offset: int = 0,
 ) -> bytes:
     raw = bytearray(wvall.SAMPLE_RECORD_LENGTH)
     raw[0] = 0x17
     raw[1] = 0x55
     raw[2] = org
-    raw[4] = 0x10
-    raw[5] = 0x28
-    raw[7:9] = base.to_bytes(2, "big")
+    pitch = wvall.key_code(org) + 125 + pitch_offset
+    raw[4:6] = pitch.to_bytes(2, "big")
+    assert base % 256 == 0
+    raw[6:8] = (base >> 8).to_bytes(2, "big")
     raw[8:11] = _hml(base + loop_start - 1)
     raw[11:14] = _mlh(base + loop_end)
     raw[14:17] = _hml(base + frames - 1)
@@ -57,6 +60,7 @@ def _image(
     *,
     name: bytes = b"Test 1  ",
     words: tuple[int, ...] = _WORDS,
+    pitch_offset: int = 0,
 ) -> bytes:
     """A small SY85WVALL image with one waveform holding two samples."""
     data = bytearray(wvall.PCM_OFFSET)
@@ -68,8 +72,22 @@ def _image(
         2, "big"
     )
     records = (
-        _record(48, base=0x000, loop_start=1, loop_end=3, frames=4),
-        _record(72, base=0x100, loop_start=5, loop_end=7, frames=4),
+        _record(
+            48,
+            base=0x000,
+            loop_start=1,
+            loop_end=3,
+            frames=4,
+            pitch_offset=pitch_offset,
+        ),
+        _record(
+            72,
+            base=0x100,
+            loop_start=5,
+            loop_end=7,
+            frames=4,
+            pitch_offset=pitch_offset,
+        ),
     )
     for index, record in enumerate(records):
         start = wvall.SAMPLE_TABLE_OFFSET + index * wvall.SAMPLE_RECORD_LENGTH
@@ -116,7 +134,6 @@ def _disk1_image() -> bytes:
     )
     record = _record(48, base=0x100, loop_start=1, loop_end=3, frames=4)
     data[wvall.SAMPLE_TABLE_OFFSET : wvall.SAMPLE_TABLE_OFFSET + 30] = record
-    data += bytes(2 * 0x100)
     data += b"".join(word.to_bytes(2, "big", signed=True) for word in (11, 12))
     return bytes(data)
 
@@ -303,6 +320,8 @@ def test_capture_prefers_sibling_sds_samples(tmp_path: Path) -> None:
         assert first is not None and second is not None
         assert first.period_ns == 45351
         assert second.period_ns == 45351
+        assert first.rate_source == "sds"
+        assert first.pitch == wvall.PITCH_NEUTRAL_CODE
         expected = sds.parse_file((tmp_path / "Samples" / "sample00.syx").read_bytes())
         assert first.pcm == b"".join(
             word.to_bytes(2, "big", signed=True) for word in expected.words
@@ -320,9 +339,11 @@ def test_capture_explicit_sds_dir(tmp_path: Path) -> None:
         stored_sample = captured.sample(0)
         assert stored_sample is not None
         assert stored_sample.period_ns == 22675
+        assert stored_sample.rate_source == "sds"
+        assert stored_sample.pitch == wvall.PITCH_NEUTRAL_CODE
 
 
-def test_capture_returns_none_without_required_input(tmp_path: Path) -> None:
+def test_capture_refuses_unreadable_sources(tmp_path: Path) -> None:
     with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:
         assert store.capture_source(tmp_path / "missing.G01") is None
         assert store.capture_source(tmp_path) is None
@@ -333,18 +354,57 @@ def test_capture_returns_none_without_required_input(tmp_path: Path) -> None:
         )
         assert store.capture_source(no_image, period_ns=22675) is None
 
-        source = _source(tmp_path / "set.G01")
-        assert store.capture_source(source) is None
-        assert store.stats()["sets"] == 0
-
-        captured = store.capture_source(source, period_ns=22675)
-        assert captured is not None
-        assert store.stats()["sets"] == 1
-
         wave_only = tmp_path / "wave-only.syx"
         wave_only.write_bytes(_image())
         assert store.capture_source(wave_only, period_ns=22675) is None
+        assert store.stats()["sets"] == 0
+
+
+def test_capture_embedded_uses_base_rate_and_pitch(tmp_path: Path) -> None:
+    """No SDS files: store at 44.1 kHz and apply the record's pitch offset."""
+    source = _source(tmp_path / "set.G01")
+    with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:
+        captured = store.capture_source(source)
+        assert captured is not None
         assert store.stats()["sets"] == 1
+        stored = captured.sample(0)
+        assert stored is not None
+        assert stored.period_ns == waveassets.EMBEDDED_BASE_PERIOD_NS
+        assert stored.rate_source == "embedded-base"
+        assert stored.pitch == wvall.PITCH_NEUTRAL_CODE
+        assert stored.to_sds().header.period_ns == (waveassets.EMBEDDED_BASE_PERIOD_NS)
+        keymap = wvall.parse_keymap_payload(captured.keymaps[0].payload)
+        assert keymap.pitch == wvall.PITCH_NEUTRAL
+
+
+def test_capture_embedded_halves_the_rate_with_a_pitch_shift(
+    tmp_path: Path,
+) -> None:
+    """A 22.05 kHz record becomes neutral minus one octave of pitch."""
+    source = _source(tmp_path / "slow.G01", image=_image(pitch_offset=994))
+    with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:
+        captured = store.capture_source(source)
+        assert captured is not None
+        stored = captured.sample(0)
+        assert stored is not None
+        assert stored.period_ns == waveassets.EMBEDDED_BASE_PERIOD_NS
+        assert stored.pitch == wvall.PITCH_NEUTRAL_CODE - 994
+        keymap = wvall.parse_keymap_payload(captured.keymaps[0].payload)
+        assert keymap.pitch == wvall.pitch_bytes(wvall.PITCH_NEUTRAL_CODE - 994)
+
+
+def test_capture_explicit_period_overrides_the_base(tmp_path: Path) -> None:
+    source = _source(tmp_path / "set.G01")
+    with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:
+        captured = store.capture_source(source, period_ns=22675)
+        assert captured is not None
+        stored = captured.sample(0)
+        assert stored is not None
+        assert stored.period_ns == 22675
+        assert stored.rate_source == "explicit"
+        assert stored.pitch == wvall.PITCH_NEUTRAL_CODE
+        keymap = wvall.parse_keymap_payload(captured.keymaps[0].payload)
+        assert keymap.pitch == wvall.PITCH_NEUTRAL
 
 
 def test_digests_are_content_addressed() -> None:
@@ -378,3 +438,29 @@ def test_digests_are_content_addressed() -> None:
     assert waveassets.sample_digest(sample) != waveassets.sample_digest(changed)
     assert waveassets.keymap_digest(b"abc") == waveassets.keymap_digest(b"abc")
     assert waveassets.keymap_digest(b"abc") != waveassets.keymap_digest(b"abd")
+
+
+def test_schema_v1_is_migrated_with_pitch_columns(tmp_path: Path) -> None:
+    """A version-1 sidecar opens and gains the pitch provenance columns."""
+    path = tmp_path / "v1.sqlite"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        "CREATE TABLE wave_set_sample ("
+        "set_id INTEGER NOT NULL, position INTEGER NOT NULL, "
+        "source_number INTEGER NOT NULL, sample_digest TEXT NOT NULL, "
+        "keymap_digest TEXT, PRIMARY KEY (set_id, source_number));"
+        "PRAGMA user_version = 1;"
+    )
+    connection.commit()
+    connection.close()
+
+    with waveassets.WaveAssetStore(path):
+        pass
+    connection = sqlite3.connect(path)
+    columns = {
+        str(row[1]) for row in connection.execute("PRAGMA table_info(wave_set_sample)")
+    }
+    version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+    connection.close()
+    assert {"pitch", "rate_source"} <= columns
+    assert version == waveassets.SCHEMA_VERSION
