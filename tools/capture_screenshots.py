@@ -140,7 +140,7 @@ async def shot_help(app: Tg500edApp, pilot: Any) -> None:
 
 MARKERS: dict[str, list[str]] = {
     "browser": ["Demo"],
-    "help": ["Demo"],
+    "help": ["tg500ed keys"],
 }
 
 SHOT_FUNCTIONS: dict[str, Callable[[Tg500edApp, Any], Awaitable[None]]] = {

@@ -17,7 +17,13 @@ follows the family's conventions.
 - `tg500cli` — the command line: port probe, status, backup/restore, import/
   export/send/store, init, sysex library (`db-*`), SY85 `.G01` inspection,
   conversion and direct import (`g01-info`, `g01-convert`, `import
-  --source-bank`), render/spec/JSON.
+  --source-bank`), sample import/export/send (`sample-import`, `sample-send`,
+  `sample-backup`, `sample-info`), wave-asset capture (`library-assets`),
+  panel assignment (`panel-assign`), render/spec/JSON.
+- Sample workflow: capture SY85 WVALL images (with optional SDS headers),
+  store per-sample keymaps, send missing samples and keymaps to wave RAM,
+  remap voices, update the device waveform manifest, drive the proven panel
+  assignment sequence (`panel-assign`).
 - Safety: full backup before any write, an armed `SessionGate`, write plus
   read-back, bulk-protect restore in `finally`. ROM/preset banks and the
   SY85 are never written.
@@ -58,8 +64,6 @@ SY85.
 
 ## Not in v1
 
-- Sample dump and wave editing.
-- Sample import and export.
 - Sequencer editing.
 
 They are recorded in [TODO.md](TODO.md).
@@ -87,10 +91,61 @@ tg500cli ports        # list the MIDI ports
 tg500cli --help       # the command line
 ```
 
+## Key workflows
+
+### Sample import & wave RAM
+
+```sh
+# Import a SY85 .G01 with embedded WVALL + optional SDS headers
+tg500cli sample-import --allow-write --yes file.G01
+
+# Import records + samples together (library-aware)
+tg500cli sample-import --allow-write --yes --records file.G01
+
+# Send a directory of SDS .syx samples in slot order
+tg500cli sample-bank-send --allow-write --yes samples/
+
+# Inspect wave RAM inventory
+tg500cli sample-info
+```
+
+### Library asset capture & send
+
+```sh
+# Capture a .G01's wave assets and link library rows
+tg500cli library-assets capture --db library.db file.G01
+
+# List captured wave sets
+tg500cli library-assets sets --db library.db
+
+# Send library records with linked wave assets (TUI: L → i)
+tg500cli db-send --allow-write --yes --db library.db 1 2 3
+```
+
+### Panel assignment
+
+```sh
+# Drive the proven Wave Edit Enable/From/To sequence
+tg500cli panel-assign --allow-write --yes
+```
+
+### Library management
+
+```sh
+# Import records into the library
+tg500cli db-import file.syx --db library.db
+
+# Send library records to the unit
+tg500cli db-send --allow-write --yes --db library.db 1 2 3
+
+# Backup the library + sidecars
+tg500cli library-assets backup --db library.db backup/
+```
+
 ## Screenshots
 
-Captured from the demo browser; the file names are invented and the content is
-demo data, never a real instrument.
+Screenshots are generated from the demo browser; the file names are invented
+and the content is demo data, never a real instrument.
 
 - `docs/screenshots/browser.png` — the two-pane browser in demo mode.
 - `docs/screenshots/help.png` — the help and key-map screen in demo mode.
