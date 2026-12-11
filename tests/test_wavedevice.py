@@ -1076,3 +1076,402 @@ def test_plan_wave_send_keeps_per_set_remaps(temp_state_path):
     assert plan.remaps_by_set[set_a.set_digest] == {0: 0}
     assert plan.remaps_by_set[set_b.set_digest] == {0: 1}
     assert plan.remap_for_set(set_a.set_digest) != plan.remap_for_set(set_b.set_digest)
+
+
+def test_plan_wave_send_shared_pcm_same_wave_number_keeps_both_set_pairs(
+    temp_state_path,
+):
+    """Two sets sharing identical PCM/keymap and wave 0 keep both (set, wave) pairs."""
+    pcm = b"S" * 200
+    keymap_payload = b"K" * 24
+    sample_a = FakeStoredSample(digest="samea" + "0" * 59, number=0, pcm=pcm)
+    sample_b = FakeStoredSample(digest="sameb" + "0" * 59, number=0, pcm=pcm)
+    wave = FakeStoredWaveform(
+        number=0, name="W0", samples=(0,), from_sample=0, to_sample=0
+    )
+    set_a = FakeStoredWaveSet(
+        id=30,
+        set_digest="seta" + "0" * 60,
+        source_path="/fake/a.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(sample_a,),
+        keymaps={0: FakeStoredKeymap(digest="ka" + "0" * 62, payload=keymap_payload)},
+        waveforms=(wave,),
+    )
+    set_b = FakeStoredWaveSet(
+        id=31,
+        set_digest="setb" + "0" * 60,
+        source_path="/fake/b.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(sample_b,),
+        keymaps={0: FakeStoredKeymap(digest="kb" + "0" * 62, payload=keymap_payload)},
+        waveforms=(wave,),
+    )
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+
+    plan = wavedevice.plan_wave_send(
+        [set_a, set_b], occupied=set(), state=state, present={}
+    )
+
+    assert len(plan.samples) == 1
+    entry = plan.samples[0]
+    assert entry.source_wave_sets == (
+        (set_a.set_digest, 0),
+        (set_b.set_digest, 0),
+    )
+    assert entry.source_waves == (0,)
+    assert plan.remaps_by_set[set_a.set_digest] == {0: 0}
+    assert plan.remaps_by_set[set_b.set_digest] == {0: 1}
+
+
+# ---------------------------------------------------------------------------
+# Tests for present_keymaps compatibility (bug fix)
+# ---------------------------------------------------------------------------
+
+
+def _make_keymap(payload: bytes):
+    """Helper to parse a keymap payload using wvall."""
+    from tg500 import wvall
+
+    return wvall.parse_keymap_payload(payload)
+
+
+@pytest.fixture
+def keymap_24_a() -> FakeStoredKeymap:
+    """Keymap with 24-byte payload 'K' * 24."""
+    return FakeStoredKeymap(digest="kaaa" + "0" * 60, payload=b"K" * 24)
+
+
+@pytest.fixture
+def keymap_24_b() -> FakeStoredKeymap:
+    """Keymap with 24-byte payload 'M' * 24."""
+    return FakeStoredKeymap(digest="kbbb" + "0" * 60, payload=b"M" * 24)
+
+
+@pytest.fixture
+def set_with_keymap_a(sample_a, keymap_24_a, waveform_0) -> FakeStoredWaveSet:
+    """Set with sample_a and keymap_24_a."""
+    return FakeStoredWaveSet(
+        id=1,
+        set_digest="seta" + "0" * 60,
+        source_path="/fake/seta.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(sample_a,),
+        keymaps={0: keymap_24_a},
+        waveforms=(waveform_0,),
+    )
+
+
+@pytest.fixture
+def set_with_keymap_b(sample_a, keymap_24_b, waveform_0) -> FakeStoredWaveSet:
+    """Set with sample_a (same PCM) but keymap_24_b."""
+    return FakeStoredWaveSet(
+        id=2,
+        set_digest="setb" + "0" * 60,
+        source_path="/fake/setb.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(sample_a,),  # same PCM as sample_a
+        keymaps={0: keymap_24_b},
+        waveforms=(waveform_0,),
+    )
+
+
+@pytest.fixture
+def set_without_keymap(sample_a, waveform_0) -> FakeStoredWaveSet:
+    """Set with sample_a but no keymap."""
+    return FakeStoredWaveSet(
+        id=3,
+        set_digest="setc" + "0" * 60,
+        source_path="/fake/setc.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(sample_a,),
+        keymaps={},
+        waveforms=(waveform_0,),
+    )
+
+
+def test_plan_wave_send_reuses_present_slot_when_keymaps_match(
+    set_with_keymap_a, keymap_24_a, temp_state_path
+):
+    """Matching present keymap allows slot reuse."""
+    from tg500 import wvall
+
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+    occupied = {0}
+    sample_a = set_with_keymap_a.samples[0]
+    digest = wavedevice._sample_digest(sample_a)
+    # Present slot 5 has the same keymap as required
+    present = {digest: 5}
+    present_keymaps = {digest: wvall.parse_keymap_payload(keymap_24_a.payload)}
+
+    plan = wavedevice.plan_wave_send(
+        [set_with_keymap_a],
+        occupied=occupied,
+        state=state,
+        present=present,
+        present_keymaps=present_keymaps,
+    )
+
+    # Should reuse slot 5
+    assert len(plan.samples) == 1
+    assert plan.samples[0].target_slot == 5
+
+
+def test_plan_wave_send_allocates_fresh_slot_when_keymaps_mismatch(
+    set_with_keymap_a, keymap_24_b, temp_state_path
+):
+    """Mismatched present keymap forces fresh slot allocation."""
+    from tg500 import wvall
+
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+    occupied = {0}
+    sample_a = set_with_keymap_a.samples[0]
+    digest = wavedevice._sample_digest(sample_a)
+    # Present slot 5 has a DIFFERENT keymap (K48 vs K72 scenario)
+    different_keymap = wvall.parse_keymap_payload(keymap_24_b.payload)
+    present = {digest: 5}
+    present_keymaps = {digest: different_keymap}
+
+    plan = wavedevice.plan_wave_send(
+        [set_with_keymap_a],
+        occupied=occupied,
+        state=state,
+        present=present,
+        present_keymaps=present_keymaps,
+    )
+
+    # Should NOT reuse slot 5, should allocate fresh slot
+    assert len(plan.samples) == 1
+    assert plan.samples[0].target_slot != 5
+    assert plan.samples[0].target_slot not in occupied
+
+
+def test_plan_wave_send_reuses_when_both_keymaps_none(
+    set_without_keymap, temp_state_path
+):
+    """Present None keymap and required None keymap -> reuses."""
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+    occupied = {0}
+    sample_a = set_without_keymap.samples[0]
+    digest = wavedevice._sample_digest(sample_a)
+    present = {digest: 5}
+    present_keymaps = {digest: None}  # explicitly None
+
+    plan = wavedevice.plan_wave_send(
+        [set_without_keymap],
+        occupied=occupied,
+        state=state,
+        present=present,
+        present_keymaps=present_keymaps,
+    )
+
+    # Should reuse slot 5
+    assert len(plan.samples) == 1
+    assert plan.samples[0].target_slot == 5
+
+
+def test_plan_wave_send_fresh_slot_when_required_keymap_present_none(
+    set_with_keymap_a, temp_state_path
+):
+    """Required keymap but present keymap is None -> fresh slot."""
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+    occupied = {0}
+    sample_a = set_with_keymap_a.samples[0]
+    digest = wavedevice._sample_digest(sample_a)
+    present = {digest: 5}
+    present_keymaps = {digest: None}  # present slot has no keymap
+
+    plan = wavedevice.plan_wave_send(
+        [set_with_keymap_a],
+        occupied=occupied,
+        state=state,
+        present=present,
+        present_keymaps=present_keymaps,
+    )
+
+    # Should NOT reuse slot 5
+    assert len(plan.samples) == 1
+    assert plan.samples[0].target_slot != 5
+    assert plan.samples[0].target_slot not in occupied
+
+
+def test_plan_wave_send_malformed_keymap_payload_raises(temp_state_path):
+    """Malformed keymap payload raises WaveDeviceError."""
+    from tg500 import wvall
+
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+    occupied = {0}
+    # Create a sample with invalid keymap payload (too short)
+    sample_bad = FakeStoredSample(digest="bad" + "0" * 61, number=0, pcm=b"X" * 200)
+    set_bad = FakeStoredWaveSet(
+        id=1,
+        set_digest="badset" + "0" * 58,
+        source_path="/fake/bad.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(sample_bad,),
+        keymaps={0: FakeStoredKeymap(digest="kbad" + "0" * 60, payload=b"short")},
+        waveforms=(
+            FakeStoredWaveform(
+                number=0, name="Wave0", samples=(0,), from_sample=0, to_sample=0
+            ),
+        ),
+    )
+    digest = wavedevice._sample_digest(sample_bad)
+    present = {digest: 5}
+    present_keymaps = {digest: wvall.parse_keymap_payload(b"K" * 24)}
+
+    with pytest.raises(wavedevice.WaveDeviceError, match="malformed keymap payload"):
+        wavedevice.plan_wave_send(
+            [set_bad],
+            occupied=occupied,
+            state=state,
+            present=present,
+            present_keymaps=present_keymaps,
+        )
+
+
+def test_plan_wave_send_without_present_keymaps_keeps_old_behavior(
+    set_with_keymap_a, temp_state_path
+):
+    """When present_keymaps is None, old behavior is preserved (reuses slot)."""
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+    occupied = {0}
+    sample_a = set_with_keymap_a.samples[0]
+    digest = wavedevice._sample_digest(sample_a)
+    present = {digest: 5}
+    # present_keymaps not provided (None)
+
+    plan = wavedevice.plan_wave_send(
+        [set_with_keymap_a], occupied=occupied, state=state, present=present
+    )
+
+    # Old behavior: reuses slot based only on PCM digest
+    assert len(plan.samples) == 1
+    assert plan.samples[0].target_slot == 5
+
+
+def test_planned_wave_sample_reused_true_for_present_slot(
+    set_with_keymap_a, keymap_24_a, temp_state_path
+):
+    """A reused present sample is marked reused=True."""
+    from tg500 import wvall
+
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+    occupied = {0}
+    sample_a = set_with_keymap_a.samples[0]
+    digest = wavedevice._sample_digest(sample_a)
+    # Present slot 5 has the same keymap as required
+    present = {digest: 5}
+    present_keymaps = {digest: wvall.parse_keymap_payload(keymap_24_a.payload)}
+
+    plan = wavedevice.plan_wave_send(
+        [set_with_keymap_a],
+        occupied=occupied,
+        state=state,
+        present=present,
+        present_keymaps=present_keymaps,
+    )
+
+    # Should reuse slot 5 and mark it reused=True
+    assert len(plan.samples) == 1
+    assert plan.samples[0].target_slot == 5
+    assert plan.samples[0].reused is True
+
+
+def test_planned_wave_sample_reused_false_for_fresh_allocation(
+    set_with_keymap_a, temp_state_path
+):
+    """A fresh allocation is marked reused=False."""
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+    occupied = {0}
+    present = {}
+    present_keymaps = {}
+
+    plan = wavedevice.plan_wave_send(
+        [set_with_keymap_a],
+        occupied=occupied,
+        state=state,
+        present=present,
+        present_keymaps=present_keymaps,
+    )
+
+    # Should allocate fresh slot and mark it reused=False
+    assert len(plan.samples) == 1
+    assert plan.samples[0].target_slot not in occupied
+    assert plan.samples[0].reused is False
+
+
+def test_planned_wave_sample_reused_false_when_keymap_mismatch(
+    set_with_keymap_a, keymap_24_b, temp_state_path
+):
+    """Mismatched present keymap forces fresh slot (reused=False)."""
+    from tg500 import wvall
+
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+    occupied = {0}
+    sample_a = set_with_keymap_a.samples[0]
+    digest = wavedevice._sample_digest(sample_a)
+    # Present slot 5 has a DIFFERENT keymap
+    different_keymap = wvall.parse_keymap_payload(keymap_24_b.payload)
+    present = {digest: 5}
+    present_keymaps = {digest: different_keymap}
+
+    plan = wavedevice.plan_wave_send(
+        [set_with_keymap_a],
+        occupied=occupied,
+        state=state,
+        present=present,
+        present_keymaps=present_keymaps,
+    )
+
+    # Should NOT reuse slot 5, should allocate fresh slot marked reused=False
+    assert len(plan.samples) == 1
+    assert plan.samples[0].target_slot != 5
+    assert plan.samples[0].target_slot not in occupied
+    assert plan.samples[0].reused is False
+
+
+def test_planned_wave_sample_reused_false_when_required_keymap_present_none(
+    set_with_keymap_a, temp_state_path
+):
+    """Required keymap but present keymap is None -> fresh slot (reused=False)."""
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+    occupied = {0}
+    sample_a = set_with_keymap_a.samples[0]
+    digest = wavedevice._sample_digest(sample_a)
+    present = {digest: 5}
+    present_keymaps = {digest: None}  # present slot has no keymap
+
+    plan = wavedevice.plan_wave_send(
+        [set_with_keymap_a],
+        occupied=occupied,
+        state=state,
+        present=present,
+        present_keymaps=present_keymaps,
+    )
+
+    # Should NOT reuse slot 5, should allocate fresh slot marked reused=False
+    assert len(plan.samples) == 1
+    assert plan.samples[0].target_slot != 5
+    assert plan.samples[0].target_slot not in occupied
+    assert plan.samples[0].reused is False
+
+
+def test_planned_wave_sample_hand_built_default_reused_false(temp_state_path):
+    """Hand-built PlannedWaveSample defaults reused=False."""
+    sample = FakeStoredSample(digest="hand" + "0" * 60, number=0)
+    entry = wavedevice.PlannedWaveSample(
+        sample=sample, target_slot=3, source_waves=(0,)
+    )
+    assert entry.reused is False
+    # Explicit True still works
+    entry_true = wavedevice.PlannedWaveSample(
+        sample=sample, target_slot=3, source_waves=(0,), reused=True
+    )
+    assert entry_true.reused is True

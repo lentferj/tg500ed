@@ -234,6 +234,16 @@ def plan_for_rows(
     occupied = {slot.number for slot in slots if slot.occupied}
     client = sds.SdsClient(device.transport, channel=int(app.channel), timeout=timeout)
     present = wavedevice.target_sample_digests(client, slots)
+    # Build present_keymaps from inventory slots: digest -> slot's keymap
+    # present maps digest -> slot_number; find the slot and get its keymap
+    present_keymaps: dict[str, Any] = {}
+    for digest, slot_number in present.items():
+        for slot in slots:
+            if slot.number == slot_number:
+                keymap = getattr(slot, "keymap", None)
+                if keymap is not None:
+                    present_keymaps[digest] = keymap
+                break
     state = wavedevice.DeviceWaveState.load(device_state_path(app))
     # The file-import path keeps its cursor in the app (wave_state.json), the
     # library path keeps its own here.  Both allocate the same device
@@ -243,7 +253,11 @@ def plan_for_rows(
     if state.next_waveform < app_base:
         state = replace(state, next_waveform=app_base)
     plan = wavedevice.plan_wave_send(
-        resolved_sets, occupied=occupied, state=state, present=present
+        resolved_sets,
+        occupied=occupied,
+        state=state,
+        present=present,
+        present_keymaps=present_keymaps,
     )
     return plan, present, slots, resolved_sets
 
@@ -285,13 +299,17 @@ def synthetic_plan(
     present_slots = set(present.values())
     missing: list[wavedevice.PlannedWaveSample] = []
     for entry in plan.samples:
-        if _sample_digest_for_entry(entry) in present_digests:
-            continue
         if entry.target_slot in present_slots:
-            raise wavedevice.WaveDeviceError(
-                f"planned sample slot {entry.target_slot} is already occupied; "
-                "refusing to overwrite an existing sample"
-            )
+            # The planner assigns target slots after confirming compatible
+            # digest/keymap, so the entry can be reused (skipped).  As a defensive
+            # guard, verify the digest matches; if it does not, something went
+            # wrong in planning and we refuse to overwrite an existing slot.
+            if _sample_digest_for_entry(entry) not in present_digests:
+                raise wavedevice.WaveDeviceError(
+                    f"planned sample slot {entry.target_slot} is already occupied; "
+                    "refusing to overwrite an existing sample"
+                )
+            continue
         missing.append(entry)
     sample_sends = [
         sampleplan.PlannedSampleSend(
@@ -329,19 +347,42 @@ def synthetic_plan(
     return planned, samples, keymaps, reused
 
 
-def _validate_panel_rows(
+def _validate_panel_rows(  # noqa: C901
     sets: Sequence[Any], plan: wavedevice.PlannedWaveSend
 ) -> list[tuple[int, str, int, int]]:
     """Validate and build panel-assignment rows.
 
     Ensures each waveform's target slots are contiguous and in source order,
     the range length matches the sample count, and ranges across waveforms
-    are ascending non-overlapping (each From >= previous To + 1, except
-    when multiple waveforms share the exact same single slot).
+    follow the unit's automatic cursor exactly.
+
+    - If ANY planned entry matched by a waveform has ``reused=True``, refuse
+      automatic assignment (the unit never drives an absolute From for reused
+      slots).
+    - For all-fresh plans, the first row may start at any slot (that is the
+      next free slot), and every later row must start at ``previous_to + 1``.
+      A gap, overlap, or duplicate/shared single slot must refuse.
 
     Raises WaveDeviceError with a message telling the operator to assign
     manually if validation fails.
     """
+    # First pass: check for any reused entries across all waveforms in the plan
+    for wave_set in sets:
+        for waveform in wave_set.waveforms:
+            matched_entries = [
+                entry
+                for entry in plan.samples
+                if (wave_set.set_digest, waveform.number) in entry.source_wave_sets
+                or (
+                    not entry.source_wave_sets and waveform.number in entry.source_waves
+                )
+            ]
+            if any(entry.reused for entry in matched_entries):
+                raise wavedevice.WaveDeviceError(
+                    f"waveform {waveform.name} references a reused device slot; "
+                    "From cannot be guaranteed; assign the panel manually"
+                )
+
     rows: list[tuple[int, str, int, int]] = []
     previous_to = -1
     for wave_set in sets:
@@ -397,15 +438,18 @@ def _validate_panel_rows(
                     "cannot program panel range automatically"
                 )
 
-            # Across waveforms: ascending non-overlapping ranges.
-            # Allow multiple waveforms to share the exact same single slot
-            # (from_slot == to_slot == previous_to).
-            if from_slot <= previous_to and not (from_slot == to_slot == previous_to):
+            # Across waveforms: ascending non-overlapping ranges following
+            # the unit's automatic cursor exactly.
+            # First waveform may start at any slot (the next free slot).
+            # Every subsequent waveform must start exactly at previous_to + 1.
+            # Shared single slots (from_slot == to_slot == previous_to) are NOT
+            # allowed for all-fresh plans because the unit's cursor advances.
+            if previous_to >= 0 and from_slot != previous_to + 1:
                 raise wavedevice.WaveDeviceError(
                     f"waveform {waveform.name} (target {target_wave}) range "
-                    f"{from_slot}-{to_slot} starts at or before previous range end "
-                    f"{previous_to}; ranges must be ascending and "
-                    "non-overlapping; cannot program panel range automatically"
+                    f"{from_slot}-{to_slot} does not start at the next free slot "
+                    f"{previous_to + 1}; ranges must be contiguous with no gaps; "
+                    "assign the panel manually"
                 )
 
             rows.append((target_wave, waveform.name, from_slot, to_slot))
@@ -524,17 +568,17 @@ def _remaps_for_rows(  # noqa: PLR0913, PLR0917
 ) -> dict[int, int] | list[dict[int, int]]:
     """Per-row waveform remaps, resolved through each row's linked set.
 
-    A single-set plan (or a store that cannot resolve record links) keeps the
-    legacy global mapping.  With several sets each row uses the map of the set
-    linked to its record id, so equal source wave numbers in different sets
-    cannot overwrite each other.
+    A plan without per-set maps keeps the legacy global mapping.  Otherwise
+    every row uses the map of the set linked to its record, so equal source
+    wave numbers in different sets cannot overwrite each other, and an
+    unlinked row gets no remap at all -- never another set's map.
 
     If ``sets`` is provided (pre-resolved), it is used to build a set_digest
     -> remap mapping instead of querying the store.  ``row_set_digests`` is
     the authoritative per-row set link when the store connection is no longer
     available (the TUI resolves it on the UI thread).
     """
-    if len(plan.remaps_by_set) <= 1:
+    if not plan.remaps_by_set:
         return plan.remaps
     if row_set_digests is not None:
         if len(row_set_digests) != row_count:
@@ -550,11 +594,11 @@ def _remaps_for_rows(  # noqa: PLR0913, PLR0917
             for wave_set in sets
         }
         # We still need to know which set each row belongs to.
-        # If store is available, use it. Otherwise, we can't do per-row remaps
-        # without a way to link records to sets, so fall back to global.
+        # If store is available, use it. Otherwise, we can't link records to
+        # sets, so no row gets a remap (an unlinked row never inherits one).
         resolver = getattr(store, "set_for_record", None) if store is not None else None
         if not callable(resolver):
-            return plan.remaps
+            return [{} for _ in range(row_count)]
         from_sets: list[dict[int, int]] = []
         for index in range(row_count):
             record_id = ids[index] if index < len(ids) else None
@@ -562,10 +606,10 @@ def _remaps_for_rows(  # noqa: PLR0913, PLR0917
             set_digest = getattr(wave_set, "set_digest", "") if wave_set else ""
             from_sets.append(set_digest_to_remap.get(set_digest, {}))
         return from_sets
-    # Legacy path: use store directly
+    # No pre-resolved sets: use the store directly.
     resolver = getattr(store, "set_for_record", None)
     if not callable(resolver):
-        return plan.remaps
+        return [{} for _ in range(row_count)]
     per_row: list[dict[int, int]] = []
     for index in range(row_count):
         record_id = ids[index] if index < len(ids) else None

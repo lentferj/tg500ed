@@ -358,8 +358,28 @@ class Binding:
         wire = (combined >> self.shift) & self._mask()
         return decode_param(self.param, wire)
 
+    def documented_range(self) -> tuple[int, int] | None:
+        """The manual's documented range for this row, in get/set units.
+
+        A ``RAW`` row's ``data_min``/``data_max`` are wire values, so they
+        are returned directly.  Every other scheme's data range is the
+        encoded span; what a user may choose is the displayed range, which
+        is returned only when the manual prints both ends as integers.
+        """
+        if self.encoding is params.RAW:
+            return (self.param.data_min, self.param.data_max)
+        low, high = self.param.display_min, self.param.display_max
+        if isinstance(low, int) and isinstance(high, int):
+            return (low, high)
+        return None
+
     def set(self, data: bytearray, value: int) -> None:
-        """Validate ``value`` and write the field into ``data`` in place."""
+        """Encode ``value`` and write the field into ``data`` in place.
+
+        This is the low-level writer used to build and patch records: it
+        enforces the scheme's encoding and field width, not the row's
+        documented data range.  :meth:`set_user` adds that check.
+        """
         wire = encode_param(self.param, value)
         if self.offset >= len(data):
             raise ValueError(
@@ -379,6 +399,17 @@ class Binding:
             combined = (combined & ~(self._mask() << self.shift)) | (wire << self.shift)
             data[self.offset] = (combined >> 7) & 0x7F
             data[self.offset_hi] = combined & 0x7F
+
+    def set_user(self, data: bytearray, value: int) -> None:
+        """Write ``value`` after checking the manual's documented range."""
+        documented = self.documented_range()
+        if documented is not None:
+            low, high = documented
+            if not low <= value <= high:
+                raise ValueError(
+                    f"{self.param.name}: value must be {low}..{high}, got {value}"
+                )
+        self.set(data, value)
 
 
 @dataclass(frozen=True)

@@ -438,3 +438,73 @@ async def test_library_send_warns_about_missing_performance_dependencies(
         assert "dependency warning" in status
         assert "int1-voices 03" in status
         assert "not in this selection" in status
+
+
+# --- unique destination slots ------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_duplicate_source_slots_get_distinct_destinations(
+    tmp_path: Path,
+) -> None:
+    from tg500ed.screens.library_send import _write_rows
+
+    bridge, mem = _memory_bridge()
+    app = _make_app(bridge, tmp_path)
+    rows = [_voice_row("Row0", slot=0), _voice_row("Row1", slot=0)]
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        mem.sent.clear()
+        result = _write_rows(app, rows)
+        stored = _writes(mem)
+        assert result["slots"] == [0, 1]
+        assert {record.mn for record in stored} == {0, 1}
+
+
+@pytest.mark.asyncio
+async def test_source_slot_outside_the_bank_falls_back(tmp_path: Path) -> None:
+    from tg500ed.screens.library_send import _write_rows
+
+    bridge, mem = _memory_bridge()
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        mem.sent.clear()
+        result = _write_rows(app, [_voice_row("Outside", slot=999)])
+        assert result["slots"] == [0]
+        assert [record.mn for record in _writes(mem)] == [0]
+
+
+@pytest.mark.asyncio
+async def test_selection_larger_than_the_bank_writes_nothing(tmp_path: Path) -> None:
+    from tg500ed.screens.library_send import _write_rows
+
+    bridge, mem = _memory_bridge()
+    app = _make_app(bridge, tmp_path)
+    count = banks.bank(banks.TG500, "int1-voices").count
+    rows = [_voice_row(f"Row{index}") for index in range(count + 1)]
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        mem.sent.clear()
+        with pytest.raises(ValueError, match="refusing to write"):
+            _write_rows(app, rows)
+        assert _writes(mem) == []
+
+
+@pytest.mark.asyncio
+async def test_distinct_source_slots_keep_their_own(tmp_path: Path) -> None:
+    from tg500ed.screens.library_send import _write_rows
+
+    bridge, mem = _memory_bridge()
+    app = _make_app(bridge, tmp_path)
+    rows = [_voice_row("Row0", slot=3), _voice_row("Row1", slot=5)]
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_arm_write()
+        mem.sent.clear()
+        result = _write_rows(app, rows)
+        assert result["slots"] == [3, 5]
+        assert {record.mn for record in _writes(mem)} == {3, 5}

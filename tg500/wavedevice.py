@@ -114,12 +114,16 @@ class PlannedWaveSample:
             this sample.  Source wave numbers are only unique inside one set;
             this field is authoritative when sets reuse numbers.  It is empty
             on hand-built plans.
+        reused: True when this entry reuses a device slot already holding the
+            same PCM digest (``target_slot == present_map[pcm_digest]``).  Fresh
+            allocations are False.  Default False keeps hand-built plans working.
     """
 
     sample: Any
     target_slot: int
     source_waves: tuple[int, ...]
     source_wave_sets: tuple[tuple[str, int], ...] = ()
+    reused: bool = False
 
 
 @dataclass(frozen=True)
@@ -271,9 +275,11 @@ def _collect_samples_and_keymaps(
                     )
                     wave_lists.append([])
                     wave_set_lists.append([])
+                pair = (set_digest, source_wave)
+                if pair not in wave_set_lists[position]:
+                    wave_set_lists[position].append(pair)
                 if source_wave not in wave_lists[position]:
                     wave_lists[position].append(source_wave)
-                    wave_set_lists[position].append((set_digest, source_wave))
 
     return [
         _CollectedSample(
@@ -290,20 +296,45 @@ def _collect_samples_and_keymaps(
     ]
 
 
-def _allocate_slots(
+def _allocate_slots(  # noqa: C901
     entries: list[_CollectedSample],
     present_map: Mapping[str, int],
     occupied_set: set[int],
+    present_keymaps: Mapping[str, Any] | None = None,
 ) -> list[int]:
     """Return one target slot per collected identity, in entry order.
 
     A present slot is reused only when the PCM digest has a single required
     keymap in this plan.  When two keymaps are needed, both get fresh slots so
     writing one keymap cannot change the other sample's playback.
+
+    If ``present_keymaps`` is provided, a present slot is reused only when the
+    required keymap is compatible with the device slot's keymap:
+    - required None and present None -> compatible
+    - both present and ``present_keymap.matches(required_keymap)`` -> compatible
+    - anything else -> allocate a fresh slot
     """
     identity_count: dict[str, int] = {}
     for entry in entries:
         identity_count[entry.pcm_digest] = identity_count.get(entry.pcm_digest, 0) + 1
+
+    # Parse required keymaps for entries that have a keymap payload
+    required_keymaps: dict[int, Any] = {}
+    if present_keymaps is not None:
+        for index, entry in enumerate(entries):
+            if entry.keymap_payload is not None:
+                try:
+                    from tg500 import wvall
+                except Exception as exc:  # pragma: no cover - fallback for testing
+                    raise WaveDeviceError(
+                        f"wvall.parse_keymap_payload not available: {exc}"
+                    ) from exc
+                try:
+                    required_keymaps[index] = wvall.parse_keymap_payload(
+                        entry.keymap_payload
+                    )
+                except wvall.WvallError as exc:
+                    raise WaveDeviceError(f"malformed keymap payload: {exc}") from exc
 
     slots: list[int] = [-1] * len(entries)
     pending: list[int] = []
@@ -315,6 +346,13 @@ def _allocate_slots(
             and digest in present_map
             and digest not in reused
         ):
+            # Check keymap compatibility if present_keymaps is provided
+            if present_keymaps is not None:
+                present_keymap = present_keymaps.get(digest)
+                required_keymap = required_keymaps.get(index)
+                if not _keymaps_compatible(present_keymap, required_keymap):
+                    pending.append(index)
+                    continue
             slots[index] = present_map[digest]
             reused.add(digest)
         else:
@@ -328,17 +366,38 @@ def _allocate_slots(
     return slots
 
 
+def _keymaps_compatible(
+    present_keymap: Any | None, required_keymap: Any | None
+) -> bool:
+    """Check if a present keymap is compatible with a required keymap."""
+    if required_keymap is None and present_keymap is None:
+        return True
+    if required_keymap is not None and present_keymap is not None:
+        return present_keymap.matches(required_keymap)
+    return False
+
+
 def _build_planned_samples(
     entries: list[_CollectedSample],
     slots: list[int],
+    present_map: Mapping[str, int] | None = None,
 ) -> list[PlannedWaveSample]:
-    """Build PlannedWaveSample entries for every identity."""
+    """Build PlannedWaveSample entries for every identity.
+
+    An entry is marked ``reused=True`` exactly when its assigned slot is the
+    present-map slot for its PCM digest
+    (``slots[i] == present_map.get(entry.pcm_digest)``).  Fresh allocations
+    are ``reused=False``.  When ``present_map`` is None or empty, all entries
+    are fresh (default False).
+    """
+    present = dict(present_map) if present_map else {}
     return [
         PlannedWaveSample(
             sample=entry.sample,
             target_slot=slots[index],
             source_waves=entry.source_waves,
             source_wave_sets=entry.source_wave_sets,
+            reused=(present.get(entry.pcm_digest) == slots[index]),
         )
         for index, entry in enumerate(entries)
     ]
@@ -503,6 +562,7 @@ def plan_wave_send(
     occupied: Iterable[int],
     state: DeviceWaveState,
     present: Mapping[str, int],
+    present_keymaps: Mapping[str, Any] | None = None,
 ) -> PlannedWaveSend:
     """Plan the complete sample/keymap/remap/panel send for the given sets.
 
@@ -513,20 +573,25 @@ def plan_wave_send(
         present: Mapping from sample digest to device slot number (from
             target_sample_digests).  Samples whose digest is in this map
             are already on the device and will be reused.
+        present_keymaps: Optional mapping from sample digest to the keymap
+            currently on the device (from inventory slots).  When provided,
+            a present slot is reused only if its keymap is compatible with
+            the required keymap.
 
     Returns:
         A PlannedWaveSend with all samples, keymaps, remaps, panel rows,
         the first new base, and the ordered set digests.
 
     Raises:
-        WaveDeviceError: If more than 63 waveforms would be used.
+        WaveDeviceError: If more than 63 waveforms would be used, or if a
+            keymap payload is malformed.
     """
     occupied_set = set(occupied)
     present_map = dict(present)
 
     entries = _collect_samples_and_keymaps(sets)
-    slots = _allocate_slots(entries, present_map, occupied_set)
-    planned_samples = _build_planned_samples(entries, slots)
+    slots = _allocate_slots(entries, present_map, occupied_set, present_keymaps)
+    planned_samples = _build_planned_samples(entries, slots, present_map)
     planned_keymaps = _build_planned_keymaps(entries, slots)
     (
         set_bases,

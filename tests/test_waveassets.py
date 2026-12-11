@@ -440,6 +440,78 @@ def test_digests_are_content_addressed() -> None:
     assert waveassets.keymap_digest(b"abc") != waveassets.keymap_digest(b"abd")
 
 
+def test_sample_digest_round_trip_ignores_packet_padding() -> None:
+    header = sds.SampleHeader(
+        channel=0,
+        number=3,
+        bits=16,
+        period_ns=22675,
+        frames=45,
+        loop_start=0,
+        loop_end=44,
+        loop_type=sds.LOOP_FORWARD,
+    )
+    original = sds.SdsSample(
+        header=header,
+        words=tuple(((index * 37) % 65536) - 32768 for index in range(45)),
+    )
+    parsed = sds.parse_file(sds.build_file(original))
+
+    assert len(parsed.words) > original.header.frames
+    assert waveassets.sample_digest(parsed) == waveassets.sample_digest(original)
+
+
+def test_sample_digest_ignores_words_after_frames() -> None:
+    header = sds.SampleHeader(
+        channel=0,
+        number=0,
+        bits=16,
+        period_ns=22675,
+        frames=2,
+        loop_start=0,
+        loop_end=2,
+        loop_type=sds.LOOP_FORWARD,
+    )
+    original = sds.SdsSample(header=header, words=(100, -200))
+    padded = sds.SdsSample(header=header, words=(100, -200, 999, -999))
+
+    assert waveassets.sample_digest(padded) == waveassets.sample_digest(original)
+
+
+def test_sample_digest_changes_for_word_inside_frames() -> None:
+    header = sds.SampleHeader(
+        channel=0,
+        number=0,
+        bits=16,
+        period_ns=22675,
+        frames=2,
+        loop_start=0,
+        loop_end=2,
+        loop_type=sds.LOOP_FORWARD,
+    )
+    original = sds.SdsSample(header=header, words=(100, -200))
+    changed = sds.SdsSample(header=header, words=(100, -201))
+
+    assert waveassets.sample_digest(changed) != waveassets.sample_digest(original)
+
+
+def test_sample_digest_rejects_truncated_sample() -> None:
+    header = sds.SampleHeader(
+        channel=0,
+        number=0,
+        bits=16,
+        period_ns=22675,
+        frames=4,
+        loop_start=0,
+        loop_end=4,
+        loop_type=sds.LOOP_FORWARD,
+    )
+    truncated = sds.SdsSample(header=header, words=(1, 2, 3))
+
+    with pytest.raises(waveassets.WaveAssetError, match="frames"):
+        waveassets.sample_digest(truncated)
+
+
 def test_schema_v1_is_migrated_with_pitch_columns(tmp_path: Path) -> None:
     """A version-1 sidecar opens and gains the pitch provenance columns."""
     path = tmp_path / "v1.sqlite"

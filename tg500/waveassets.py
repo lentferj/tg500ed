@@ -108,9 +108,17 @@ def sample_digest(sample: sds.SdsSample) -> str:
     """The content digest of one SDS sample: its header fields and PCM words.
 
     The sample's number and MIDI channel are excluded: the same waveform at a
-    different source slot or channel is the same stored content.
+    different source slot or channel is the same stored content.  Only the
+    declared ``frames`` words are hashed; any padding words after ``frames``
+    (for example the final SDS packet fill) are excluded.  A sample with fewer
+    words than ``frames`` is truncated and cannot be digested.
     """
     header = sample.header
+    if len(sample.words) < header.frames:
+        raise WaveAssetError(
+            f"sample has {len(sample.words)} words but header declares "
+            f"{header.frames} frames"
+        )
     digest = hashlib.sha256()
     digest.update(_SAMPLE_DIGEST_MAGIC)
     for value in (
@@ -122,7 +130,7 @@ def sample_digest(sample: sds.SdsSample) -> str:
         header.loop_type,
     ):
         digest.update(int(value).to_bytes(8, "big", signed=True))
-    digest.update(_pcm_bytes(sample.words))
+    digest.update(_pcm_bytes(sample.words[: header.frames]))
     return digest.hexdigest()
 
 

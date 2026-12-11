@@ -27,6 +27,7 @@ import pytest
 from tg500 import syxdb, wavedevice
 from tg500ed import libraryassets, librarywavesend
 from tg500ed.app import Tg500edApp
+from tg500ed.screens.import_progress import ImportProgressScreen
 from tg500ed.screens.library_send import Tg500LibrarySender
 from tg500ed.syxdbui import AssetSetScreen
 
@@ -895,3 +896,269 @@ def test_file_import_clears_a_deferred_library_panel_range(tmp_path: Path) -> No
     app._prepare_sample_phase(SimpleNamespace(steps=()))
 
     assert app._pending_panel_ranges == ()
+
+
+def _make_progress_app(tmp_path: Path) -> Tg500edApp:
+    return Tg500edApp(
+        device=cast(Any, SimpleNamespace(transport=object(), channel=0)),
+        demo=False,
+        port="fake",
+        library_path=str(tmp_path / "library.db"),
+        config_path=str(tmp_path / "config.toml"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_progress_watch_keeps_dialog_up_during_library_wave(
+    tmp_path: Path,
+) -> None:
+    """The 0.4s watchdog must not dismiss a library send's progress dialog."""
+    app = _make_progress_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = ImportProgressScreen(total=4)
+        app.push_screen(screen)
+        await pilot.pause()
+        app._import_running = False
+        app._library_wave_running = True
+
+        # Let the watchdog interval fire at least once.
+        await pilot.pause(0.5)
+
+        assert app.screen is screen
+
+
+@pytest.mark.asyncio
+async def test_progress_stop_cancels_library_wave_and_keeps_dialog(
+    tmp_path: Path,
+) -> None:
+    """Esc asks the library worker to stop, then a second press closes."""
+    app = _make_progress_app(tmp_path)
+    stops: list[bool] = []
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = ImportProgressScreen(total=4, on_stop=lambda: stops.append(True))
+        app.push_screen(screen)
+        await pilot.pause()
+        app._import_running = False
+        app._library_wave_running = True
+
+        screen.action_request_stop()
+        await pilot.pause()
+
+        assert stops == [True]
+        assert app.screen is screen
+
+        # A second request is the way out; the worker was already asked.
+        screen.action_request_stop()
+        await pilot.pause()
+        assert not isinstance(app.screen, ImportProgressScreen)
+
+
+@pytest.mark.asyncio
+async def test_progress_without_running_worker_dismisses_without_cancel(
+    tmp_path: Path,
+) -> None:
+    """With no worker running the dialog closes and never calls on_stop."""
+    app = _make_progress_app(tmp_path)
+    stops: list[bool] = []
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_running = False
+        app._library_wave_running = False
+
+        watched = ImportProgressScreen(total=4, on_stop=lambda: stops.append(True))
+        app.push_screen(watched)
+        await pilot.pause()
+        watched._watch_worker()
+        await pilot.pause()
+        assert not isinstance(app.screen, ImportProgressScreen)
+
+        pressed = ImportProgressScreen(total=4, on_stop=lambda: stops.append(True))
+        app.push_screen(pressed)
+        await pilot.pause()
+        pressed.action_request_stop()
+        await pilot.pause()
+        assert not isinstance(app.screen, ImportProgressScreen)
+
+        assert stops == []
+
+
+def _voice_payload(bank: int = 3, number: int = 1) -> bytes:
+    """Create a 206-byte voice payload with the given wave bank and number."""
+    payload = bytearray(206)
+    payload[119] = bank
+    payload[120] = (number >> 7) & 0x7F
+    payload[121] = number & 0x7F
+    return bytes(payload)
+
+
+def _make_library_app(tmp_path: Path) -> Tg500edApp:
+    """Create an app configured for library import testing."""
+    return Tg500edApp(
+        device=cast(Any, SimpleNamespace(transport=object(), channel=0)),
+        demo=False,
+        port="fake",
+        library_path=str(tmp_path / "library.db"),
+        config_path=str(tmp_path / "config.toml"),
+    )
+
+
+def _make_source_record(  # noqa: PLR0913
+    *,
+    kind: str = "voice",
+    name: str = "TestVoice",
+    bank: int = 3,
+    number: int = 7,
+    source_bank: str = "voice",
+    mn: int = 0,
+    index: int = 0,
+) -> SimpleNamespace:
+    """Create a source record with the given wave bank/number."""
+    return SimpleNamespace(
+        kind=kind,
+        name=name,
+        raw=_voice_payload(bank=bank, number=number),
+        source_bank=source_bank,
+        mn=mn,
+        index=index,
+        source_profile="tg500",
+        favourite=False,
+        fmt="0065VC",
+        mt=None,
+        device=None,
+    )
+
+
+def test_library_import_with_bank3_voice_sets_unresolved_waves(
+    tmp_path: Path,
+) -> None:
+    """A library bank-3 voice sets unresolved waves and a warning."""
+    app = _make_library_app(tmp_path)
+    app._import_from_library = True
+    app._import_source = SimpleNamespace(
+        path="sysex library · voice",
+        container="library",
+        records=(_make_source_record(bank=3, number=7, source_bank="voice", mn=7),),
+        device=None,
+    )
+    plan = SimpleNamespace(steps=())
+
+    app._prepare_sample_phase(plan)
+
+    assert app._pending_sample_plan is None
+    assert app._pending_unresolved_waves == (("voice", 7, 7),)
+    assert len(app._pending_sample_warnings) == 1
+    warning = app._pending_sample_warnings[0]
+    assert "library import cannot resolve sample assets" in warning
+    assert "voice 007 -> wave 07" in warning
+    assert "L library screen (i)" in warning
+
+
+def test_library_import_with_preset_voice_no_unresolved(
+    tmp_path: Path,
+) -> None:
+    """Library source with a preset/card voice (bank 0) leaves unresolved empty."""
+    app = _make_library_app(tmp_path)
+    app._import_from_library = True
+    app._import_source = SimpleNamespace(
+        path="sysex library · voice",
+        container="library",
+        records=(_make_source_record(bank=0, number=12, source_bank="voice", mn=12),),
+        device=None,
+    )
+    plan = SimpleNamespace(steps=())
+
+    app._prepare_sample_phase(plan)
+
+    assert app._pending_sample_plan is None
+    assert app._pending_unresolved_waves == ()
+    assert len(app._pending_sample_warnings) == 1
+    assert "records only" in app._pending_sample_warnings[0]
+
+
+def test_library_import_with_mixed_voices_only_bank3_unresolved(
+    tmp_path: Path,
+) -> None:
+    """Library source with mixed voices only marks bank-3 ones as unresolved."""
+    app = _make_library_app(tmp_path)
+    app._import_from_library = True
+    app._import_source = SimpleNamespace(
+        path="sysex library · voice",
+        container="library",
+        records=(
+            _make_source_record(bank=0, number=5, source_bank="voice", mn=5),
+            _make_source_record(bank=3, number=3, source_bank="voice", mn=3),
+            _make_source_record(bank=2, number=8, source_bank="voice", mn=8),
+            _make_source_record(bank=3, number=1, source_bank="voice", mn=1),
+        ),
+        device=None,
+    )
+    plan = SimpleNamespace(steps=())
+
+    app._prepare_sample_phase(plan)
+
+    assert app._pending_sample_plan is None
+    assert app._pending_unresolved_waves == (("voice", 3, 3), ("voice", 1, 1))
+    assert len(app._pending_sample_warnings) == 1
+    warning = app._pending_sample_warnings[0]
+    assert "library import cannot resolve sample assets" in warning
+    assert "voice 003 -> wave 03" in warning
+    assert "voice 001 -> wave 01" in warning
+
+
+@pytest.mark.asyncio
+async def test_import_plan_write_refuses_unresolved_waves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_import_plan_write refuses when _pending_unresolved_waves is non-empty."""
+    app = _make_library_app(tmp_path)
+    app.gate = SimpleNamespace(armed=True)
+    app._import_from_library = True
+    app._import_source = SimpleNamespace(
+        path="sysex library · voice",
+        container="library",
+        records=(_make_source_record(bank=3, number=7, source_bank="voice", mn=7),),
+        device=None,
+    )
+
+    # Prepare a plan with one step
+    from tg500 import importplan
+
+    step = SimpleNamespace(
+        target=SimpleNamespace(bank="int1-voices", slot=0),
+        data=_voice_payload(bank=3, number=7),
+        source_name="TestVoice",
+        kind="voice",
+    )
+    plan = importplan.ImportPlan(steps=(step,))  # type: ignore[arg-type]
+
+    # Mock safety backup and session to avoid real device I/O
+    monkeypatch.setattr(app, "_armed_gate_for_write", lambda _op: app.gate)
+    monkeypatch.setattr(app, "_bulk_protect_on", lambda: False)
+    monkeypatch.setattr(
+        app,
+        "_fresh_safety",
+        lambda *a, **k: SimpleNamespace(directory=str(tmp_path / "safety")),
+    )
+    monkeypatch.setattr(
+        app,
+        "_shared_session",
+        lambda d, g: SimpleNamespace(
+            write=lambda record, action: SimpleNamespace(name="Written"),
+        ),
+    )
+    monkeypatch.setattr(app, "_refresh_imported_banks", lambda *a, **k: None)
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        # Prepare the sample phase (sets up unresolved waves)
+        app._prepare_sample_phase(plan)
+        assert app._pending_unresolved_waves == (("voice", 7, 7),)
+
+        # Now call _import_plan_write - it should refuse
+        ok = app._import_plan_write(plan)
+
+        assert ok is False
+        assert "not in the sample plan" in app._status_text
+        assert "voice 007 -> wave 07" in app._status_text

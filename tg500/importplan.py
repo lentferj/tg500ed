@@ -501,10 +501,22 @@ class Planner:
         if not selections:
             raise PlanError("nothing selected")
         bank = banks.bank(self.target_profile, target_bank)
+        first = bank.first
+        capacity = bank.first + bank.count
+
+        def _check_targets(targets: list[Target]) -> None:
+            for target in targets:
+                if not (first <= target.slot < capacity):
+                    raise PlanError(
+                        f"{bank.label} has capacity {capacity - first}, "
+                        f"but slot {target.slot} is out of range"
+                    )
+
         if slots is not None:
             if len(slots) != len(selections):
                 raise PlanError("one target slot is required for each selection")
             targets = [Target(target_bank, slot) for slot in slots]
+            _check_targets(targets)
         elif append:
             free = self.destination.free_slots(target_bank)
             if len(free) < len(selections):
@@ -513,12 +525,14 @@ class Planner:
                     f"{len(free)} free, {len(selections)} selected"
                 )
             targets = [Target(target_bank, slot) for slot in free[: len(selections)]]
+            _check_targets(targets)
         else:
             cursor = bank.first
             targets = []
             for _selection in selections:
                 targets.append(Target(target_bank, cursor))
                 cursor += 1
+            _check_targets(targets)
         roots: list[tuple[SourceRecord, Target]] = []
         for selection, target in zip(selections, targets, strict=True):
             key = (selection[0], selection[1])

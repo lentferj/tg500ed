@@ -271,3 +271,31 @@ def test_a_voice_bank_with_an_empty_slot_keeps_the_named_slots() -> None:
         (2, 2),
     ]
     assert "empty; skipped" in plan.skipped[0]
+
+
+def test_64_selections_into_63_slot_bank_raise_plan_error() -> None:
+    """Sequential plan of 64 selections into a 63-slot bank raises PlanError."""
+    image = source(*[voice(f"Voice{i}", i) for i in range(64)])
+    planner = importplan.Planner(image, importplan.Destination.empty())
+    with pytest.raises(importplan.PlanError, match="out of range"):
+        planner.plan_single([("voice1", i) for i in range(64)], "int1-voices")
+
+
+def test_explicit_slot_outside_bank_raise_plan_error() -> None:
+    """Explicit slot outside the bank raises PlanError."""
+    image = source(voice("One", 0))
+    planner = importplan.Planner(image, importplan.Destination.empty())
+    with pytest.raises(importplan.PlanError, match="out of range"):
+        planner.plan_single([("voice1", 0)], "int1-voices", slots=[63])
+
+
+def test_fitting_sequential_selection_plans_correctly() -> None:
+    """A fitting sequential selection still plans the same targets and order."""
+    image = source(*[voice(f"Voice{i}", i) for i in range(3)])
+    planner = importplan.Planner(image, importplan.Destination.empty())
+    plan = planner.plan_single([("voice1", i) for i in range(3)], "int1-voices")
+    assert [(step.kind, step.target.bank, step.target.slot) for step in plan.steps] == [
+        ("voice", "int1-voices", 0),
+        ("voice", "int1-voices", 1),
+        ("voice", "int1-voices", 2),
+    ]

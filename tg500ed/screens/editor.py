@@ -252,6 +252,11 @@ class EditorScreen(ModalScreen[None]):
         try:
             low = getattr(binding, "low", None)
             high = getattr(binding, "high", None)
+            documented_range = getattr(binding, "documented_range", None)
+            if callable(documented_range):
+                documented = documented_range()
+                if documented is not None:
+                    low, high = documented
             if low is None or high is None:
                 low, high = model.scheme_range(binding.encoding, binding.param.bits)
             value = int(binding.get(self._edited))
@@ -338,12 +343,30 @@ class EditorScreen(ModalScreen[None]):
         if entry is None:
             self._status("undo: nothing to undo")
             return
-        self._edited = bytearray(entry.before.data)
-        self._baseline = bytes(entry.before.data)
-        self._dirty = False
-        self._sync_data()
-        self._fill_table()
-        self._status(f"undid {entry.action}; restored the previous record")
+
+        # Check if the undone record matches this editor's target.
+        before = entry.before
+        target_matches = False
+        if self.target is not None:
+            try:
+                before_target = (before.fmt, before.mt, before.mn)
+                target_matches = before_target == self.target
+            except Exception:
+                # before has no target fields; treat as non-matching.
+                target_matches = False
+
+        if target_matches:
+            self._edited = bytearray(before.data)
+            self._baseline = bytes(before.data)
+            self._dirty = False
+            self._sync_data()
+            self._fill_table()
+            self._status(f"undid {entry.action}; restored the previous record")
+        else:
+            # The undo happened on a different record; this editor is unchanged.
+            self._status(
+                f"undid {entry.action} on a different record; this editor is unchanged"
+            )
 
     def action_arm_write(self) -> None:
         """``w``: arm the app's shared gate (fresh full backup) in place."""

@@ -229,23 +229,24 @@ def _shared_pcm_wave_set() -> SimpleNamespace:
     )
 
 
-def test_panel_rows_keeps_a_row_for_each_shared_pcm_waveform(
-    tmp_path: Path,
-) -> None:
-    """Two waveforms sharing one sample slot still get two panel rows."""
+def test_panel_rows_refuses_shared_pcm_waveform(tmp_path: Path) -> None:
+    """Two waveforms sharing one sample slot must refuse automatic panel rows.
+
+    The unit cannot point two waveforms at one sample via the automatic
+    sequence; the operator must assign the panel manually.
+    """
     wave_set = _shared_pcm_wave_set()
     state = wavedevice.DeviceWaveState.load(str(tmp_path / "state.json"))
     plan = wavedevice.plan_wave_send(
         [wave_set], occupied=set(), state=state, present={}
     )
 
-    rows = librarywavesend.panel_rows([wave_set], plan)  # type: ignore[list-item]
-
-    assert len(rows) == 2
-    # Both waveforms point at the single target slot the shared PCM occupies.
-    slot = plan.samples[0].target_slot
-    assert [row[2] for row in rows] == [slot, slot]
-    assert [row[3] for row in rows] == [slot, slot]
+    # The second waveform sharing the same slot fails the "next free slot" check
+    with pytest.raises(
+        wavedevice.WaveDeviceError,
+        match=r"does not start at the next free slot.*assign the panel manually",
+    ):
+        librarywavesend.panel_rows([wave_set], plan)  # type: ignore[list-item]
 
 
 def test_synthetic_plan_refuses_to_overwrite_a_present_slot(tmp_path: Path) -> None:
@@ -279,6 +280,71 @@ def test_remapped_payloads_keys_by_position_even_when_rows_have_ids() -> None:
     assert set(payloads) == {0, 1}
     assert payloads[0] == payloads[1]
     assert payloads[0][121] == 0  # wave 2 remapped to 0
+
+
+def _plan_with_remaps_by_set(
+    remaps_by_set: dict[str, dict[int, int]],
+) -> wavedevice.PlannedWaveSend:
+    """A hand-built plan carrying per-set maps; global remaps is their union."""
+    union: dict[int, int] = {}
+    for set_remaps in remaps_by_set.values():
+        union.update(set_remaps)
+    return wavedevice.PlannedWaveSend(
+        samples=(),
+        keymaps=(),
+        remaps=union,
+        panel=(),
+        base=0,
+        set_digests=tuple(remaps_by_set),
+        remaps_by_set=remaps_by_set,
+    )
+
+
+def test_remaps_for_rows_keeps_a_single_linked_set_off_unlinked_rows() -> None:
+    """One linked set must not remap an unrelated row in the same selection."""
+    plan = _plan_with_remaps_by_set({"linked-set": {0: 7}})
+    rows = [
+        Row(1, "voice", voice_payload(3, 0)),
+        Row(2, "voice", voice_payload(3, 0)),
+    ]
+
+    remaps = librarywavesend._remaps_for_rows(
+        None, plan, [1, 2], len(rows), row_set_digests=["linked-set", ""]
+    )
+
+    assert remaps == [{0: 7}, {}]
+    payloads = librarywavesend.remapped_payloads(rows, remaps)
+    assert payloads[0][121] == 7
+    assert payloads.get(1, rows[1].record)[121] == 0
+
+
+def test_remaps_for_rows_applies_the_set_map_to_every_linked_row() -> None:
+    """When both rows link the same set, both get that set's map."""
+    plan = _plan_with_remaps_by_set({"linked-set": {0: 7}})
+
+    remaps = librarywavesend._remaps_for_rows(
+        None, plan, [1, 2], 2, row_set_digests=["linked-set", "linked-set"]
+    )
+
+    assert remaps == [{0: 7}, {0: 7}]
+
+
+def test_remaps_for_rows_legacy_plan_uses_the_global_remaps() -> None:
+    """A plan without per-set maps keeps the legacy global mapping."""
+    plan = wavedevice.PlannedWaveSend(
+        samples=(),
+        keymaps=(),
+        remaps={0: 7},
+        panel=(),
+        base=0,
+        set_digests=(),
+    )
+
+    remaps = librarywavesend._remaps_for_rows(
+        None, plan, [1, 2], 2, row_set_digests=["", ""]
+    )
+
+    assert remaps == {0: 7}
 
 
 def _make_wave_set_with_slots(
@@ -364,8 +430,13 @@ def test_panel_rows_refuses_slot_order_mismatch() -> None:
 
 
 def test_panel_rows_refuses_overlapping_ranges_across_waveforms() -> None:
-    """Overlapping ranges across waveforms raise WaveDeviceError."""
-    # First uses slots 0-1, second 1-2 (overlap at 1, different ranges).
+    """Overlapping ranges across waveforms raise WaveDeviceError.
+
+    The new validation requires each subsequent waveform to start exactly at
+    previous_to + 1. An overlap (second waveform starting before or at
+    previous_to) is refused.
+    """
+    # First uses slots 0-1, second 1-2 (overlap at 1).
     wave_set1 = _make_wave_set_with_slots(0, "Wave1", (4, 5), [0, 1])
     wave_set2 = _make_wave_set_with_slots(1, "Wave2", (6, 7), [1, 2])
 
@@ -396,13 +467,18 @@ def test_panel_rows_refuses_overlapping_ranges_across_waveforms() -> None:
     )
 
     with pytest.raises(
-        wavedevice.WaveDeviceError, match="starts at or before previous range end"
+        wavedevice.WaveDeviceError, match="does not start at the next free slot"
     ):
         librarywavesend.panel_rows([wave_set1, wave_set2], plan)
 
 
 def test_panel_rows_refuses_non_ascending_ranges_across_waveforms() -> None:
-    """Non-ascending ranges across waveforms raise WaveDeviceError."""
+    """Non-ascending ranges across waveforms raise WaveDeviceError.
+
+    The new validation requires each subsequent waveform to start exactly at
+    previous_to + 1. Going backwards (second waveform starting before
+    previous_to + 1) is refused.
+    """
     # First waveform at slots 4-5, second at slots 0-1 (goes backwards)
     wave_set1 = _make_wave_set_with_slots(0, "Wave1", (4, 5), [4, 5])
     wave_set2 = _make_wave_set_with_slots(1, "Wave2", (6, 7), [0, 1])
@@ -434,7 +510,7 @@ def test_panel_rows_refuses_non_ascending_ranges_across_waveforms() -> None:
     )
 
     with pytest.raises(
-        wavedevice.WaveDeviceError, match="starts at or before previous range end"
+        wavedevice.WaveDeviceError, match="does not start at the next free slot"
     ):
         librarywavesend.panel_rows([wave_set1, wave_set2], plan)
 
@@ -564,7 +640,9 @@ def test_send_selection_contiguous_allocation_remaps_and_panel(
     monkeypatch.setattr("tg500.sampleexec.sample_ram_error", lambda *a, **k: None)
     monkeypatch.setattr("tg500ed.screens.library_send._write_rows", fake_write_rows)
 
-    result = librarywavesend.send_selection(app, store, [row])
+    result = librarywavesend.send_selection(
+        app, store, [row], row_set_digests=[wave_set.set_digest]
+    )
 
     samples = captured["samples"]
     assert isinstance(samples, dict)
@@ -683,10 +761,49 @@ def test_panel_rows_distinguishes_equal_wave_numbers_across_sets() -> None:
     assert rows == ((0, "Wave2", 0, 0), (1, "Wave2", 1, 1))
 
 
+def test_panel_rows_refuses_shared_pcm_same_wave_number_across_sets(
+    tmp_path: Path,
+) -> None:
+    """Two sets sharing identical PCM/keymap and wave 0 must refuse automatic rows.
+
+    The unit cannot point two waveforms at one sample via the automatic
+    sequence; the operator must assign the panel manually.
+    """
+    sample = FakeSample("same-digest", 0, (10, 20, 30))
+
+    def make_one(set_digest: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=1,
+            set_digest=set_digest,
+            waveforms=(
+                SimpleNamespace(
+                    number=0, name="W0", samples=(0,), from_sample=0, to_sample=0
+                ),
+            ),
+            samples=(sample,),
+            keymaps={0: SimpleNamespace(payload=b"K" * 24)},
+        )
+
+    set_a = make_one("set-a")
+    set_b = make_one("set-b")
+    state = wavedevice.DeviceWaveState.load(str(tmp_path / "state.json"))
+    plan = wavedevice.plan_wave_send(
+        [set_a, set_b], occupied=set(), state=state, present={}
+    )
+
+    # The second waveform sharing the same slot fails the "next free slot" check
+    with pytest.raises(
+        wavedevice.WaveDeviceError,
+        match=r"does not start at the next free slot.*assign the panel manually",
+    ):
+        librarywavesend.panel_rows([set_a, set_b], plan)  # type: ignore[list-item]
+
+
 def test_send_selection_survives_unprogrammable_panel_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A reused slot below a new one sends, but asks for manual assignment."""
+    """A reused slot sends, but asks for manual assignment."""
+    from tg500 import wvall
     from tg500.waveassets import sample_digest
 
     app = make_app(tmp_path)
@@ -694,9 +811,12 @@ def test_send_selection_survives_unprogrammable_panel_range(
     digest_a = sample_digest(wave_set.samples[0].to_sds())
     store = FakeStore([wave_set])
     row = Row(7, "voice", voice_payload(3, 2))
+    # Slot 9 has the sample with a matching keymap (payload b"K" * 24)
+    keymap_a = wvall.parse_keymap_payload(b"K" * 24)
     slots = [
         SimpleNamespace(number=0, occupied=False, frames=0),
         SimpleNamespace(number=1, occupied=False, frames=0),
+        SimpleNamespace(number=9, occupied=True, frames=100, keymap=keymap_a),
     ]
 
     monkeypatch.setattr("tg500.sampleplan.inventory", lambda *a, **k: slots)
@@ -728,5 +848,113 @@ def test_send_selection_survives_unprogrammable_panel_range(
     result = librarywavesend.send_selection(app, store, [row])
 
     assert result.panel == ()
-    assert "not contiguous" in result.panel_warning
+    assert "references a reused device slot" in result.panel_warning
+    assert "assign the panel manually" in result.panel_warning
     assert result.sent_samples == 1
+
+
+def test_panel_rows_accepts_all_fresh_nonzero_start() -> None:
+    """All-fresh plan with ranges starting at nonzero slot is accepted."""
+    # Single waveform with 2 samples at slots 5-6
+    wave_set = _make_wave_set_with_slots(0, "TestWave", (4, 5), [5, 6])
+    plan = _make_plan_with_target_slots([5, 6])
+
+    rows = librarywavesend.panel_rows([wave_set], plan)
+    assert rows == ((0, "TestWave", 5, 6),)
+
+
+def test_panel_rows_accepts_all_fresh_contiguous_ranges() -> None:
+    """All-fresh contiguous ranges 0-1, 2-3 are accepted."""
+    wave_set1 = _make_wave_set_with_slots(0, "Wave1", (4, 5), [0, 1])
+    wave_set2 = _make_wave_set_with_slots(1, "Wave2", (6, 7), [2, 3])
+
+    sample1a = FakeSample("digest-a", 4, (10, 20, 30))
+    sample1b = FakeSample("digest-b", 5, (40, 50, 60))
+    sample2a = FakeSample("digest-c", 6, (70, 80, 90))
+    sample2b = FakeSample("digest-d", 7, (100, 110, 120))
+    plan = wavedevice.PlannedWaveSend(
+        samples=(
+            wavedevice.PlannedWaveSample(
+                sample=sample1a, target_slot=0, source_waves=(0,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample1b, target_slot=1, source_waves=(0,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample2a, target_slot=2, source_waves=(1,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample2b, target_slot=3, source_waves=(1,)
+            ),
+        ),
+        keymaps=(),
+        remaps={0: 0, 1: 1},
+        panel=(),
+        base=0,
+        set_digests=(),
+    )
+
+    rows = librarywavesend.panel_rows([wave_set1, wave_set2], plan)
+    assert rows == ((0, "Wave1", 0, 1), (1, "Wave2", 2, 3))
+
+
+def test_panel_rows_refuses_gap_in_all_fresh_ranges() -> None:
+    """All-fresh ranges with a gap (0-1, 3-4) are refused."""
+    wave_set1 = _make_wave_set_with_slots(0, "Wave1", (4, 5), [0, 1])
+    wave_set2 = _make_wave_set_with_slots(1, "Wave2", (6, 7), [3, 4])
+
+    sample1a = FakeSample("digest-a", 4, (10, 20, 30))
+    sample1b = FakeSample("digest-b", 5, (40, 50, 60))
+    sample2a = FakeSample("digest-c", 6, (70, 80, 90))
+    sample2b = FakeSample("digest-d", 7, (100, 110, 120))
+    plan = wavedevice.PlannedWaveSend(
+        samples=(
+            wavedevice.PlannedWaveSample(
+                sample=sample1a, target_slot=0, source_waves=(0,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample1b, target_slot=1, source_waves=(0,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample2a, target_slot=3, source_waves=(1,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample2b, target_slot=4, source_waves=(1,)
+            ),
+        ),
+        keymaps=(),
+        remaps={0: 0, 1: 1},
+        panel=(),
+        base=0,
+        set_digests=(),
+    )
+
+    with pytest.raises(
+        wavedevice.WaveDeviceError, match="does not start at the next free slot"
+    ):
+        librarywavesend.panel_rows([wave_set1, wave_set2], plan)
+
+
+def test_panel_rows_refues_reused_true_plan() -> None:
+    """A plan with PlannedWaveSample(reused=True) refuses automatic rows."""
+    sample = FakeSample("digest-reused", 0, (10, 20, 30))
+    wave_set = _make_wave_set_with_slots(0, "TestWave", (0,), [5])
+    # Create a plan where the entry is marked reused=True
+    plan = wavedevice.PlannedWaveSend(
+        samples=(
+            wavedevice.PlannedWaveSample(
+                sample=sample, target_slot=5, source_waves=(0,), reused=True
+            ),
+        ),
+        keymaps=(),
+        remaps={0: 0},
+        panel=(),
+        base=0,
+        set_digests=(),
+    )
+
+    with pytest.raises(
+        wavedevice.WaveDeviceError,
+        match=r"references a reused device slot.*assign the panel manually",
+    ):
+        librarywavesend.panel_rows([wave_set], plan)

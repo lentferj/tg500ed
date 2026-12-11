@@ -567,6 +567,38 @@ def test_set_refuses_an_invalid_value_without_a_backup_or_write(
     assert device.reads == [(dumps.FMT_VOICE, 0, 0)]
 
 
+def test_set_refuses_a_value_outside_the_documented_range(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    device = FakeDevice()
+    fake_connect(monkeypatch, device)
+    safety = tmp_path / "safety"
+
+    code = cli.main(
+        [
+            "--port",
+            "Fake",
+            "--allow-write",
+            "--yes",
+            "set",
+            "int1-voices",
+            "0",
+            "effect_mode",
+            "3",
+            "--safety",
+            str(safety),
+        ]
+    )
+
+    assert code == 2
+    assert "effect mode: value must be 0..2, got 3" in capsys.readouterr().err
+    assert device.writes == []
+    assert not safety.exists()
+    assert device.reads == [(dumps.FMT_VOICE, 0, 0)]
+
+
 def test_set_refuses_an_unknown_parameter_before_reading(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

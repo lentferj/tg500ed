@@ -154,6 +154,31 @@ async def test_bump_then_enter_writes_the_record_with_read_back(
 
 
 @pytest.mark.asyncio
+async def test_bump_at_the_documented_maximum_stays_at_maximum(
+    app: app_module.Tg500edApp,
+) -> None:
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _wait_device(app, pilot)
+        bank = banks.bank(app.profile_obj, "int1-voices")
+        screen = app._editor_screen_for(bank, 0, page="effect")
+        app.push_screen(screen)
+        await pilot.pause()
+        binding = screen.screen_data.bindings_list[0]
+        assert binding.key == "effect_mode"
+        assert binding.documented_range() == (0, 2)
+        binding.set(screen._edited, 2)
+
+        await pilot.press("plus")
+        await pilot.pause()
+
+        assert int(binding.get(screen._edited)) == 2
+        assert screen._dirty
+        status = str(screen.query_one("#editor-status").render())
+        assert "effect mode = 2" in status
+
+
+@pytest.mark.asyncio
 async def test_commit_refuses_without_an_armed_gate(app: app_module.Tg500edApp) -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -382,3 +407,109 @@ async def test_name_is_editable_and_saved_with_the_record(
         await pilot.press("u")
         await pilot.pause()
         assert screen.current_name == original
+
+
+@pytest.mark.asyncio
+async def test_undo_different_record_leaves_editor_unchanged(
+    app: app_module.Tg500edApp,
+) -> None:
+    """Undo of a write to a different slot does not modify this editor's buffer."""
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        device = await _wait_device(app, pilot)
+        app.action_arm_write()
+
+        # Open editor for voice slot 1
+        bank = banks.bank(app.profile_obj, "int1-voices")
+        screen1 = app._editor_screen_for(bank, 1)
+        app.push_screen(screen1)
+        await pilot.pause()
+        assert screen1.target is not None
+        _fmt1, _mt1, mn1 = screen1.target
+        assert mn1 == 1
+
+        # Capture initial state of editor 1
+        baseline1 = bytes(screen1._baseline or b"")
+        edited1_before = bytes(screen1._edited or b"")
+        dirty1_before = screen1._dirty
+
+        # Write to voice slot 0 (different record)
+        screen0 = app._editor_screen_for(bank, 0)
+        app.push_screen(screen0)
+        await pilot.pause()
+        await pilot.press("plus")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(device.writes) == 1
+        assert device.writes[0].mn == 0
+
+        # Go back to editor for slot 1
+        app.pop_screen()
+        await pilot.pause()
+
+        # Now undo - this should undo the write to slot 0, but editor 1 unchanged
+        await pilot.press("u")
+        await pilot.pause()
+
+        # Verify editor 1's buffer, baseline, and dirty flag are unchanged
+        assert bytes(screen1._edited or b"") == edited1_before
+        assert bytes(screen1._baseline or b"") == baseline1
+        assert screen1._dirty == dirty1_before
+        status = str(screen1.query_one("#editor-status").render())
+        assert "different record" in status
+        assert "this editor is unchanged" in status
+
+
+@pytest.mark.asyncio
+async def test_enter_after_undo_different_record_writes_current_editors_data(
+    app: app_module.Tg500edApp,
+) -> None:
+    """After undo of a different record, enter still writes this editor's data."""
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        device = await _wait_device(app, pilot)
+        app.action_arm_write()
+
+        # Open editor for voice slot 1
+        bank = banks.bank(app.profile_obj, "int1-voices")
+        screen1 = app._editor_screen_for(bank, 1)
+        app.push_screen(screen1)
+        await pilot.pause()
+
+        # Modify editor 1's buffer
+        binding1 = screen1.screen_data.bindings_list[0]
+        before_val = int(binding1.get(screen1._edited))
+        await pilot.press("plus")
+        await pilot.pause()
+        after_val = int(binding1.get(screen1._edited))
+        assert after_val == before_val + 1
+        assert screen1._dirty
+
+        # Write to voice slot 0 (different record)
+        screen0 = app._editor_screen_for(bank, 0)
+        app.push_screen(screen0)
+        await pilot.pause()
+        await pilot.press("plus")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(device.writes) == 1
+        assert device.writes[0].mn == 0
+
+        # Go back to editor for slot 1
+        app.pop_screen()
+        await pilot.pause()
+
+        # Undo the write to slot 0
+        await pilot.press("u")
+        await pilot.pause()
+
+        # Now commit editor 1's changes - should write slot 1's data, not slot 0's
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(device.writes) == 3  # write slot 0, undo (inverse), write slot 1
+        written = device.writes[-1]
+        assert written.mn == 1
+        # The value should be editor 1's modified value
+        assert int(binding1.get(written.data)) == after_val

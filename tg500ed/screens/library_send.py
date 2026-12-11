@@ -435,6 +435,7 @@ def _write_rows(  # noqa: C901, PLR0912, PLR0915
     # Plan and validate every target before the first write: an overrun
     # must refuse without leaving a half-sent selection behind.
     planned: list[tuple[Any, int, dumps.Record]] = []
+    used: set[int] = set()
     sequential = first
     for index, row in enumerate(rows):
         if index in payloads:
@@ -442,18 +443,23 @@ def _write_rows(  # noqa: C901, PLR0912, PLR0915
         else:
             data = bytes(getattr(row, "record", b"") or b"")
         # stored slot: the row's own slot when it is a valid index here,
-        # else sequential from the bank start.  Never walk past the bank:
-        # memory types collide, so an overrun would spill into another
-        # kind's records.
+        # and not already used by an earlier planned row.
+        # Otherwise allocate the next unused sequential slot from the bank
+        # start, skipping used slots, and never exceed first + count.
         slot = getattr(row, "slot", None)
         if isinstance(slot, bool) or not isinstance(slot, int):
             mn = sequential
         elif first <= slot < first + count:
-            mn = slot
+            mn = slot if slot not in used else sequential
         else:
+            # slot outside the valid bank range, fall back sequentially
             mn = sequential
+        # Advance past any already-used slots.
+        while mn in used:
+            mn += 1
         if not first <= mn < first + count:
             raise ValueError(f"{label} has {count} slot(s); refusing to write {mn:03d}")
+        used.add(mn)
         try:
             frame = messages.bulk_dump(0, fmt, mt, mn, data)
             record = dumps.parse_dump(frame)

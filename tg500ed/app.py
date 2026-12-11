@@ -5116,6 +5116,35 @@ class Tg500edApp(App):
             warning = "no SY85WVALL image in the source; records only"
             if self._import_wave_error:
                 warning += f" ({self._import_wave_error})"
+            # Library import path: detect voices that need sample assets but
+            # cannot be resolved without a WVALL image.  These must be refused
+            # at write time; the L screen (i) should be used for sample-aware
+            # library sends.
+            is_library = self._import_from_library or (
+                getattr(self._import_source, "container", "") == "library"
+            )
+            if is_library:
+                unresolved_library: list[tuple[str, int, int]] = []
+                for record in self._import_records():
+                    if sampleplan.record_needs_samples(record):
+                        try:
+                            vw = sampleplan.parse_voice_wave(bytes(record.raw))
+                        except sampleplan.SamplePlanError:
+                            continue
+                        bank = str(getattr(record, "source_bank", "") or "")
+                        number = int(getattr(record, "mn", record.index))
+                        unresolved_library.append((bank, number, vw.number))
+                if unresolved_library:
+                    self._pending_unresolved_waves = tuple(unresolved_library)
+                    described = ", ".join(
+                        f"{bank or 'source'} {number:03d} -> wave {wave:02d}"
+                        for bank, number, wave in unresolved_library
+                    )
+                    warning = (
+                        "library import cannot resolve sample assets for "
+                        f"{described}; use the L library screen (i) for a "
+                        f"sample-aware send"
+                    )
             self._pending_sample_warnings = [warning]
             return plan
         wave_data, image, _wave_path = found

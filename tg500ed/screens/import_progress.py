@@ -120,8 +120,21 @@ class ImportProgressScreen(ModalScreen[None]):
         except Exception:
             pass
 
+    def _worker_running(self) -> bool:
+        """True while any write worker that owns this dialog is active.
+
+        File imports set ``_import_running``; library wave sends set
+        ``_library_wave_running``.  Watching only the former dismissed the
+        dialog (and ignored Esc) while a library send was still writing.
+        """
+        app = getattr(self, "app", None)
+        return bool(
+            getattr(app, "_import_running", False)
+            or getattr(app, "_library_wave_running", False)
+        )
+
     def _watch_worker(self) -> None:
-        if not getattr(self.app, "_import_running", False):
+        if not self._worker_running():
             self._dismiss_if_present()
 
     def _show(self) -> None:
@@ -171,7 +184,7 @@ class ImportProgressScreen(ModalScreen[None]):
     def action_request_stop(self) -> None:
         # A finished worker leaves this dialog with nothing to stop; Esc/q
         # must always be a way out, not a second request that nobody reads.
-        if not getattr(self.app, "_import_running", False):
+        if not self._worker_running():
             self._dismiss_if_present()
             return
         if self._request_stop:

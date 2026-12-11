@@ -1415,6 +1415,17 @@ def _commit_edit(  # noqa: PLR0913, PLR0917 -- the edit context is the signature
     """Validate, take a full safety backup, then write and read back."""
     try:
         before = binding.get(record.data)
+        low, high = model.scheme_range(binding.encoding, binding.param.bits)
+        if low <= args.value <= high:
+            documented = binding.documented_range()
+            if documented is not None:
+                doc_low, doc_high = documented
+                if not doc_low <= args.value <= doc_high:
+                    raise CliError(
+                        f"{binding.param.name}: value must be "
+                        f"{doc_low}..{doc_high}, got {args.value}",
+                        code=2,
+                    )
         data = table.set(record.data, binding.key, args.value)
     except ValueError as exc:
         raise CliError(str(exc), code=2) from None

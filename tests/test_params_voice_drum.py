@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import pytest
 
-from tg500 import params
+from tg500 import model, params
 from tg500.params import (
     DRUM,
     MULTI,
@@ -828,3 +828,101 @@ def test_tables_contain_voice_and_drum() -> None:
 def test_voice_and_drum_validate() -> None:
     VOICE.validate()
     DRUM.validate()
+
+
+# --- Binding writes honour the documented data range -------------------------
+# tests/test_model.py does not exist, so the Binding.set_user() and
+# documented_range() tests live here next to the voice table they exercise.
+
+
+def _synthetic_binding(
+    encoding: params.Encoding,
+    *,
+    display_min: int | str | None = None,
+    display_max: int | str | None = None,
+) -> model.Binding:
+    """A Binding for an invented row, used to reach the non-numeric case."""
+    param = params.Param(
+        name="invented",
+        group=params.G_VOICE,
+        subgroup=0,
+        bulk=0,
+        param=1,
+        bits=7,
+        shift=0,
+        data_min=0,
+        data_max=127,
+        display_min=display_min,
+        display_max=display_max,
+        encoding=encoding,
+    )
+    return model.Binding(
+        param=param,
+        offset=0,
+        offset_hi=None,
+        width=7,
+        shift=0,
+        encoding=encoding,
+    )
+
+
+def test_documented_range_returns_the_manual_range() -> None:
+    effect_mode = model.VOICE_BINDINGS.by_key["effect_mode"]
+    assert effect_mode.encoding is params.RAW
+    assert effect_mode.documented_range() == (0, 2)
+
+    fine_tune = model.VOICE_BINDINGS.by_key["fine_tune"]
+    assert fine_tune.encoding is params.OFFSET64
+    assert fine_tune.documented_range() == (-63, 63)
+
+    invented = _synthetic_binding(
+        params.OFFSET64, display_min="low", display_max="high"
+    )
+    assert invented.documented_range() is None
+
+
+def test_effect_mode_set_user_refuses_undefined_values() -> None:
+    binding = model.VOICE_BINDINGS.by_key["effect_mode"]
+    assert binding.param.bits == 7
+    assert binding.documented_range() == (0, 2)
+
+    data = bytearray(206)
+    for value in (0, 1, 2):
+        binding.set_user(data, value)
+        assert binding.get(data) == value
+
+    data[binding.offset] = 0x2A
+    for value in (3, 127):
+        with pytest.raises(ValueError, match="effect mode"):
+            binding.set_user(data, value)
+        assert data[binding.offset] == 0x2A
+
+
+def test_set_still_accepts_values_outside_the_documented_range() -> None:
+    # Low-level record construction is deliberately unrestricted.
+    binding = model.VOICE_BINDINGS.by_key["effect_mode"]
+    data = bytearray(206)
+    for value in (3, 127):
+        binding.set(data, value)
+        assert binding.get(data) == value
+
+    out = model.VOICE_BINDINGS.set(bytes(206), "effect_mode", 3)
+    assert model.VOICE_BINDINGS.get(out, "effect_mode") == 3
+
+
+@pytest.mark.parametrize(
+    ("key", "top"),
+    [
+        ("wave_memory_bank", 3),
+        ("fixed_mode_note_note_shift", 127),
+    ],
+)
+def test_row_whose_data_range_fills_its_width_accepts_the_top(
+    key: str, top: int
+) -> None:
+    binding = model.VOICE_BINDINGS.by_key[key]
+    assert binding.documented_range() == (0, (1 << binding.width) - 1)
+
+    data = bytearray(206)
+    binding.set_user(data, top)
+    assert binding.get(data) == top
