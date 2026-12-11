@@ -25,7 +25,7 @@ write.  The device manifest is updated only after the records were written.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -66,6 +66,8 @@ class LibraryWaveResult:
     panel: tuple[tuple[int, str, int, int], ...]
     sent_samples: int
     reused_samples: int
+    #: Why automatic panel assignment was not offered, when it was not.
+    panel_warning: str = ""
 
 
 def device_state_path(app: Any) -> str:
@@ -161,19 +163,70 @@ def resolve_record_ids(
                 pass
 
 
+def _clamped_app_waveform_base(app: Any) -> int:
+    """The app's import cursor, clamped to the device's 64 waveform blocks."""
+    try:
+        value = int(getattr(app, "_waveform_base", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+    return min(max(value, 0), 63)
+
+
+def _share_waveform_cursor(app: Any, next_waveform: int) -> int:
+    """Raise the app's import cursor to the committed device cursor.
+
+    File imports and library sends allocate the same device waveform numbers,
+    so both paths must advance one monotonic cursor.  The app cursor is
+    clamped to 63 and persisted through ``_save_waveform_base`` when the app
+    provides it.
+    """
+    current = _clamped_app_waveform_base(app)
+    try:
+        target = min(63, max(current, int(next_waveform)))
+    except (TypeError, ValueError):
+        return current
+    try:
+        app._waveform_base = target
+    except Exception:
+        return current
+    save = getattr(app, "_save_waveform_base", None)
+    if callable(save):
+        try:
+            save()
+        except Exception:
+            pass
+    return target
+
+
 def plan_for_rows(
-    app: Any, store: Any, rows: list[Any], *, ids: list[int] | None = None
+    app: Any,
+    store: Any | None,
+    rows: list[Any],
+    *,
+    ids: list[int] | None = None,
+    sets: Sequence[Any] | None = None,
 ) -> tuple[
     wavedevice.PlannedWaveSend,
     dict[str, int],
     list[sampleplan.SampleSlot],
-    list[waveassets.StoredWaveSet],
+    list[Any],
 ]:
-    """Plan sample/keymap/remap work for library rows with linked assets."""
+    """Plan sample/keymap/remap work for library rows with linked assets.
+
+    If ``sets`` is provided, it is used directly and ``store`` is not read.
+    Otherwise ``store`` must be a valid WaveAssetStore and ``sets`` will be
+    resolved via ``store.sets_for_records(ids)``.
+    """
     if ids is None:
         ids = resolve_record_ids(app, rows)
-    sets = store.sets_for_records(ids)
-    if not sets:
+    resolved_sets: list[Any]
+    if sets is None:
+        if store is None:
+            raise ValueError("plan_for_rows requires either store or pre-resolved sets")
+        resolved_sets = list(store.sets_for_records(ids))
+    else:
+        resolved_sets = list(sets)
+    if not resolved_sets:
         raise wavedevice.WaveDeviceError("no linked wave assets")
     device = app.device
     timeout = float(getattr(app, "_import_timeout", 2.0) or 2.0)
@@ -182,14 +235,26 @@ def plan_for_rows(
     client = sds.SdsClient(device.transport, channel=int(app.channel), timeout=timeout)
     present = wavedevice.target_sample_digests(client, slots)
     state = wavedevice.DeviceWaveState.load(device_state_path(app))
+    # The file-import path keeps its cursor in the app (wave_state.json), the
+    # library path keeps its own here.  Both allocate the same device
+    # waveforms, so plan from the higher cursor and never hand out a block
+    # that the other path already assigned.
+    app_base = _clamped_app_waveform_base(app)
+    if state.next_waveform < app_base:
+        state = replace(state, next_waveform=app_base)
     plan = wavedevice.plan_wave_send(
-        sets, occupied=occupied, state=state, present=present
+        resolved_sets, occupied=occupied, state=state, present=present
     )
-    return plan, present, slots, sets
+    return plan, present, slots, resolved_sets
 
 
-def _target_wave_for_source(plan: wavedevice.PlannedWaveSend, source_wave: int) -> int:
-    return int(plan.remaps.get(source_wave, source_wave))
+def _target_wave_for_source(
+    plan: wavedevice.PlannedWaveSend,
+    source_wave: int,
+    set_digest: str | None = None,
+) -> int:
+    remaps = plan.remaps if set_digest is None else plan.remap_for_set(set_digest)
+    return int(remaps.get(source_wave, source_wave))
 
 
 def _sample_digest_for_entry(entry: wavedevice.PlannedWaveSample) -> str:
@@ -264,42 +329,127 @@ def synthetic_plan(
     return planned, samples, keymaps, reused
 
 
+def _validate_panel_rows(
+    sets: Sequence[Any], plan: wavedevice.PlannedWaveSend
+) -> list[tuple[int, str, int, int]]:
+    """Validate and build panel-assignment rows.
+
+    Ensures each waveform's target slots are contiguous and in source order,
+    the range length matches the sample count, and ranges across waveforms
+    are ascending non-overlapping (each From >= previous To + 1, except
+    when multiple waveforms share the exact same single slot).
+
+    Raises WaveDeviceError with a message telling the operator to assign
+    manually if validation fails.
+    """
+    rows: list[tuple[int, str, int, int]] = []
+    previous_to = -1
+    for wave_set in sets:
+        for waveform in wave_set.waveforms:
+            target_wave = _target_wave_for_source(
+                plan, waveform.number, wave_set.set_digest
+            )
+            target_slots = [
+                entry.target_slot
+                for entry in plan.samples
+                if (wave_set.set_digest, waveform.number) in entry.source_wave_sets
+                or (
+                    not entry.source_wave_sets and waveform.number in entry.source_waves
+                )
+            ]
+            if not target_slots:
+                continue
+
+            # Validate contiguous ascending slots matching source order
+            expected_count = len(waveform.samples)
+            if len(target_slots) != expected_count:
+                raise wavedevice.WaveDeviceError(
+                    f"waveform {waveform.name} (target {target_wave}) has "
+                    f"{len(target_slots)} target slots but {expected_count} samples; "
+                    "cannot program panel range automatically"
+                )
+            # Check contiguous: max - min + 1 == count
+            min_slot = min(target_slots)
+            max_slot = max(target_slots)
+            if max_slot - min_slot + 1 != expected_count:
+                raise wavedevice.WaveDeviceError(
+                    f"waveform {waveform.name} (target {target_wave}) target slots "
+                    f"{target_slots} are not contiguous; "
+                    "cannot program panel range automatically"
+                )
+            # Check slot order matches source order (ascending)
+            if target_slots != sorted(target_slots):
+                raise wavedevice.WaveDeviceError(
+                    f"waveform {waveform.name} (target {target_wave}) target slots "
+                    f"{target_slots} are not in ascending order; "
+                    "cannot program panel range automatically"
+                )
+
+            from_slot = min_slot
+            to_slot = max_slot
+
+            # Validate range length matches sample count (extra = samples - 1)
+            if to_slot - from_slot != expected_count - 1:
+                raise wavedevice.WaveDeviceError(
+                    f"waveform {waveform.name} (target {target_wave}) range "
+                    f"{from_slot}-{to_slot} length {to_slot - from_slot + 1} "
+                    f"does not match sample count {expected_count}; "
+                    "cannot program panel range automatically"
+                )
+
+            # Across waveforms: ascending non-overlapping ranges.
+            # Allow multiple waveforms to share the exact same single slot
+            # (from_slot == to_slot == previous_to).
+            if from_slot <= previous_to and not (from_slot == to_slot == previous_to):
+                raise wavedevice.WaveDeviceError(
+                    f"waveform {waveform.name} (target {target_wave}) range "
+                    f"{from_slot}-{to_slot} starts at or before previous range end "
+                    f"{previous_to}; ranges must be ascending and "
+                    "non-overlapping; cannot program panel range automatically"
+                )
+
+            rows.append((target_wave, waveform.name, from_slot, to_slot))
+            previous_to = to_slot
+
+    rows.sort(key=lambda row: row[0])
+    return rows
+
+
 def panel_rows(
-    sets: list[waveassets.StoredWaveSet], plan: wavedevice.PlannedWaveSend
+    sets: Sequence[Any], plan: wavedevice.PlannedWaveSend
 ) -> tuple[tuple[int, str, int, int], ...]:
     """Panel-assignment rows (target wave, name, from slot, to slot).
 
     From/To are recomputed from *target* slots so the operator programs the
     slot range that actually holds the sample on the device.
+
+    Validates that each waveform's target slots are contiguous ascending and
+    the range length equals the sample count. Also validates that ranges
+    across waveforms are ascending and non-overlapping. Raises
+    WaveDeviceError with a message telling the operator to assign manually
+    if validation fails.
     """
-    rows: list[tuple[int, str, int, int]] = []
-    for wave_set in sets:
-        for waveform in wave_set.waveforms:
-            target_wave = _target_wave_for_source(plan, waveform.number)
-            target_slots = [
-                entry.target_slot
-                for entry in plan.samples
-                if waveform.number in entry.source_waves
-            ]
-            if not target_slots:
-                continue
-            rows.append(
-                (target_wave, waveform.name, min(target_slots), max(target_slots))
-            )
-    rows.sort(key=lambda row: row[0])
-    return tuple(rows)
+    validated = _validate_panel_rows(sets, plan)
+    return tuple(validated)
 
 
 def panel_steps(
     rows: list[tuple[int, str, int, int]],
 ) -> list[tuple[int, tuple[str, ...]]]:
-    """Build proven panel-assignment switch sequences from target rows.
+    """Build proven panel-assignment switch sequences from validated target rows.
 
-    Each row is ``(target_wave, name, from_slot, to_slot)``.  The operator
-    starts on ``W00 Assign (first block)``; each row's sequence advances by
-    ``target_wave - previous_target`` presses of ``plus`` before assigning, so
-    reused and newly allocated blocks that are not contiguous still land on
-    the right waveform.  The extra taps are ``to_slot - from_slot``.
+    Each row is ``(target_wave, name, from_slot, to_slot)`` where the ranges
+    have been validated by ``panel_rows`` to be contiguous, ascending, and
+    non-overlapping, with ``to_slot - from_slot == sample_count - 1``.
+
+    The operator starts on ``W00 Assign (first block)``; each row's sequence
+    advances by ``target_wave - previous_target`` presses of ``plus`` before
+    assigning, so reused and newly allocated blocks that are not contiguous
+    still land on the right waveform.  The extra taps are
+    ``to_slot - from_slot`` (which equals ``sample_count - 1`` for valid rows).
+
+    Raises WaveDeviceError if any row has ``from_slot > to_slot`` (inverted
+    range) or if target waveforms are not in ascending order.
     """
     result: list[tuple[int, tuple[str, ...]]] = []
     previous = 0
@@ -309,7 +459,12 @@ def panel_steps(
             raise wavedevice.WaveDeviceError(
                 f"panel rows are not in waveform order: {target_wave} after {previous}"
             )
-        extra = max(0, to_slot - from_slot)
+        if from_slot > to_slot:
+            raise wavedevice.WaveDeviceError(
+                f"panel row for waveform {target_wave} has inverted range "
+                f"{from_slot}-{to_slot}; from_slot must be <= to_slot"
+            )
+        extra = to_slot - from_slot
         steps = list(panelseq.assignment_steps(extra, advance=False))
         if gap:
             # ``assignment_steps(advance=False)`` opens with a fixed
@@ -324,34 +479,113 @@ def panel_steps(
     return result
 
 
-def remapped_payloads(rows: list[Any], remaps: dict[int, int]) -> dict[int, bytes]:
+def remapped_payloads(
+    rows: list[Any],
+    remaps: Mapping[int, int] | Sequence[Mapping[int, int]],
+) -> dict[int, bytes]:
     """Remapped voice payloads for rows whose waveform reference changed.
 
     Keys are the row's positional index in ``rows``.  Position is the only
     key that is unambiguous when a selection mixes database rows (with an
     ``id``) and hand-off rows such as ``SourceRow`` (without one); the writer
     looks payloads up by the same position.
+
+    ``remaps`` is either one mapping applied to every row (the legacy,
+    single-set form) or a sequence parallel to ``rows`` with each row's own
+    set mapping.  The latter keeps equal source wave numbers from different
+    sets apart.
     """
+    if isinstance(remaps, Mapping):
+        row_remaps: Sequence[Mapping[int, int]] = [remaps] * len(rows)
+    else:
+        row_remaps = remaps
+        if len(row_remaps) != len(rows):
+            raise ValueError(
+                f"expected one remap per row ({len(rows)}), got {len(row_remaps)}"
+            )
     payloads: dict[int, bytes] = {}
     for index, row in enumerate(rows):
         if str(getattr(row, "kind", "")) != dumps.VOICE:
             continue
         original = bytes(getattr(row, "record", b""))
-        remapped = wavedevice.remap_voice_payload(original, remaps)
+        remapped = wavedevice.remap_voice_payload(original, row_remaps[index])
         if remapped != original:
             payloads[index] = remapped
     return payloads
 
 
-def send_selection(  # noqa: PLR0913
+def _remaps_for_rows(  # noqa: PLR0913, PLR0917
+    store: Any | None,
+    plan: wavedevice.PlannedWaveSend,
+    ids: Sequence[int],
+    row_count: int,
+    sets: Sequence[Any] | None = None,
+    row_set_digests: Sequence[str] | None = None,
+) -> dict[int, int] | list[dict[int, int]]:
+    """Per-row waveform remaps, resolved through each row's linked set.
+
+    A single-set plan (or a store that cannot resolve record links) keeps the
+    legacy global mapping.  With several sets each row uses the map of the set
+    linked to its record id, so equal source wave numbers in different sets
+    cannot overwrite each other.
+
+    If ``sets`` is provided (pre-resolved), it is used to build a set_digest
+    -> remap mapping instead of querying the store.  ``row_set_digests`` is
+    the authoritative per-row set link when the store connection is no longer
+    available (the TUI resolves it on the UI thread).
+    """
+    if len(plan.remaps_by_set) <= 1:
+        return plan.remaps
+    if row_set_digests is not None:
+        if len(row_set_digests) != row_count:
+            raise ValueError(
+                f"expected one set digest per row ({row_count}), "
+                f"got {len(row_set_digests)}"
+            )
+        return [plan.remap_for_set(digest) for digest in row_set_digests]
+    # Build a set_digest -> remap mapping from pre-resolved sets if available
+    if sets is not None:
+        set_digest_to_remap = {
+            wave_set.set_digest: plan.remap_for_set(wave_set.set_digest)
+            for wave_set in sets
+        }
+        # We still need to know which set each row belongs to.
+        # If store is available, use it. Otherwise, we can't do per-row remaps
+        # without a way to link records to sets, so fall back to global.
+        resolver = getattr(store, "set_for_record", None) if store is not None else None
+        if not callable(resolver):
+            return plan.remaps
+        from_sets: list[dict[int, int]] = []
+        for index in range(row_count):
+            record_id = ids[index] if index < len(ids) else None
+            wave_set = resolver(record_id) if record_id is not None else None
+            set_digest = getattr(wave_set, "set_digest", "") if wave_set else ""
+            from_sets.append(set_digest_to_remap.get(set_digest, {}))
+        return from_sets
+    # Legacy path: use store directly
+    resolver = getattr(store, "set_for_record", None)
+    if not callable(resolver):
+        return plan.remaps
+    per_row: list[dict[int, int]] = []
+    for index in range(row_count):
+        record_id = ids[index] if index < len(ids) else None
+        wave_set = resolver(record_id) if record_id is not None else None
+        set_digest = getattr(wave_set, "set_digest", "") if wave_set else ""
+        per_row.append(plan.remap_for_set(set_digest))
+    return per_row
+
+
+def send_selection(  # noqa: C901, PLR0913
     app: Any,
-    store: Any,
+    store: Any | None,
     rows: list[Any],
     *,
     verify: str = "full",
     cancel: Callable[[], bool] | None = None,
     on_status: Callable[[str], None] | None = None,
     ids: list[int] | None = None,
+    sets: Sequence[Any] | None = None,
+    row_set_digests: Sequence[str] | None = None,
 ) -> LibraryWaveResult:
     """Send missing samples/keymaps and write remapped records for ``rows``.
 
@@ -364,6 +598,8 @@ def send_selection(  # noqa: PLR0913
       status string.
     - ``ids`` are pre-resolved library record IDs; when omitted they are
       resolved via ``resolve_record_ids``.
+    - ``sets`` are pre-resolved wave asset sets; when provided, ``store`` is
+      not used for reading and may be ``None``.
     """
 
     def _check_cancel() -> None:
@@ -375,7 +611,10 @@ def send_selection(  # noqa: PLR0913
             on_status(text)
 
     _status("reading the device inventory ...")
-    plan, present, slots, sets = plan_for_rows(app, store, rows, ids=ids)
+    resolved_ids = ids if ids is not None else resolve_record_ids(app, rows)
+    plan, present, slots, resolved_sets = plan_for_rows(
+        app, store, rows, ids=resolved_ids, sets=sets
+    )
     _check_cancel()
 
     _status("hashing device samples ...")
@@ -389,7 +628,17 @@ def send_selection(  # noqa: PLR0913
         if fit:
             raise wavedevice.WaveDeviceError(fit)
 
-    payloads = remapped_payloads(rows, plan.remaps)
+    payloads = remapped_payloads(
+        rows,
+        _remaps_for_rows(
+            store,
+            plan,
+            resolved_ids,
+            len(rows),
+            resolved_sets,
+            row_set_digests,
+        ),
+    )
 
     def record_writer(_plan: object) -> None:
         from tg500ed.screens import library_send as _library_send
@@ -431,12 +680,23 @@ def send_selection(  # noqa: PLR0913
     # pressed cancel during the final steps, so the next send can reuse it.
     _status("updating the device manifest ...")
     state = wavedevice.DeviceWaveState.load(device_state_path(app))
-    wavedevice.commit_wave_state(state, plan)
+    committed = wavedevice.commit_wave_state(state, plan)
+    # Keep the import cursor in step with the committed device cursor.
+    _share_waveform_cursor(app, committed.next_waveform)
+    panel: tuple[tuple[int, str, int, int], ...] = ()
+    panel_warning = ""
+    try:
+        panel = panel_rows(resolved_sets, plan)
+    except wavedevice.WaveDeviceError as exc:
+        # Records and samples are already written; an unprogrammable panel
+        # range only means the operator must assign it by hand.
+        panel_warning = str(exc)
     return LibraryWaveResult(
         plan=plan,
         execution=execution,
         remaps=dict(plan.remaps),
-        panel=panel_rows(sets, plan),
+        panel=panel,
         sent_samples=len(samples),
         reused_samples=reused,
+        panel_warning=panel_warning,
     )

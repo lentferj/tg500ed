@@ -139,6 +139,95 @@ def test_panel_steps_non_contiguous_targets_advance_by_gap() -> None:
     assert steps[1][1].count("plus") == 2 + 3 + 2
 
 
+def test_panel_steps_ranges_starting_above_zero() -> None:
+    """Valid ranges starting above zero produce correct steps."""
+    # Waveforms at target 0 and 1, but slot ranges start at 10 and 20
+    rows = [
+        (0, "Wave0", 10, 12),  # extra=2
+        (1, "Wave1", 20, 23),  # extra=3, advance=1
+    ]
+    steps = librarywavesend.panel_steps(rows)
+    assert len(steps) == 2
+    # Wave0: no advance, extra=2
+    assert steps[0][0] == 0
+    assert steps[0][1].count("plus") == 2 + 2
+    assert "right" in steps[0][1]
+    # Wave1: advance by 1, extra=3
+    assert steps[1][0] == 1
+    assert steps[1][1].count("plus") == 1 + 2 + 3
+    assert "right" in steps[1][1]
+
+
+def test_panel_rows_ranges_starting_above_zero() -> None:
+    """panel_rows accepts valid ranges starting above zero."""
+    # Create wave sets with target slots starting at 10
+    wave_set = SimpleNamespace(
+        id=1,
+        set_digest="set-digest-1",
+        waveforms=(
+            SimpleNamespace(
+                number=0, name="Wave0", samples=(4, 5), from_sample=4, to_sample=5
+            ),
+        ),
+        samples=(
+            SimpleNamespace(digest="digest-a", number=4, frames=3, words=(10, 20, 30)),
+            SimpleNamespace(digest="digest-b", number=5, frames=3, words=(40, 50, 60)),
+        ),
+        keymaps={},
+    )
+
+    # Plan with target slots 10, 11
+    from tg500 import sds, wavedevice
+
+    class FakeSample:
+        def __init__(self, digest: str, number: int):
+            self.digest = digest
+            self.number = number
+            self.frames = 3
+            self.words = (10, 20, 30)
+
+        def to_sds(self) -> sds.SdsSample:
+            return sds.SdsSample(
+                header=sds.SampleHeader(
+                    channel=0,
+                    number=self.number,
+                    bits=16,
+                    period_ns=22676,
+                    frames=3,
+                    loop_start=0,
+                    loop_end=0,
+                    loop_type=sds.LOOP_OFF,
+                ),
+                words=self.words,
+            )
+
+    sample_a = FakeSample("digest-a", 4)
+    sample_b = FakeSample("digest-b", 5)
+    plan = wavedevice.PlannedWaveSend(
+        samples=(
+            wavedevice.PlannedWaveSample(
+                sample=sample_a, target_slot=10, source_waves=(0,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample_b, target_slot=11, source_waves=(0,)
+            ),
+        ),
+        keymaps=(),
+        remaps={0: 0},
+        panel=(),
+        base=0,
+        set_digests=(),
+    )
+
+    rows = librarywavesend.panel_rows([wave_set], plan)
+    assert rows == ((0, "Wave0", 10, 11),)
+
+    # Verify panel_steps works with these rows
+    steps = librarywavesend.panel_steps(list(rows))
+    assert steps[0][0] == 0
+    assert steps[0][1].count("plus") == 2 + 1  # enable(2) + extra(1)
+
+
 def test_panel_steps_refuses_out_of_order_rows() -> None:
     """A decreasing target would drive the panel backwards."""
     with pytest.raises(wavedevice.WaveDeviceError):
@@ -758,10 +847,18 @@ async def test_start_library_wave_send_opens_the_store_once(
 
     received: dict[str, Any] = {}
 
-    def record_worker(store: Any, rows: list[Any], *, ids: Any = None) -> None:
-        received["store"] = store
+    def record_worker(
+        rows: list[Any],
+        ids: list[int],
+        sets: list[Any],
+        row_set_digests: list[str] | None = None,
+    ) -> None:
+        received["store"] = "worker_called"
         received["ids"] = ids
-        store.close()
+        received["sets"] = sets
+        received["row_set_digests"] = row_set_digests
+        # The store is already closed by start_library_wave_send before calling worker
+        # So we don't close it here
 
     monkeypatch.setattr("tg500ed.librarywavesend.asset_store_for", make_store)
     monkeypatch.setattr(
@@ -776,6 +873,25 @@ async def test_start_library_wave_send_opens_the_store_once(
         assert app.start_library_wave_send([Row(1, "voice", b"x")]) is True
 
     assert len(opened) == 1
-    assert received["store"] is opened[0]
+    assert received["store"] == "worker_called"
     assert received["ids"] == [1]
+    assert received["sets"] is not None
     assert opened[0].closed is True
+
+
+def test_file_import_clears_a_deferred_library_panel_range(tmp_path: Path) -> None:
+    """A new file import must not inherit the previous library send's ranges."""
+    app = Tg500edApp(
+        device=cast(Any, SimpleNamespace(transport=object(), channel=0)),
+        demo=False,
+        port="fake",
+        library_path=str(tmp_path / "library.db"),
+        config_path=str(tmp_path / "config.toml"),
+    )
+    app._pending_panel_ranges = ((0, "OldLibraryWave", 0, 9),)
+    app._panel_assignment_pending = True
+    app._import_source = None
+
+    app._prepare_sample_phase(SimpleNamespace(steps=()))
+
+    assert app._pending_panel_ranges == ()

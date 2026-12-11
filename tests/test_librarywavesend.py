@@ -108,85 +108,14 @@ def test_plan_for_rows_raises_when_no_assets(
         librarywavesend.plan_for_rows(app, store, [Row(1, "voice", b"x")])
 
 
-def test_send_selection_reuses_present_and_remaps(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    app = make_app(tmp_path)
-    wave_set = make_set()
-    digest_a = wave_set.samples[0].to_sds()  # real digest computed by wavedevice
-    from tg500.waveassets import sample_digest
+def test_panel_rows_refuses_non_contiguous_reused_plus_new() -> None:
+    """panel_rows refuses when a waveform has reused + new non-contiguous slots."""
+    # Waveform with 2 samples, target slots [0, 8] (reused at 8, new at 0)
+    wave_set = _make_wave_set_with_slots(0, "TestWave", (4, 5), [0, 8])
+    plan = _make_plan_with_target_slots([0, 8])
 
-    digest_a = sample_digest(wave_set.samples[0].to_sds())
-    store = FakeStore([wave_set])
-    row = Row(7, "voice", voice_payload(3, 2))
-    slots = [
-        SimpleNamespace(number=0, occupied=False, frames=0),
-        SimpleNamespace(number=1, occupied=False, frames=0),
-    ]
-
-    monkeypatch.setattr("tg500.sampleplan.inventory", lambda *a, **k: slots)
-    monkeypatch.setattr(
-        "tg500.wavedevice.target_sample_digests", lambda *a, **k: {digest_a: 9}
-    )
-
-    captured: dict[str, object] = {}
-
-    def fake_execute(  # noqa: PLR0913
-        plan,
-        *,
-        device,
-        backup_dir,
-        samples,
-        keymaps,
-        record_plan,
-        record_writer,
-        panel_assignment_confirmed,
-    ):
-        captured["plan"] = plan
-        captured["samples"] = samples
-        captured["keymaps"] = keymaps
-        captured["backup_dir"] = str(backup_dir)
-        captured["panel_assignment_confirmed"] = panel_assignment_confirmed
-        record_writer(None)
-        return SimpleNamespace(failed=False, record_written=True, summary="ok")
-
-    monkeypatch.setattr("tg500.sampleexec.execute_sample_import", fake_execute)
-    monkeypatch.setattr("tg500.sampleexec.sample_ram_error", lambda *a, **k: None)
-
-    written: dict[str, object] = {}
-
-    def fake_write_rows(_app_obj, rows, *, payloads=None):
-        written["rows"] = rows
-        written["payloads"] = payloads
-        return {"label": "Voice1"}
-
-    monkeypatch.setattr("tg500ed.screens.library_send._write_rows", fake_write_rows)
-
-    result = librarywavesend.send_selection(app, store, [row])
-
-    samples = captured["samples"]
-    assert isinstance(samples, dict)
-    assert len(samples) == 1
-    # missing sample was retargeted to the allocated free slot
-    assert list(samples.keys()) == [0]
-    sent = next(iter(samples.values()))
-    assert sent.header.number == 0
-    # keymaps always present: reused slot 9 and new slot 0
-    keymaps = captured["keymaps"]
-    assert isinstance(keymaps, dict)
-    assert set(keymaps.keys()) == {9, 0}
-    assert captured["panel_assignment_confirmed"] is False
-    payloads = written["payloads"]
-    assert isinstance(payloads, dict)
-    remapped = payloads[0]
-    assert remapped[119] == 3
-    assert remapped[121] == 0  # target waveform base 0
-    assert result.sent_samples == 1
-    assert result.reused_samples == 1
-    assert result.panel == ((0, "ProPiano", 0, 9),)
-    state = wavedevice.DeviceWaveState.load(librarywavesend.device_state_path(app))
-    assert state.next_waveform == 1
-    assert state.set_bases["set-digest-1"] == 0
+    with pytest.raises(wavedevice.WaveDeviceError, match="not contiguous"):
+        librarywavesend.panel_rows([wave_set], plan)
 
 
 def test_capacity_error_before_executor(
@@ -350,3 +279,454 @@ def test_remapped_payloads_keys_by_position_even_when_rows_have_ids() -> None:
     assert set(payloads) == {0, 1}
     assert payloads[0] == payloads[1]
     assert payloads[0][121] == 0  # wave 2 remapped to 0
+
+
+def _make_wave_set_with_slots(
+    waveform_number: int,
+    waveform_name: str,
+    source_slots: tuple[int, ...],
+    target_slots: list[int],
+) -> SimpleNamespace:
+    """Create a fake wave set with specific source and target slots."""
+    samples = []
+    for i, src in enumerate(source_slots):
+        samples.append(FakeSample(f"digest-{src}", src, (10 + i, 20 + i, 30 + i)))
+    waveform = SimpleNamespace(
+        number=waveform_number,
+        name=waveform_name,
+        samples=source_slots,
+        from_sample=source_slots[0] if source_slots else 0,
+        to_sample=source_slots[-1] if source_slots else 0,
+    )
+    return SimpleNamespace(
+        id=1,
+        set_digest=f"set-digest-{waveform_number}",
+        waveforms=(waveform,),
+        samples=tuple(samples),
+        keymaps={},
+    )
+
+
+def _make_plan_with_target_slots(
+    target_slots: list[int], source_waves: tuple[int, ...] = (0,)
+) -> wavedevice.PlannedWaveSend:
+    """Create a PlannedWaveSend with specific target slots."""
+    entries = []
+    for i, slot in enumerate(target_slots):
+        sample = FakeSample(f"digest-{i}", i, (10, 20, 30))
+        entries.append(
+            wavedevice.PlannedWaveSample(
+                sample=sample,
+                target_slot=slot,
+                source_waves=source_waves,
+            )
+        )
+    return wavedevice.PlannedWaveSend(
+        samples=tuple(entries),
+        keymaps=(),
+        remaps={},
+        panel=(),
+        base=0,
+        set_digests=(),
+    )
+
+
+def test_panel_rows_refuses_non_contiguous_target_slots() -> None:
+    """Non-contiguous target slots (reused + new) raise WaveDeviceError."""
+    # Waveform with 2 samples, target slots [0, 8] (gap)
+    wave_set = _make_wave_set_with_slots(0, "TestWave", (4, 5), [0, 8])
+    plan = _make_plan_with_target_slots([0, 8])
+
+    with pytest.raises(wavedevice.WaveDeviceError, match="not contiguous"):
+        librarywavesend.panel_rows([wave_set], plan)
+
+
+def test_panel_rows_refuses_wrong_slot_count() -> None:
+    """Target slot count mismatch raises WaveDeviceError."""
+    # Waveform with 3 samples but only 2 target slots
+    wave_set = _make_wave_set_with_slots(0, "TestWave", (4, 5, 6), [0, 1])
+    plan = _make_plan_with_target_slots([0, 1])
+
+    with pytest.raises(
+        wavedevice.WaveDeviceError, match="has 2 target slots but 3 samples"
+    ):
+        librarywavesend.panel_rows([wave_set], plan)
+
+
+def test_panel_rows_refuses_slot_order_mismatch() -> None:
+    """Target slots not in ascending order raises WaveDeviceError."""
+    # Target slots [5, 0] instead of [0, 5] - fails contiguous check first
+    wave_set = _make_wave_set_with_slots(0, "TestWave", (4, 5), [5, 0])
+    plan = _make_plan_with_target_slots([5, 0])
+
+    with pytest.raises(wavedevice.WaveDeviceError, match="not contiguous"):
+        librarywavesend.panel_rows([wave_set], plan)
+
+
+def test_panel_rows_refuses_overlapping_ranges_across_waveforms() -> None:
+    """Overlapping ranges across waveforms raise WaveDeviceError."""
+    # First uses slots 0-1, second 1-2 (overlap at 1, different ranges).
+    wave_set1 = _make_wave_set_with_slots(0, "Wave1", (4, 5), [0, 1])
+    wave_set2 = _make_wave_set_with_slots(1, "Wave2", (6, 7), [1, 2])
+
+    sample1a = FakeSample("digest-a", 4, (10, 20, 30))
+    sample1b = FakeSample("digest-b", 5, (40, 50, 60))
+    sample2a = FakeSample("digest-c", 6, (70, 80, 90))
+    sample2b = FakeSample("digest-d", 7, (100, 110, 120))
+    plan = wavedevice.PlannedWaveSend(
+        samples=(
+            wavedevice.PlannedWaveSample(
+                sample=sample1a, target_slot=0, source_waves=(0,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample1b, target_slot=1, source_waves=(0,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample2a, target_slot=1, source_waves=(1,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample2b, target_slot=2, source_waves=(1,)
+            ),
+        ),
+        keymaps=(),
+        remaps={0: 0, 1: 1},
+        panel=(),
+        base=0,
+        set_digests=(),
+    )
+
+    with pytest.raises(
+        wavedevice.WaveDeviceError, match="starts at or before previous range end"
+    ):
+        librarywavesend.panel_rows([wave_set1, wave_set2], plan)
+
+
+def test_panel_rows_refuses_non_ascending_ranges_across_waveforms() -> None:
+    """Non-ascending ranges across waveforms raise WaveDeviceError."""
+    # First waveform at slots 4-5, second at slots 0-1 (goes backwards)
+    wave_set1 = _make_wave_set_with_slots(0, "Wave1", (4, 5), [4, 5])
+    wave_set2 = _make_wave_set_with_slots(1, "Wave2", (6, 7), [0, 1])
+
+    sample1a = FakeSample("digest-a", 4, (10, 20, 30))
+    sample1b = FakeSample("digest-b", 5, (40, 50, 60))
+    sample2a = FakeSample("digest-c", 6, (70, 80, 90))
+    sample2b = FakeSample("digest-d", 7, (100, 110, 120))
+    plan = wavedevice.PlannedWaveSend(
+        samples=(
+            wavedevice.PlannedWaveSample(
+                sample=sample1a, target_slot=4, source_waves=(0,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample1b, target_slot=5, source_waves=(0,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample2a, target_slot=0, source_waves=(1,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample2b, target_slot=1, source_waves=(1,)
+            ),
+        ),
+        keymaps=(),
+        remaps={0: 0, 1: 1},
+        panel=(),
+        base=0,
+        set_digests=(),
+    )
+
+    with pytest.raises(
+        wavedevice.WaveDeviceError, match="starts at or before previous range end"
+    ):
+        librarywavesend.panel_rows([wave_set1, wave_set2], plan)
+
+
+def test_panel_rows_accepts_contiguous_ascending_ranges() -> None:
+    """Contiguous ascending ranges are accepted and produce correct rows."""
+    # Single waveform with contiguous slots 0-1
+    wave_set = _make_wave_set_with_slots(0, "TestWave", (4, 5), [0, 1])
+    plan = _make_plan_with_target_slots([0, 1])
+
+    rows = librarywavesend.panel_rows([wave_set], plan)
+    assert rows == ((0, "TestWave", 0, 1),)
+
+
+def test_panel_rows_accepts_multiple_waveforms_ascending_ranges() -> None:
+    """Multiple waveforms with ascending non-overlapping ranges are accepted."""
+    wave_set1 = _make_wave_set_with_slots(0, "Wave1", (4, 5), [0, 1])
+    wave_set2 = _make_wave_set_with_slots(1, "Wave2", (6, 7), [2, 3])
+
+    sample1a = FakeSample("digest-a", 4, (10, 20, 30))
+    sample1b = FakeSample("digest-b", 5, (40, 50, 60))
+    sample2a = FakeSample("digest-c", 6, (70, 80, 90))
+    sample2b = FakeSample("digest-d", 7, (100, 110, 120))
+    plan = wavedevice.PlannedWaveSend(
+        samples=(
+            wavedevice.PlannedWaveSample(
+                sample=sample1a, target_slot=0, source_waves=(0,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample1b, target_slot=1, source_waves=(0,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample2a, target_slot=2, source_waves=(1,)
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=sample2b, target_slot=3, source_waves=(1,)
+            ),
+        ),
+        keymaps=(),
+        remaps={0: 0, 1: 1},
+        panel=(),
+        base=0,
+        set_digests=(),
+    )
+
+    rows = librarywavesend.panel_rows([wave_set1, wave_set2], plan)
+    assert rows == ((0, "Wave1", 0, 1), (1, "Wave2", 2, 3))
+
+
+def test_panel_steps_refuses_inverted_range() -> None:
+    """Inverted range (from > to) raises WaveDeviceError."""
+    rows = [(0, "Wave0", 5, 3)]  # from=5, to=3 (inverted)
+    with pytest.raises(wavedevice.WaveDeviceError, match="inverted range"):
+        librarywavesend.panel_steps(rows)
+
+
+def test_panel_steps_valid_ranges_produce_correct_steps() -> None:
+    """Valid contiguous ranges produce the expected step sequences."""
+    # Single sample (extra=0)
+    rows = [(0, "Wave0", 0, 0)]
+    steps = librarywavesend.panel_steps(rows)
+    assert steps[0][0] == 0
+    assert "right" not in steps[0][1]
+    assert steps[0][1].count("plus") == 2  # only enable sequence
+
+    # Multi-sample (extra=2)
+    rows = [(0, "Wave0", 0, 2)]
+    steps = librarywavesend.panel_steps(rows)
+    assert steps[0][0] == 0
+    assert "right" in steps[0][1]
+    assert steps[0][1].count("plus") == 2 + 2  # enable(2) + extra(2)
+
+    # Multiple waveforms with ascending targets
+    rows = [
+        (0, "Wave0", 0, 1),  # extra=1
+        (2, "Wave2", 2, 4),  # extra=2, gap=2
+    ]
+    steps = librarywavesend.panel_steps(rows)
+    assert len(steps) == 2
+    # Wave0: no advance, extra=1 -> enable(2) + extra(1) = 3
+    assert steps[0][1].count("plus") == 2 + 1
+    # Wave2: advance by 2 (gap), extra=2 -> gap(2) + enable(2) + extra(2) = 6
+    assert steps[1][1].count("plus") == 2 + 2 + 2
+
+
+def test_send_selection_contiguous_allocation_remaps_and_panel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A contiguous allocation still sends both keymaps and one panel row."""
+    app = make_app(tmp_path)
+    wave_set = make_set()
+    store = FakeStore([wave_set])
+    row = Row(7, "voice", voice_payload(3, 2))
+    slots = [
+        SimpleNamespace(number=0, occupied=False, frames=0),
+        SimpleNamespace(number=1, occupied=False, frames=0),
+    ]
+
+    monkeypatch.setattr("tg500.sampleplan.inventory", lambda *a, **k: slots)
+    monkeypatch.setattr("tg500.wavedevice.target_sample_digests", lambda *a, **k: {})
+
+    captured: dict[str, object] = {}
+
+    def fake_execute(  # noqa: PLR0913
+        plan,
+        *,
+        device,
+        backup_dir,
+        samples,
+        keymaps,
+        record_plan,
+        record_writer,
+        panel_assignment_confirmed,
+    ):
+        captured["samples"] = samples
+        captured["keymaps"] = keymaps
+        record_writer(None)
+        return SimpleNamespace(failed=False, record_written=True, summary="ok")
+
+    written: dict[str, object] = {}
+
+    def fake_write_rows(_app_obj, rows, *, payloads=None):
+        written["payloads"] = payloads
+        return {"label": "Voice1"}
+
+    monkeypatch.setattr("tg500.sampleexec.execute_sample_import", fake_execute)
+    monkeypatch.setattr("tg500.sampleexec.sample_ram_error", lambda *a, **k: None)
+    monkeypatch.setattr("tg500ed.screens.library_send._write_rows", fake_write_rows)
+
+    result = librarywavesend.send_selection(app, store, [row])
+
+    samples = captured["samples"]
+    assert isinstance(samples, dict)
+    assert sorted(samples) == [0, 1]
+    keymaps = captured["keymaps"]
+    assert isinstance(keymaps, dict)
+    assert sorted(keymaps) == [0, 1]
+    payloads = written["payloads"]
+    assert isinstance(payloads, dict)
+    assert payloads[0][121] == 0
+    assert result.panel == ((0, "ProPiano", 0, 1),)
+
+
+def _single_sample_set(digest: str, set_digest: str) -> SimpleNamespace:
+    sample = FakeSample(digest, 4, (1, 2, 3))
+    return SimpleNamespace(
+        id=1,
+        set_digest=set_digest,
+        waveforms=(
+            SimpleNamespace(
+                number=2, name="Wave2", samples=(4,), from_sample=4, to_sample=4
+            ),
+        ),
+        samples=(sample,),
+        keymaps={4: SimpleNamespace(payload=b"K" * 24)},
+    )
+
+
+def test_send_selection_remaps_each_row_by_its_own_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With store=None, per-row set digests keep equal wave numbers apart."""
+    app = make_app(tmp_path)
+    set_a = _single_sample_set("digest-a", "set-a")
+    set_b = _single_sample_set("digest-b", "set-b")
+    rows = [
+        Row(1, "voice", voice_payload(3, 2)),
+        Row(2, "voice", voice_payload(3, 2)),
+    ]
+    slots = [
+        SimpleNamespace(number=0, occupied=False, frames=0),
+        SimpleNamespace(number=1, occupied=False, frames=0),
+    ]
+
+    monkeypatch.setattr("tg500.sampleplan.inventory", lambda *a, **k: slots)
+    monkeypatch.setattr("tg500.wavedevice.target_sample_digests", lambda *a, **k: {})
+
+    written: dict[str, object] = {}
+
+    def fake_execute(  # noqa: PLR0913
+        plan,
+        *,
+        device,
+        backup_dir,
+        samples,
+        keymaps,
+        record_plan,
+        record_writer,
+        panel_assignment_confirmed,
+    ):
+        record_writer(None)
+        return SimpleNamespace(failed=False, record_written=True, summary="ok")
+
+    def fake_write_rows(_app_obj, rows, *, payloads=None):
+        written["payloads"] = payloads
+        return {"label": "Voice1"}
+
+    monkeypatch.setattr("tg500.sampleexec.execute_sample_import", fake_execute)
+    monkeypatch.setattr("tg500.sampleexec.sample_ram_error", lambda *a, **k: None)
+    monkeypatch.setattr("tg500ed.screens.library_send._write_rows", fake_write_rows)
+
+    librarywavesend.send_selection(
+        app,
+        None,
+        rows,
+        ids=[1, 2],
+        sets=[set_a, set_b],
+        row_set_digests=["set-a", "set-b"],
+    )
+
+    payloads = written["payloads"]
+    assert isinstance(payloads, dict)
+    assert payloads[0][121] == 0
+    assert payloads[1][121] == 1
+
+
+def test_panel_rows_distinguishes_equal_wave_numbers_across_sets() -> None:
+    """panel_rows matches a waveform by (set, number), not number alone."""
+    set_a = _single_sample_set("digest-a", "set-a")
+    set_b = _single_sample_set("digest-b", "set-b")
+    plan = wavedevice.PlannedWaveSend(
+        samples=(
+            wavedevice.PlannedWaveSample(
+                sample=FakeSample("digest-a", 4),
+                target_slot=0,
+                source_waves=(2,),
+                source_wave_sets=(("set-a", 2),),
+            ),
+            wavedevice.PlannedWaveSample(
+                sample=FakeSample("digest-b", 4),
+                target_slot=1,
+                source_waves=(2,),
+                source_wave_sets=(("set-b", 2),),
+            ),
+        ),
+        keymaps=(),
+        remaps={2: 1},
+        panel=(),
+        base=0,
+        set_digests=("set-a", "set-b"),
+        remaps_by_set={"set-a": {2: 0}, "set-b": {2: 1}},
+    )
+
+    rows = librarywavesend.panel_rows([set_a, set_b], plan)  # type: ignore[list-item]
+
+    assert rows == ((0, "Wave2", 0, 0), (1, "Wave2", 1, 1))
+
+
+def test_send_selection_survives_unprogrammable_panel_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reused slot below a new one sends, but asks for manual assignment."""
+    from tg500.waveassets import sample_digest
+
+    app = make_app(tmp_path)
+    wave_set = make_set()
+    digest_a = sample_digest(wave_set.samples[0].to_sds())
+    store = FakeStore([wave_set])
+    row = Row(7, "voice", voice_payload(3, 2))
+    slots = [
+        SimpleNamespace(number=0, occupied=False, frames=0),
+        SimpleNamespace(number=1, occupied=False, frames=0),
+    ]
+
+    monkeypatch.setattr("tg500.sampleplan.inventory", lambda *a, **k: slots)
+    monkeypatch.setattr(
+        "tg500.wavedevice.target_sample_digests", lambda *a, **k: {digest_a: 9}
+    )
+
+    def fake_execute(  # noqa: PLR0913
+        plan,
+        *,
+        device,
+        backup_dir,
+        samples,
+        keymaps,
+        record_plan,
+        record_writer,
+        panel_assignment_confirmed,
+    ):
+        record_writer(None)
+        return SimpleNamespace(failed=False, record_written=True, summary="ok")
+
+    monkeypatch.setattr("tg500.sampleexec.execute_sample_import", fake_execute)
+    monkeypatch.setattr("tg500.sampleexec.sample_ram_error", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "tg500ed.screens.library_send._write_rows",
+        lambda *_a, **_k: {"label": "Voice1"},
+    )
+
+    result = librarywavesend.send_selection(app, store, [row])
+
+    assert result.panel == ()
+    assert "not contiguous" in result.panel_warning
+    assert result.sent_samples == 1

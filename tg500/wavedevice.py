@@ -110,11 +110,16 @@ class PlannedWaveSample:
         source_waves: Every source waveform that references this sample.
             Identical PCM can serve several waveforms; they share one device
             slot, so each waveform still needs its own panel assignment.
+        source_wave_sets: Every ``(set_digest, source_wave)`` that references
+            this sample.  Source wave numbers are only unique inside one set;
+            this field is authoritative when sets reuse numbers.  It is empty
+            on hand-built plans.
     """
 
     sample: Any
     target_slot: int
     source_waves: tuple[int, ...]
+    source_wave_sets: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -126,7 +131,10 @@ class PlannedWaveSend:
         keymaps: Tuples of (target_slot, 24-byte keymap payload) for every
             source sample that needs a keymap, using either a present slot
             or a newly allocated target slot.
-        remaps: Mapping from source waveform number to target waveform number.
+        remaps: Union of every set's source waveform number to target waveform
+            number.  It is only unambiguous for a single set; use
+            :meth:`remap_for_set` (or ``remaps_by_set``) when several sets
+            share source wave numbers.
         panel: Rows for the panel assignment step: (target_wave, name, from, to)
             where from/to are the first/last source sample numbers in that wave.
         base: The first new waveform base assigned in this plan (or 0 if none).
@@ -135,6 +143,9 @@ class PlannedWaveSend:
             that received a base, in input order.  Commit uses these directly
             instead of re-deriving bases from the (independently ordered)
             panel rows.
+        remaps_by_set: Mapping from set digest to that set's own source
+            waveform number -> target waveform number map.  This is the
+            authoritative map when a selection contains several sets.
     """
 
     samples: tuple[PlannedWaveSample, ...]
@@ -144,6 +155,19 @@ class PlannedWaveSend:
     base: int
     set_digests: tuple[str, ...]
     set_assignments: tuple[tuple[str, int, int], ...] = ()
+    remaps_by_set: dict[str, dict[int, int]] = field(default_factory=dict)
+
+    def remap_for_set(self, set_digest: str) -> dict[int, int]:
+        """The waveform remap belonging to one set.
+
+        Hand-built plans (and older callers) may not carry per-set maps; for
+        those the global ``remaps`` is returned.  When per-set maps are
+        present, a set that contributed no waveforms has an empty map rather
+        than another set's map.
+        """
+        if self.remaps_by_set:
+            return self.remaps_by_set.get(set_digest, {})
+        return self.remaps
 
 
 # ---------------------------------------------------------------------------
@@ -180,144 +204,156 @@ def _keymap_digest(payload: bytes) -> str:
     return _keymap_digest(payload)
 
 
+@dataclass(frozen=True)
+class _CollectedSample:
+    """One device sample identity: PCM plus the keymap it must carry."""
+
+    sample: Any
+    pcm_digest: str
+    keymap_digest: str | None
+    keymap_payload: bytes | None
+    source_waves: tuple[int, ...]
+    source_wave_sets: tuple[tuple[str, int], ...]
+    set_digest: str
+    source_number: int
+
+
 def _collect_samples_and_keymaps(
     sets: Sequence[Any],
-) -> tuple[
-    list[tuple[Any, tuple[int, ...], int]],
-    dict[int, tuple[int, bytes]],
-    dict[int, str],
-]:
-    """Collect all samples and keymaps from sets, deduplicated by digest.
+) -> list[_CollectedSample]:
+    """Collect one entry per (PCM, keymap) device identity.
 
-    A sample digest is collected once even when several waveforms use the
-    same PCM; the ``source_waves`` tuple keeps every waveform association so
-    the panel step still assigns each of them.
-
-    Returns:
-        all_samples: List of (sample, source_waves, source_number) in
-            first-seen order.
-        all_keymaps: Dict mapping source_number -> (source_wave, payload).
-        number_digests: Map from every collected sample number to its digest,
-            including numbers that share PCM with an earlier sample.
+    Two source samples with identical PCM but different keymaps need separate
+    device slots, because one slot has one keymap.  Samples with identical PCM
+    *and* keymap still share a slot.  ``source_wave_sets`` keeps every
+    ``(set_digest, source_wave)`` association, which matters when two sets
+    reuse the same waveform numbers.
     """
-    all_samples: list[tuple[Any, tuple[int, ...], int]] = []
-    by_digest: dict[str, int] = {}
+    collected: list[_CollectedSample] = []
+    index_by_identity: dict[tuple[str, str | None], int] = {}
     wave_lists: list[list[int]] = []
-    all_keymaps: dict[int, tuple[int, bytes]] = {}
-    number_digests: dict[int, str] = {}
-    seen_keymap_digests: set[str] = set()
+    wave_set_lists: list[list[tuple[str, int]]] = []
 
     for wave_set in sets:
+        set_digest = getattr(wave_set, "set_digest", "")
+        samples_by_number = {
+            getattr(sample, "number", 0): sample
+            for sample in getattr(wave_set, "samples", ())
+        }
+        keymaps = getattr(wave_set, "keymaps", {}) or {}
+
         for waveform in getattr(wave_set, "waveforms", ()):
             source_wave = getattr(waveform, "number", 0)
-            waveform_sample_numbers = set(getattr(waveform, "samples", ()))
-
-            for sample in getattr(wave_set, "samples", ()):
-                if getattr(sample, "number", None) not in waveform_sample_numbers:
+            for number in getattr(waveform, "samples", ()):
+                sample = samples_by_number.get(number)
+                if sample is None:
                     continue
-                digest = _sample_digest(sample)
-                number_digests[getattr(sample, "number", 0)] = digest
-                position = by_digest.get(digest)
+                pcm_digest = _sample_digest(sample)
+                keymap = keymaps.get(number)
+                payload = None if keymap is None else bytes(keymap.payload)
+                keymap_digest = None if payload is None else _keymap_digest(payload)
+                identity = (pcm_digest, keymap_digest)
+                position = index_by_identity.get(identity)
                 if position is None:
-                    position = len(all_samples)
-                    by_digest[digest] = position
-                    src_num = getattr(sample, "number", 0)
-                    all_samples.append((sample, (), src_num))
+                    position = len(collected)
+                    index_by_identity[identity] = position
+                    collected.append(
+                        _CollectedSample(
+                            sample=sample,
+                            pcm_digest=pcm_digest,
+                            keymap_digest=keymap_digest,
+                            keymap_payload=payload,
+                            source_waves=(),
+                            source_wave_sets=(),
+                            set_digest=set_digest,
+                            source_number=number,
+                        )
+                    )
                     wave_lists.append([])
-                waves = wave_lists[position]
-                if source_wave not in waves:
-                    waves.append(source_wave)
+                    wave_set_lists.append([])
+                if source_wave not in wave_lists[position]:
+                    wave_lists[position].append(source_wave)
+                    wave_set_lists[position].append((set_digest, source_wave))
 
-            for source_number, keymap in getattr(wave_set, "keymaps", {}).items():
-                if source_number not in waveform_sample_numbers:
-                    continue
-                kdigest = _keymap_digest(keymap.payload)
-                if kdigest not in seen_keymap_digests:
-                    seen_keymap_digests.add(kdigest)
-                    all_keymaps[source_number] = (source_wave, keymap.payload)
-
-    resolved = [
-        (sample, tuple(waves), source_number)
-        for (sample, _waves, source_number), waves in zip(
-            all_samples, wave_lists, strict=True
+    return [
+        _CollectedSample(
+            sample=entry.sample,
+            pcm_digest=entry.pcm_digest,
+            keymap_digest=entry.keymap_digest,
+            keymap_payload=entry.keymap_payload,
+            source_waves=tuple(wave_lists[index]),
+            source_wave_sets=tuple(wave_set_lists[index]),
+            set_digest=entry.set_digest,
+            source_number=entry.source_number,
         )
+        for index, entry in enumerate(collected)
     ]
-    return resolved, all_keymaps, number_digests
 
 
 def _allocate_slots(
-    all_samples: list[tuple[Any, tuple[int, ...], int]],
+    entries: list[_CollectedSample],
     present_map: Mapping[str, int],
     occupied_set: set[int],
-) -> tuple[dict[str, int], list[tuple[Any, tuple[int, ...], int]]]:
-    """Determine target slots for all samples.
+) -> list[int]:
+    """Return one target slot per collected identity, in entry order.
 
-    Returns:
-        sample_to_slot: Mapping from sample digest to target slot.
-        missing_samples: List of (sample, source_waves,
-            source_number) for missing samples.
+    A present slot is reused only when the PCM digest has a single required
+    keymap in this plan.  When two keymaps are needed, both get fresh slots so
+    writing one keymap cannot change the other sample's playback.
     """
-    sample_to_slot: dict[str, int] = {}
-    missing_samples: list[tuple[Any, tuple[int, ...], int]] = []
+    identity_count: dict[str, int] = {}
+    for entry in entries:
+        identity_count[entry.pcm_digest] = identity_count.get(entry.pcm_digest, 0) + 1
 
-    for sample, source_waves, source_number in all_samples:
-        digest = _sample_digest(sample)
-        if digest in present_map:
-            sample_to_slot[digest] = present_map[digest]
+    slots: list[int] = [-1] * len(entries)
+    pending: list[int] = []
+    reused: set[str] = set()
+    for index, entry in enumerate(entries):
+        digest = entry.pcm_digest
+        if (
+            identity_count[digest] == 1
+            and digest in present_map
+            and digest not in reused
+        ):
+            slots[index] = present_map[digest]
+            reused.add(digest)
         else:
-            missing_samples.append((sample, source_waves, source_number))
+            pending.append(index)
 
     free_slots = sampleplan.select_free_slots(
-        occupied_set, count=len(missing_samples), limit=64
+        occupied_set, count=len(pending), limit=64
     )
-    for (sample, _, _), target_slot in zip(missing_samples, free_slots, strict=True):
-        digest = _sample_digest(sample)
-        sample_to_slot[digest] = target_slot
-
-    return sample_to_slot, missing_samples
+    for index, target_slot in zip(pending, free_slots, strict=True):
+        slots[index] = target_slot
+    return slots
 
 
 def _build_planned_samples(
-    all_samples: list[tuple[Any, tuple[int, ...], int]],
-    sample_to_slot: Mapping[str, int],
+    entries: list[_CollectedSample],
+    slots: list[int],
 ) -> list[PlannedWaveSample]:
-    """Build PlannedWaveSample entries for all samples."""
-    planned: list[PlannedWaveSample] = []
-    for sample, source_waves, _ in all_samples:
-        digest = _sample_digest(sample)
-        planned.append(
-            PlannedWaveSample(
-                sample=sample,
-                target_slot=sample_to_slot[digest],
-                source_waves=source_waves,
-            )
+    """Build PlannedWaveSample entries for every identity."""
+    return [
+        PlannedWaveSample(
+            sample=entry.sample,
+            target_slot=slots[index],
+            source_waves=entry.source_waves,
+            source_wave_sets=entry.source_wave_sets,
         )
-    return planned
+        for index, entry in enumerate(entries)
+    ]
 
 
 def _build_planned_keymaps(
-    all_keymaps: Mapping[int, tuple[int, bytes]],
-    number_digests: Mapping[int, str],
-    sample_to_slot: Mapping[str, int],
+    entries: list[_CollectedSample],
+    slots: list[int],
 ) -> list[tuple[int, bytes]]:
-    """Build keymap entries for every source sample that has a keymap.
-
-    Identical PCM can arrive under two source numbers that now share one
-    target slot; the first keymap wins so the slot is never written twice.
-    """
+    """Build one keymap write per identity that has a keymap."""
     planned: list[tuple[int, bytes]] = []
-    seen_slots: set[int] = set()
-
-    for source_number, (_source_wave, payload) in all_keymaps.items():
-        digest = number_digests.get(source_number)
-        if digest is None:
+    for index, entry in enumerate(entries):
+        if entry.keymap_payload is None:
             continue
-        target_slot = sample_to_slot[digest]
-        if target_slot in seen_slots:
-            continue
-        seen_slots.add(target_slot)
-        planned.append((target_slot, payload))
-
+        planned.append((slots[index], entry.keymap_payload))
     return planned
 
 
@@ -388,22 +424,36 @@ def _assign_bases(
 def _build_remaps_and_panel(
     sets: Sequence[Any],
     bases_in_order: Sequence[int],
-) -> tuple[dict[int, int], list[tuple[int, str, int, int]]]:
-    """Build remaps dict and panel rows."""
+) -> tuple[
+    dict[int, int],
+    dict[str, dict[int, int]],
+    list[tuple[int, str, int, int]],
+]:
+    """Build the legacy union remaps, per-set remaps and panel rows.
+
+    Source waveform numbers are only unique inside one set.  ``remaps_by_set``
+    keeps each set's own mapping; the returned union is retained for backward
+    compatibility and later sets overwrite earlier ones on a collision.
+    """
     remaps: dict[int, int] = {}
+    remaps_by_set: dict[str, dict[int, int]] = {}
     panel_rows: list[tuple[int, str, int, int]] = []
 
     for wave_set, base in zip(sets, bases_in_order, strict=True):
+        set_digest = getattr(wave_set, "set_digest", "")
+        set_remaps: dict[int, int] = {}
         for position, waveform in enumerate(getattr(wave_set, "waveforms", ())):
             source_wave = getattr(waveform, "number", 0)
             target_wave = base + position
+            set_remaps[source_wave] = target_wave
             remaps[source_wave] = target_wave
             name = getattr(waveform, "name", f"Wave{source_wave}")
             from_sample = getattr(waveform, "from_sample", 0)
             to_sample = getattr(waveform, "to_sample", 0)
             panel_rows.append((target_wave, name, from_sample, to_sample))
+        remaps_by_set[set_digest] = set_remaps
 
-    return remaps, panel_rows
+    return remaps, remaps_by_set, panel_rows
 
 
 # ---------------------------------------------------------------------------
@@ -474,14 +524,10 @@ def plan_wave_send(
     occupied_set = set(occupied)
     present_map = dict(present)
 
-    all_samples, all_keymaps, number_digests = _collect_samples_and_keymaps(sets)
-    sample_to_slot, _missing_samples = _allocate_slots(
-        all_samples, present_map, occupied_set
-    )
-    planned_samples = _build_planned_samples(all_samples, sample_to_slot)
-    planned_keymaps = _build_planned_keymaps(
-        all_keymaps, number_digests, sample_to_slot
-    )
+    entries = _collect_samples_and_keymaps(sets)
+    slots = _allocate_slots(entries, present_map, occupied_set)
+    planned_samples = _build_planned_samples(entries, slots)
+    planned_keymaps = _build_planned_keymaps(entries, slots)
     (
         set_bases,
         bases_in_order,
@@ -489,7 +535,9 @@ def plan_wave_send(
         first_new_base,
         sets_with_waves,
     ) = _assign_bases(sets, state)
-    remaps, panel_rows = _build_remaps_and_panel(sets_with_waves, bases_in_order)
+    remaps, remaps_by_set, panel_rows = _build_remaps_and_panel(
+        sets_with_waves, bases_in_order
+    )
     set_assignments = tuple(
         (
             getattr(ws, "set_digest", ""),
@@ -507,6 +555,7 @@ def plan_wave_send(
         base=first_new_base,
         set_digests=tuple(set_digests_in_order),
         set_assignments=set_assignments,
+        remaps_by_set=remaps_by_set,
     )
 
 

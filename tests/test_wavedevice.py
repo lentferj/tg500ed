@@ -916,3 +916,163 @@ def test_commit_wave_state_falls_back_to_panel_rows(set1, temp_state_path):
 
     assert new_state.set_bases[set1.set_digest] == 4
     assert new_state.next_waveform == 5
+
+
+# ---------------------------------------------------------------------------
+# Regression tests: PCM shared by samples with different keymaps
+# ---------------------------------------------------------------------------
+
+
+def test_plan_wave_send_duplicates_pcm_for_different_keymaps(temp_state_path):
+    """Same PCM with different keymaps gets a slot and keymap each."""
+    set_dup = FakeStoredWaveSet(
+        id=11,
+        set_digest="dup" + "0" * 60,
+        source_path="/fake/dup.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(
+            FakeStoredSample(digest="x" + "0" * 63, number=0),
+            FakeStoredSample(digest="y" + "0" * 63, number=1),
+        ),
+        keymaps={
+            0: FakeStoredKeymap(digest="k0" + "0" * 62, payload=b"K" * 24),
+            1: FakeStoredKeymap(digest="k1" + "0" * 62, payload=b"M" * 24),
+        },
+        waveforms=(
+            FakeStoredWaveform(
+                number=0, name="Wave0", samples=(0,), from_sample=0, to_sample=0
+            ),
+            FakeStoredWaveform(
+                number=1, name="Wave1", samples=(1,), from_sample=1, to_sample=1
+            ),
+        ),
+    )
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+
+    plan = wavedevice.plan_wave_send([set_dup], occupied=set(), state=state, present={})
+
+    assert len(plan.samples) == 2
+    assert len({entry.target_slot for entry in plan.samples}) == 2
+    assert len(plan.keymaps) == 2
+    assert {payload for _slot, payload in plan.keymaps} == {b"K" * 24, b"M" * 24}
+
+
+def test_plan_wave_send_identical_pcm_and_keymap_still_shared(temp_state_path):
+    """Same PCM and same keymap still share one slot and one keymap."""
+    set_dup = FakeStoredWaveSet(
+        id=12,
+        set_digest="same" + "0" * 60,
+        source_path="/fake/same.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(
+            FakeStoredSample(digest="x" + "0" * 63, number=0),
+            FakeStoredSample(digest="y" + "0" * 63, number=1),
+        ),
+        keymaps={
+            0: FakeStoredKeymap(digest="k" + "0" * 63, payload=b"K" * 24),
+            1: FakeStoredKeymap(digest="k" + "0" * 63, payload=b"K" * 24),
+        },
+        waveforms=(
+            FakeStoredWaveform(
+                number=0, name="Wave0", samples=(0,), from_sample=0, to_sample=0
+            ),
+            FakeStoredWaveform(
+                number=1, name="Wave1", samples=(1,), from_sample=1, to_sample=1
+            ),
+        ),
+    )
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+
+    plan = wavedevice.plan_wave_send([set_dup], occupied=set(), state=state, present={})
+
+    assert len(plan.samples) == 1
+    assert len(plan.keymaps) == 1
+
+
+def test_plan_wave_send_does_not_reuse_present_slot_for_split_keymaps(temp_state_path):
+    """Two keymaps for one PCM digest must not overwrite a shared present slot."""
+    sample = FakeStoredSample(digest="x" + "0" * 63, number=0)
+    set_dup = FakeStoredWaveSet(
+        id=13,
+        set_digest="present" + "0" * 56,
+        source_path="/fake/present.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(sample, FakeStoredSample(digest="y" + "0" * 63, number=1)),
+        keymaps={
+            0: FakeStoredKeymap(digest="k0" + "0" * 62, payload=b"K" * 24),
+            1: FakeStoredKeymap(digest="k1" + "0" * 62, payload=b"M" * 24),
+        },
+        waveforms=(
+            FakeStoredWaveform(
+                number=0, name="Wave0", samples=(0,), from_sample=0, to_sample=0
+            ),
+            FakeStoredWaveform(
+                number=1, name="Wave1", samples=(1,), from_sample=1, to_sample=1
+            ),
+        ),
+    )
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+    digest = wavedevice._sample_digest(sample)
+
+    plan = wavedevice.plan_wave_send(
+        [set_dup], occupied={9}, state=state, present={digest: 9}
+    )
+
+    assert all(entry.target_slot != 9 for entry in plan.samples)
+    assert len(plan.samples) == 2
+
+
+def test_plan_wave_send_records_source_wave_sets(temp_state_path):
+    """source_wave_sets names the set and waveform, not just the number."""
+    wave_set = _shared_pcm_set()
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+
+    plan = wavedevice.plan_wave_send(
+        [wave_set], occupied=set(), state=state, present={}
+    )
+
+    assert plan.samples[0].source_wave_sets == (
+        (wave_set.set_digest, 0),
+        (wave_set.set_digest, 1),
+    )
+
+
+def test_plan_wave_send_keeps_per_set_remaps(temp_state_path):
+    """Two sets that reuse wave 0 keep separate remap maps."""
+    sample_a = FakeStoredSample(digest="a" + "0" * 63, number=0)
+    sample_b = FakeStoredSample(digest="b" + "0" * 63, number=0)
+    wave = FakeStoredWaveform(
+        number=0, name="W0", samples=(0,), from_sample=0, to_sample=0
+    )
+    set_a = FakeStoredWaveSet(
+        id=20,
+        set_digest="seta" + "0" * 60,
+        source_path="/fake/a.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(sample_a,),
+        keymaps={0: FakeStoredKeymap(digest="ka" + "0" * 62)},
+        waveforms=(wave,),
+    )
+    set_b = FakeStoredWaveSet(
+        id=21,
+        set_digest="setb" + "0" * 60,
+        source_path="/fake/b.g01",
+        source_container="Disk1",
+        panel_assignment="unknown",
+        samples=(sample_b,),
+        keymaps={0: FakeStoredKeymap(digest="kb" + "0" * 62)},
+        waveforms=(wave,),
+    )
+    state = wavedevice.DeviceWaveState.load(temp_state_path)
+
+    plan = wavedevice.plan_wave_send(
+        [set_a, set_b], occupied=set(), state=state, present={}
+    )
+
+    assert plan.remaps_by_set[set_a.set_digest] == {0: 0}
+    assert plan.remaps_by_set[set_b.set_digest] == {0: 1}
+    assert plan.remap_for_set(set_a.set_digest) != plan.remap_for_set(set_b.set_digest)

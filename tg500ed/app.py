@@ -4925,6 +4925,54 @@ class Tg500edApp(App):
         except Exception:
             pass
 
+    def _shared_wave_state(self) -> Any:
+        """The library send's device waveform state, when it is readable.
+
+        Library sends persist their waveform assignments in
+        ``wave_device_state.json`` beside the library.  File imports allocate
+        from the same device waveform numbers, so the import planner must not
+        start below that cursor.  An in-memory library has no shared file.
+        """
+        if getattr(self, "library_path", None) == ":memory:":
+            return None
+        try:
+            from tg500 import wavedevice
+            from tg500ed import librarywavesend
+
+            return wavedevice.DeviceWaveState.load(
+                librarywavesend.device_state_path(self)
+            )
+        except Exception:
+            return None
+
+    def _sync_device_wave_cursor(self) -> None:
+        """Publish the import cursor to the library send's device state.
+
+        Only a persisting session with a real library path writes the shared
+        manifest; a non-persisting session keeps its existing behaviour.
+        """
+        if not getattr(self, "_persist_ui", False):
+            return
+        if getattr(self, "library_path", None) == ":memory:":
+            return
+        try:
+            from tg500 import wavedevice
+            from tg500ed import librarywavesend
+
+            path = librarywavesend.device_state_path(self)
+            state = wavedevice.DeviceWaveState.load(path)
+            target = min(63, max(int(state.next_waveform), int(self._waveform_base)))
+            if target <= state.next_waveform:
+                return
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            wavedevice.DeviceWaveState(
+                next_waveform=target,
+                set_bases=dict(state.set_bases),
+                path=state.path or path,
+            ).save()
+        except Exception:
+            pass
+
     def _sample_inventory_occupied(self) -> tuple[set[int], str]:
         """Read the target sample slots, or assume empty in demo mode."""
         if self.demo or self.device is None or isinstance(self.device, DemoDevice):
@@ -5049,6 +5097,9 @@ class Tg500edApp(App):
         record plan with remapped voices; the sample state is kept on the app
         for the plan screen and the write worker.
         """
+        # Clear stale panel ranges from a previous library wave send, so that
+        # a file import cannot inherit the old library target waveform/slot ranges.
+        self._pending_panel_ranges = ()
         self._pending_sample_plan = None
         self._pending_sample_image = None
         self._pending_sample_inputs = None
@@ -5083,9 +5134,25 @@ class Tg500edApp(App):
         warnings: list[str] = []
         if inventory_warning:
             warnings.append(inventory_warning)
+        shared_state = self._shared_wave_state()
+        shared_base = (
+            min(max(int(shared_state.next_waveform), 0), 63)
+            if shared_state is not None
+            else 0
+        )
+        if shared_base > self._waveform_base:
+            self._waveform_base = max(self._waveform_base, shared_base)
         if not occupied:
-            self._waveform_base = 0
-            # Wave RAM is empty (Wave Initialize or cleared): reset partial state.
+            # Wave RAM is empty (Wave Initialize or cleared).  Clearing resets
+            # partial-import state, but it only rewinds the allocation cursor
+            # to W00 when the shared device state has no allocations either:
+            # an explicit wave-RAM clear must not hand out waveform numbers
+            # that the library path still references.  Unreadable shared state
+            # is treated as "may have allocations" and is not rewound.
+            if shared_state is None or (
+                int(shared_state.next_waveform) == 0 and not shared_state.set_bases
+            ):
+                self._waveform_base = 0
             if self._pending_sample_partial:
                 self._pending_sample_partial = False
                 self._save_waveform_base()
@@ -6129,9 +6196,10 @@ class Tg500edApp(App):
         Returns True if started (or refused due to conflicting operation), False
         if no linked wave assets were found.
         """
-        # Fast synchronous check for linked assets.  Keep this store open and
-        # hand it to the worker: reopening it would race with a concurrent
-        # import that could change the set list between the check and the send.
+        # Fast synchronous check for linked assets on the UI thread.
+        # Resolve the sets once, then close the store before starting the worker.
+        # This avoids crossing threads with a SQLite connection
+        # (check_same_thread=True).
         from tg500ed import librarywavesend
 
         store = librarywavesend.asset_store_for(self)
@@ -6170,6 +6238,27 @@ class Tg500edApp(App):
             )
             return True
 
+        # Resolve each row's linked set while the connection is still on the
+        # UI thread.  Multi-set sends need this to remap each record with its
+        # own set's waveform map.
+        row_set_digests: list[str] | None = None
+        resolver = getattr(store, "set_for_record", None)
+        if callable(resolver):
+            row_set_digests = []
+            for record_id in check_ids:
+                wave_set = resolver(record_id)
+                row_set_digests.append(
+                    str(getattr(wave_set, "set_digest", "")) if wave_set else ""
+                )
+
+        # Close the store on the UI thread before starting the worker.
+        # The worker will receive the pre-resolved `sets` (frozen dataclasses)
+        # and does not need the store for reads.
+        try:
+            store.close()
+        except Exception:
+            pass
+
         # Push progress screen (import it locally to avoid circular imports)
         from tg500ed.screens.import_progress import ImportProgressScreen
 
@@ -6180,38 +6269,36 @@ class Tg500edApp(App):
         self._library_wave_running = True
         self._import_cancelled = False
         self.push_screen(progress)
-        self._library_wave_worker(store, rows, ids=check_ids)
+        self._library_wave_worker(rows, check_ids, sets, row_set_digests)
         return True
 
     @work(thread=True)
     def _library_wave_worker(
-        self, store: Any, rows: list[Any], *, ids: list[int] | None = None
+        self,
+        rows: list[Any],
+        ids: list[int] | None = None,
+        sets: list[Any] | None = None,
+        row_set_digests: list[str] | None = None,
     ) -> None:
         from tg500ed import librarywavesend
 
         try:
             result = librarywavesend.send_selection(
                 self,
-                store,
-                rows,
+                store=None,
+                rows=rows,
                 verify=self._import_sample_verify,
                 cancel=lambda: self._import_cancelled,
                 on_status=lambda text: self.call_from_thread(
                     self._library_wave_status, text
                 ),
                 ids=ids,
+                sets=sets,
+                row_set_digests=row_set_digests,
             )
         except Exception as exc:
-            try:
-                store.close()
-            except Exception:
-                pass
             self.call_from_thread(self._library_wave_failed, str(exc))
             return
-        try:
-            store.close()
-        except Exception:
-            pass
         self.call_from_thread(self._library_wave_done, result)
 
     def _library_wave_status(self, text: str) -> None:
@@ -6240,9 +6327,11 @@ class Tg500edApp(App):
         self._pending_panel_image = None
         self._pending_panel_source = ""
         self._panel_assignment_pending = bool(result.panel)
+        warning = str(getattr(result, "panel_warning", "") or "")
         self._set_status(
             f"library send: samples sent {result.sent_samples}, "
             f"reused {result.reused_samples}"
+            + (f"; assign the panel manually: {warning}" if warning else "")
         )
         if result.panel:
             self._offer_panel_assignment()
@@ -6517,10 +6606,13 @@ class Tg500edApp(App):
                 self._pending_sample_partial = False
                 self._save_waveform_base()
             if self._pending_waveform_count:
+                previous_base = self._waveform_base
                 self._waveform_base = min(
                     63, self._waveform_base + self._pending_waveform_count
                 )
                 self._save_waveform_base()
+                if self._waveform_base > previous_base:
+                    self._sync_device_wave_cursor()
             self._import_progress_status(
                 progress, "samples verified; writing records ..."
             )

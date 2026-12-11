@@ -71,6 +71,7 @@ def _voice_payload() -> bytes:
     assert length is not None
     payload = bytearray(length)
     payload[119] = 3
+    payload[dumps.NAME_OFFSET : dumps.NAME_OFFSET + dumps.NAME_LENGTH] = b"TestName"
     return bytes(payload)
 
 
@@ -263,6 +264,28 @@ def test_backup_skips_missing_files(
     out = capsys.readouterr().out
     assert (destination / "lib.db").is_file()
     assert "skipped" in out
+
+
+def test_backup_copies_wal_content(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "lib.db"
+    payload = _voice_payload()
+    with syxdb.SyxLibrary(str(db)) as lib:
+        lib.insert_record(payload, kind=dumps.VOICE, source_path="x.syx")
+        wal = tmp_path / "lib.db-wal"
+        assert wal.exists()
+
+        destination = tmp_path / "backup"
+        code = cli.main(["library-assets", "backup", str(destination), "--db", str(db)])
+        assert code == 0
+        capsys.readouterr()
+
+    with syxdb.SyxLibrary(str(destination / "lib.db")) as copy:
+        rows = copy.list_records()
+    assert len(rows) == 1
+    assert rows[0].source_path == "x.syx"
+    assert rows[0].record == payload
 
 
 def test_library_assets_requires_a_subcommand() -> None:

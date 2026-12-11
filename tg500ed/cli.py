@@ -897,6 +897,38 @@ def _library_assets_capture(
     )
 
 
+def _backup_sqlite_file(source: Path, target: Path) -> None:
+    """Copy a SQLite database consistently, including WAL content."""
+    source_uri = source.resolve().as_uri() + "?mode=ro"
+    src = sqlite3.connect(source_uri, uri=True)
+    try:
+        dst = sqlite3.connect(str(target))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
+
+
+def _backup_copy(source: Path, target: Path, *, is_db: bool) -> None:
+    """Copy one backup file, using the SQLite backup API for databases."""
+    if is_db:
+        try:
+            _backup_sqlite_file(source, target)
+        except (sqlite3.Error, OSError) as exc:
+            if target.exists():
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
+            print(f"skipped {source} (not a readable SQLite database: {exc})")
+            return
+    else:
+        shutil.copy2(source, target)
+    print(f"copied {source} -> {target}")
+
+
 def _library_assets_backup(args: argparse.Namespace) -> None:
     library_path = _db_path(args)
     if library_path == ":memory:":
@@ -914,13 +946,12 @@ def _library_assets_backup(args: argparse.Namespace) -> None:
                 f"{destination} is not empty; pass --force to overwrite", code=2
             )
     destination.mkdir(parents=True, exist_ok=True)
+    db_sources = {library, sidecar}
     for source in (library, sidecar, device_state):
         if not source.is_file():
             print(f"skipped {source} (not found)")
             continue
-        target = destination / source.name
-        shutil.copy2(source, target)
-        print(f"copied {source} -> {target}")
+        _backup_copy(source, destination / source.name, is_db=source in db_sources)
 
 
 def _cmd_library_assets(_device: Bridge | None, args: argparse.Namespace) -> None:
