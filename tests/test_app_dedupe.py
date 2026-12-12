@@ -125,9 +125,14 @@ async def test_dedupe_key_opens_modal(monkeypatch: pytest.MonkeyPatch) -> None:
         with tempfile.TemporaryDirectory() as td:
             lib = _lib_with_duplicate(td)
             monkeypatch.setattr(syxdb, "SyxLibrary", lambda *a, **k: lib)
-            await pilot.press("D")
-            await pilot.pause()
-            assert isinstance(app.screen, DedupeModal)
+            try:
+                await pilot.press("D")
+                await pilot.pause()
+                assert isinstance(app.screen, DedupeModal)
+            finally:
+                # Windows refuses to remove the temp directory while SQLite
+                # still holds lib.db open; Linux only hid the leak.
+                lib.close()
 
 
 @pytest.mark.asyncio

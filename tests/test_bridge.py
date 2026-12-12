@@ -463,6 +463,9 @@ class TestTimeoutRetry:
         # A late wrong record is still named as the wrong answer; the reader
         # tolerates stale frames but does not turn a wrong answer into a timeout.
         transport = FakeTransport([None, None, wrong.raw])
-        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=0.01)
+        # 0.1 s rather than the 0.01 s the instant fakes usually use: the two
+        # empty polls sleep 2 ms each, and a loaded macOS runner can otherwise
+        # lose the third reply to the deadline (seen in CI).
+        b = bridge.Bridge(banks.TG500, transport, device_number=15, timeout=0.1)
         with pytest.raises(WrongRecord):
             b.read_record(record.fmt, record.mt, record.mn)
