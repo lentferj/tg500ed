@@ -13,10 +13,9 @@ dependencies = [
     "textual>=0.40",
     "rich>=13",
     "python-rtmidi>=1.4",
-    # vinsynlib's sysex-db modules are unreleased; pinned to the adoption
-    # branch until the library releases, then this reverts to a version
-    # constraint.
-    "vinsynlib @ git+ssh://git@github.com/lentferj/vinsynlib.git@sysex-db-lib-adopt",
+    # 0.6.0 is the first release carrying the sysex-db modules this project
+    # binds.
+    "vinsynlib>=0.6.0",
 ]
 
 [project.scripts]
@@ -95,9 +94,10 @@ ignore = [
 max-complexity = 10
 
 [tool.ruff.lint.isort]
-# vinsynlib is a sibling checkout, not a published package, so ruff cannot
-# tell it from third-party. Saying so keeps this project's own imports in
-# one block instead of splitting the family's code away from them.
+# vinsynlib is this family's shared library, developed alongside this
+# project, so ruff cannot tell it from third-party. Saying so keeps this
+# project's own imports in one block instead of splitting the family's
+# code away from them.
 known-first-party = ["tg500", "tg500ed", "vinsynlib"]
 
 [tool.ruff.lint.per-file-ignores]
