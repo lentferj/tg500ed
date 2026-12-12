@@ -9,6 +9,11 @@ generator, with a best-effort **SY85** profile.
 Sibling to rxved, p2ked, emorphed, kwsed, x5ded, nanosyned and ensqsqed; it
 follows the family's conventions.
 
+![The two-pane browser in demo mode](docs/screenshots/browser.png)
+
+*The two-pane browser in demo mode: banks and slots on the left, the selected
+record's details and the key hints below. No MIDI port is open.*
+
 ## What ships in v1
 
 - `tg500ed` — a Textual two-pane browser/editor for voices, performances,
@@ -142,16 +147,18 @@ tg500cli db-send --allow-write --yes --db library.db 1 2 3
 tg500cli library-assets backup --db library.db backup/
 ```
 
-## Screenshots
+## Screenshots and help
 
-Screenshots are generated from the demo browser; the file names are invented
-and the content is demo data, never a real instrument.
+The browser screenshot above is captured from the demo unit; the names are
+invented and the content is demo data, never a real instrument.
 
-- `docs/screenshots/browser.png` — the two-pane browser in demo mode.
-- `docs/screenshots/help.png` — the help and key-map screen in demo mode.
+![The help and key-map screen](docs/screenshots/help.png)
 
-Regenerate with `tools/capture_screenshots.py`; `tg500ed --demo` is the screen
-source (no hardware, no port).
+*The help and key-map screen (`?`): every binding at a glance.*
+
+Regenerate both with `tools/capture_screenshots.py`; `tg500ed --demo` is the
+screen source (no hardware, no port). PNG output needs the optional
+`cairosvg`; otherwise the tool writes SVGs.
 
 ## Preset banks and the printed catalog
 
