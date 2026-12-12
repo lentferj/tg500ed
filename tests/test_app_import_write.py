@@ -691,7 +691,16 @@ async def test_import_focuses_the_written_bank_and_persists_the_names(
         assert voices.slots[3].name == "Alpha"
         assert voices.slots[4].name == "Beta"
         assert saved.get("int1-voices:003") == "Alpha"
-        table = app.query_one("#slot-table", DataTable)
+        # Switching to the written bank recomposes the pane; on a loaded
+        # runner the table can land a tick after the import call returns.
+        table = None
+        for _ in range(300):
+            found = app.query("#slot-table")
+            if len(found):
+                table = found.first(DataTable)
+                break
+            await asyncio.sleep(0.01)
+        assert table is not None
         assert table.get_row_at(3)[1] == "Alpha"
 
 
