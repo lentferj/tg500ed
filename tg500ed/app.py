@@ -1270,7 +1270,11 @@ class Tg500edApp(App):
             if getattr(self, "_bank_populating", False):
                 return
             self.current_bank_index = self._bank_index_for_row(event.cursor_row)
-            self.search_query = self.query_one("#search", Input).value
+            # A queued highlight can outlive the screen that owns #search
+            # (the import switches the bank pane away); do not crash on it.
+            search = self.query("#search")
+            if search:
+                self.search_query = search.first(Input).value
             self._populate_slots()
             self._update_detail()
             self._save_ui_state()

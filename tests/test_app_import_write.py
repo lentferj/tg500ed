@@ -334,7 +334,8 @@ async def test_whole_bank_plan_keeps_the_plan_when_the_gate_is_locked(
         await pilot.press("y")
         for _ in range(300):
             await asyncio.sleep(0.01)
-            if any(w.name in ("Alpha", "Beta") for w in _writes(mem)):
+            names = [w.name for w in _writes(mem) if w.name in ("Alpha", "Beta")]
+            if names == ["Alpha", "Beta"]:
                 break
         names = [w.name for w in _writes(mem) if w.name in ("Alpha", "Beta")]
         assert names == ["Alpha", "Beta"]
