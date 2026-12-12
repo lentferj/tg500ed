@@ -6,9 +6,10 @@
 
 """Capture ``docs/screenshots`` from the browser in demo mode.
 
-Drives the Textual app headlessly through ``App.run_test`` and exports each
-screen with ``App.export_screenshot``. No MIDI port is opened: the device
-is the demo.
+Captures the browser, the help/key-map screen and the read-only Wave RAM
+window.  Drives the Textual app headlessly through ``App.run_test`` and
+exports each screen with ``App.export_screenshot``.  No MIDI port is opened:
+the device is the demo.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from tg500ed.app import Tg500edApp  # noqa: E402
 
 DEFAULT_OUT = REPO_ROOT / "docs" / "screenshots"
 SCREEN_W = 820
-SCREEN_NAMES = ["browser", "help"]
+SCREEN_NAMES = ["browser", "help", "wave-ram"]
 
 
 def screen_names() -> list[str]:
@@ -138,14 +139,21 @@ async def shot_help(app: Tg500edApp, pilot: Any) -> None:
     await pilot.pause()
 
 
+async def shot_wave_ram(app: Tg500edApp, pilot: Any) -> None:
+    app.action_wave_ram()
+    await pilot.pause(0.3)
+
+
 MARKERS: dict[str, list[str]] = {
     "browser": ["Demo"],
     "help": ["tg500ed keys"],
+    "wave-ram": ["Wave RAM"],
 }
 
 SHOT_FUNCTIONS: dict[str, Callable[[Tg500edApp, Any], Awaitable[None]]] = {
     "browser": shot_browser,
     "help": shot_help,
+    "wave-ram": shot_wave_ram,
 }
 
 

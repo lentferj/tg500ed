@@ -937,11 +937,11 @@ async def test_progress_stop_cancels_library_wave_and_keeps_dialog(
     stops: list[bool] = []
     async with app.run_test() as pilot:
         await pilot.pause()
+        app._import_running = False
+        app._library_wave_running = True
         screen = ImportProgressScreen(total=4, on_stop=lambda: stops.append(True))
         app.push_screen(screen)
         await pilot.pause()
-        app._import_running = False
-        app._library_wave_running = True
 
         screen.action_request_stop()
         await pilot.pause()
