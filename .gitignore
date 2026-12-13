@@ -44,3 +44,6 @@ docs/screenshots/*.png.tmp
 .mypy-report.txt
 .mypy-new.txt
 .secrets-scan.json
+
+# Local agent tooling state; never part of the published tree.
+.opencode/
