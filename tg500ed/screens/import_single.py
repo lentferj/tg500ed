@@ -1180,6 +1180,13 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             except Exception as exc:
                 self._say(f"write gate: {exc}")
             return
+        action = getattr(self.app, "action_arm_write", None)
+        if callable(action):
+            try:
+                action()
+            except Exception as exc:
+                self._say(f"write gate: {exc}")
+                return
         self._after_gate_toggle()
 
     def _after_gate_toggle(self) -> None:

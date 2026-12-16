@@ -612,6 +612,13 @@ class ImportPlanScreen(ModalScreen[Any | None]):
             except Exception as exc:
                 self._say(f"write gate: {exc}", refused=True)
             return
+        action = getattr(self.app, "action_arm_write", None)
+        if callable(action):
+            try:
+                action()
+            except Exception as exc:
+                self._say(f"write gate: {exc}", refused=True)
+                return
         self._after_arm()
 
     def _after_arm(self) -> None:

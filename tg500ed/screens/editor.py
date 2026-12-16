@@ -379,6 +379,9 @@ class EditorScreen(ModalScreen[None]):
         if callable(arm):
             arm(report)
             return
+        action = getattr(self.app, "action_arm_write", None)
+        if callable(action):
+            action()
         report()
 
     @property
@@ -739,6 +742,9 @@ class ImportPreviewScreen(EditorScreen):
         if callable(arm):
             arm(report)
             return
+        action = getattr(self.app, "action_arm_write", None)
+        if callable(action):
+            action()
         report()
 
     def action_write_import(self) -> None:
