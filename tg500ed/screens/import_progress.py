@@ -10,6 +10,11 @@ writes one record at a time and posts ``set_progress`` to the UI thread; this
 screen only displays the meter, the current record and any failure.  ``esc``
 or ``q`` asks the worker to stop after the record in flight, so the screen
 stays up until the worker actually finishes.
+
+Import phases (reading, backup, samples, writing) are reported through
+:meth:`set_phase`; each phase that has been reported stays on the counters
+line for the rest of the import, so a finished phase stays visible.
+``set_progress`` remains the writing-phase report for existing workers.
 """
 
 from __future__ import annotations
@@ -27,6 +32,16 @@ from tg500ed.ui.legend import Legend
 from tg500ed.ui.status import status_class
 
 __all__ = ["ImportProgressScreen"]
+
+#: Phase keys ``set_phase`` accepts, in display order, with the label each
+#: one gets on the counters line.  Earlier phases stay visible after later
+#: ones start.
+_PHASE_LABELS: tuple[tuple[str, str], ...] = (
+    ("reading", "read"),
+    ("backup", "backed up"),
+    ("samples", "samples"),
+    ("writing", "written"),
+)
 
 
 class ImportProgressScreen(ModalScreen[None]):
@@ -47,6 +62,7 @@ class ImportProgressScreen(ModalScreen[None]):
     }
     #import-progress-title { height: auto; text-style: bold; }
     #import-progress-bar { height: auto; padding: 1 0; }
+    #import-progress-phases { height: auto; }
     #import-progress-current { height: auto; }
     #import-progress-status { height: auto; padding-top: 1; }
     #import-progress-status.attention {
@@ -75,6 +91,8 @@ class ImportProgressScreen(ModalScreen[None]):
         self._request_stop = False
         self._status = ""
         self._watch_timer: Any = None
+        #: ``phase -> (done, total)`` for every phase reported so far.
+        self._phases: dict[str, tuple[int, int]] = {}
 
     def compose(self) -> ComposeResult:
         with Vertical(id="import-progress-dialog"):
@@ -84,6 +102,7 @@ class ImportProgressScreen(ModalScreen[None]):
                 show_eta=True,
                 id="import-progress-bar",
             )
+            yield Static("", id="import-progress-phases", markup=False)
             yield Static("", id="import-progress-current", markup=False)
             yield Static("", id="import-progress-status", markup=False)
             yield Legend(("esc / q cancel after this record",), cap=10)
@@ -152,14 +171,54 @@ class ImportProgressScreen(ModalScreen[None]):
                 text = (text + " · " if text else "") + f"{self.failures} failure(s)"
             status.update(text)
             kind = status_class(text)
+            if self._request_stop and not kind:
+                # "stopping after the current record ..." carries no word
+                # the shared classifier treats as work in progress, but it
+                # is shown with the same attention colour "cancelling"
+                # used to get.
+                kind = "attention"
             status.remove_class("attention")
             status.remove_class("refused")
             if kind:
                 status.add_class(kind)
             bar = self.query_one("#import-progress-bar", ProgressBar)
             bar.update(total=max(self.total, 1), progress=self.done)
+            self.query_one("#import-progress-phases", Static).update(
+                self._phases_text()
+            )
         except Exception:
             pass
+
+    def _phases_text(self) -> str:
+        """The counters line: reported phases only, then the failure count."""
+        parts = [
+            f"{label} {self._phases[phase][0]}/{self._phases[phase][1]}"
+            for phase, label in _PHASE_LABELS
+            if phase in self._phases
+        ]
+        parts.append(f"{self.failures} failed")
+        return " · ".join(parts)
+
+    @property
+    def phase_counts(self) -> dict[str, tuple[int, int]]:
+        """A copy of the per-phase ``(done, total)`` counters reported so far."""
+        return dict(self._phases)
+
+    def set_phase(self, phase: str, done: int, total: int) -> None:
+        """Report progress for one phase: reading, backup, samples, writing.
+
+        Phases keep their counters once reported, so earlier finished
+        phases stay visible while later ones run.  An unknown phase is
+        ignored rather than shown.
+        """
+        key = str(phase)
+        if key not in dict(_PHASE_LABELS):
+            return
+        counts = (max(0, int(done)), max(0, int(total)))
+        self._phases[key] = counts
+        if key == "writing":
+            self.done, self.total = counts
+        self._show()
 
     def set_progress(
         self,
@@ -169,9 +228,14 @@ class ImportProgressScreen(ModalScreen[None]):
         name: str = "",
         failures: int = 0,
     ) -> None:
-        """Update the display; the worker calls this through the UI thread."""
+        """Update the display; the worker calls this through the UI thread.
+
+        Kept for existing workers: this is the writing phase, so it also
+        feeds the ``written`` counter on the phases line.
+        """
         self.done = int(done)
         self.total = max(0, int(total))
+        self._phases["writing"] = (self.done, self.total)
         self.current_slot = slot
         self.current_name = str(name or "")
         self.failures = int(failures)
@@ -191,7 +255,9 @@ class ImportProgressScreen(ModalScreen[None]):
             self._dismiss_if_present()
             return
         self._request_stop = True
-        self.set_status("cancelling after the current record ...")
+        # Stay mounted: the watcher (and the worker finishing) dismiss
+        # this dialog, not the first esc/q.
+        self.set_status("stopping after the current record ...")
         if self._on_stop is not None:
             try:
                 self._on_stop()
