@@ -672,6 +672,22 @@ async def test_plan_snapshot_refreshes_the_browser_names(tmp_path: Path) -> None
         assert "refreshed" in str(app.query_one("#status", Static).render())
 
 
+def test_bank_highlight_after_slot_pane_teardown_is_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge, _mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    app.current_bank_index = 1
+    # A queued row-highlight from a replaced bank table can arrive after the
+    # import has switched the pane away or the app is shutting down.
+    monkeypatch.setattr(app, "query", lambda _selector: [])
+    event: Any = SimpleNamespace(
+        data_table=SimpleNamespace(id="bank-table"), cursor_row=0
+    )
+    app.on_data_table_row_highlighted(event)
+    assert app.current_bank_index == 1
+
+
 @pytest.mark.asyncio
 async def test_import_focuses_the_written_bank_and_persists_the_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -45,5 +45,9 @@ docs/screenshots/*.png.tmp
 .mypy-new.txt
 .secrets-scan.json
 
-# Local agent tooling state; never part of the published tree.
+# Local agent tooling state and AI assistant instructions; never part of the
+# published tree.
 .opencode/
+/docs/AUTONOMOUS-RUN-PROMPT.md
+/docs/AUTONOMOUS-TUI-PROMPT.md
+/docs/IMPLEMENTATION-PROMPT.md
