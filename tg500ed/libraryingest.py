@@ -239,17 +239,30 @@ def _stage_extensions(path: Path) -> tuple[str, ...] | None:
     return _IMPORT_SUFFIXES
 
 
-def _is_sample_support_file(import_file: archiveimport.ImportFile) -> bool:
+def _is_explicit_file(path: str | Path) -> bool:
+    """Whether ``path`` is one plain file (not an archive) the user chose."""
+    chosen = Path(path)
+    return chosen.is_file() and not _looks_like_archive(chosen)
+
+
+def _is_sample_support_file(
+    import_file: archiveimport.ImportFile, *, explicit_file: bool = False
+) -> bool:
     """Whether ``import_file`` is an SDS dump under a ``Samples`` folder.
 
-    Both the display path (relative for a directory sweep, ``!``-joined
-    for an archive member) and the staged local path are consulted, so
-    a ``Samples`` folder at the sweep root -- or an explicitly chosen
-    file inside one -- is recognised either way.  A ``sampleNN.syx``
+    Only folders *inside* the chosen source count: the display path
+    (relative for a directory sweep, ``!``-joined for an archive
+    member).  Folders above the source -- ``~/Samples/my voices`` --
+    never do, nor does the staging directory of an archive member.  The
+    one exception is ``explicit_file``, a single plain file the user
+    chose directly: its immediate parent folder is the only context
+    there is, so a ``Samples`` parent is recognised.  A ``sampleNN.syx``
     basename counts wherever it sits.
     """
     display_parts = [part for part in _SPLIT_RE.split(import_file.display_path) if part]
-    directories = display_parts[:-1] + list(import_file.local_path.parts[:-1])
+    directories = display_parts[:-1]
+    if explicit_file:
+        directories = [*directories, import_file.local_path.parent.name]
     if any(part.lower() in _SAMPLE_DIR_NAMES for part in directories):
         return True
     basenames = {import_file.local_path.name}
@@ -283,11 +296,13 @@ def _is_wave_only_error(exc: Exception) -> bool:
     return _WAVE_ONLY_MARKER in str(exc).lower()
 
 
-def _is_quietly_skipped(import_file: archiveimport.ImportFile) -> bool:
+def _is_quietly_skipped(
+    import_file: archiveimport.ImportFile, *, explicit_file: bool = False
+) -> bool:
     """Whether ``import_file`` is support data holding no records."""
-    return _is_sample_support_file(import_file) or _is_wave_only_container(
-        import_file
-    )
+    return _is_sample_support_file(
+        import_file, explicit_file=explicit_file
+    ) or _is_wave_only_container(import_file)
 
 
 def _store_records(
@@ -405,7 +420,9 @@ def import_path(  # noqa: PLR0913 -- the ingest options are the call contract
                 cancelled = True
                 break
             scanned += 1
-            if _is_quietly_skipped(import_file):
+            if _is_quietly_skipped(
+                import_file, explicit_file=_is_explicit_file(path)
+            ):
                 # SDS dumps and wave-only disks hold no records; a normal
                 # sample folder must not turn a whole import into a failure.
                 done += 1

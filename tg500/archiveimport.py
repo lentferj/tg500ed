@@ -1072,7 +1072,7 @@ def _expand_zip(
             try:
                 _extract_zip_member(ctx.budget, archive, info, dest)
             except ArchiveError as exc:
-                dest.unlink(missing_ok=True)
+                _remove_file(dest)
                 ctx.fail(member_display, str(exc))
                 continue
             staged_name = dest.relative_to(extract_dir).as_posix()
@@ -1131,7 +1131,7 @@ def _expand_tar(
                     ctx.budget, source, member, dest, peeked
                 )
             except ArchiveError as exc:
-                dest.unlink(missing_ok=True)
+                _remove_file(dest)
                 ctx.fail(member_display, str(exc))
                 _close_member_source(source)
                 continue
@@ -1280,70 +1280,102 @@ def stage_import_source(
 
 def _remove_file(dest: Path) -> None:
     """Remove a partially extracted member file, if one was made."""
-    if dest.is_file() or dest.is_symlink():
-        dest.unlink(missing_ok=True)
+    try:
+        if dest.is_file() or dest.is_symlink():
+            dest.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
-def _materialize_zip(path: Path, dest_dir: Path, budget: _Budget) -> None:
-    """Extract a ZIP, skipping members staging would also have skipped.
+def _virtual_unique_dest(dest: Path, claimed: set[Path]) -> Path:
+    """Like :func:`_unique_dest`, but against names already claimed."""
+    candidate = dest
+    counter = 2
+    while candidate in claimed:
+        candidate = dest.with_name(f"{dest.name}~{counter}")
+        counter += 1
+    claimed.add(candidate)
+    return candidate
 
-    Materialisation mirrors staging member-for-member, so a provenance
-    staging issued for one member still resolves when unrelated members
-    are unsafe or over a limit; the caller then raises if the *required*
-    member is the one missing.
+
+def _materialize_zip(
+    path: Path, dest_dir: Path, budget: _Budget, member: str
+) -> None:
+    """Extract a ZIP: the requested ``member`` first, then its siblings.
+
+    Staging may have filtered members by extension, so its member count
+    and byte budget covered only the members it kept.  Materialisation
+    does not know that filter, so the requested member is extracted
+    first -- before unrelated members can use up the member or byte
+    budget -- and the remaining members follow best effort (siblings
+    other files are resolved against).  Every safety limit still applies
+    to whatever is written.  ``~n`` duplicate names are assigned over
+    all members, in archive order, so they match staging's.
     """
-    with _open_zip(path) as archive:
-        count = 0
-        for info in archive.infolist():
-            if info.is_dir():
-                continue
-            if _zip_reject_reason(info) is not None:
-                continue
-            count += 1
-            if count > budget.limits.max_members:
-                break
-            try:
-                budget.check_declared(info.file_size, info.compress_size)
-            except ArchiveError:
-                continue
-            dest = _unique_dest(_member_dest(dest_dir, info.filename))
-            try:
-                _extract_zip_member(budget, archive, info, dest)
-            except ArchiveError:
-                _remove_file(dest)
+    target = _member_dest(dest_dir, member)
+    for target_pass in (True, False):
+        claimed: set[Path] = set()
+        count = 1
+        with _open_zip(path) as archive:
+            for info in archive.infolist():
+                if info.is_dir() or _zip_reject_reason(info) is not None:
+                    continue
+                dest = _virtual_unique_dest(
+                    _member_dest(dest_dir, info.filename), claimed
+                )
+                if (dest == target) != target_pass:
+                    continue
+                if not target_pass:
+                    count += 1
+                    if count > budget.limits.max_members:
+                        break
+                try:
+                    budget.check_declared(info.file_size, info.compress_size)
+                    _extract_zip_member(budget, archive, info, dest)
+                except ArchiveError:
+                    _remove_file(dest)
+                if target_pass:
+                    break
 
 
-def _materialize_tar(path: Path, dest_dir: Path, budget: _Budget) -> None:
-    """Extract a tar, skipping members staging would also have skipped."""
+def _materialize_tar(
+    path: Path, dest_dir: Path, budget: _Budget, member: str
+) -> None:
+    """Extract a tar: the requested ``member`` first, then its siblings."""
     try:
         compressed_size = path.stat().st_size
     except OSError as exc:
         raise ArchiveError(f"cannot stat {path}: {exc}") from exc
-    declared_total = 0
-    scanned = 0
-    with _open_tar_stream(path, budget.limits) as archive:
-        for member in archive:
-            scanned += 1
-            declared_total = _guard_tar_member(
-                member, declared_total, compressed_size, budget.limits
-            )
-            if scanned > budget.limits.max_members:
-                break
-            skip, _reason = _tar_skip_reason(member)
-            if skip:
-                continue
-            source = archive.extractfile(member)
-            try:
-                budget.check_declared(member.size)
-            except ArchiveError:
+    target = _member_dest(dest_dir, member)
+    for target_pass in (True, False):
+        claimed: set[Path] = set()
+        declared_total = 0
+        scanned = 0
+        with _open_tar_stream(path, budget.limits) as archive:
+            for entry in archive:
+                scanned += 1
+                declared_total = _guard_tar_member(
+                    entry, declared_total, compressed_size, budget.limits
+                )
+                if scanned > budget.limits.max_members:
+                    break
+                skip, _reason = _tar_skip_reason(entry)
+                if skip:
+                    continue
+                dest = _virtual_unique_dest(
+                    _member_dest(dest_dir, entry.name), claimed
+                )
+                if (dest == target) != target_pass:
+                    continue
+                source = archive.extractfile(entry)
+                try:
+                    budget.check_declared(entry.size)
+                    _extract_tar_member(budget, source, entry, dest)
+                except ArchiveError:
+                    _remove_file(dest)
                 _close_member_source(source)
-                continue
-            dest = _unique_dest(_member_dest(dest_dir, member.name))
-            try:
-                _extract_tar_member(budget, source, member, dest)
-            except ArchiveError:
-                _remove_file(dest)
-            _close_member_source(source)
+                if target_pass:
+                    break
 
 
 def _materialize_single(path: Path, dest_dir: Path, budget: _Budget) -> None:
@@ -1356,12 +1388,12 @@ def _materialize_single(path: Path, dest_dir: Path, budget: _Budget) -> None:
 
 
 def _extract_archive_level(
-    kind: str, path: Path, dest_dir: Path, budget: _Budget
+    kind: str, path: Path, dest_dir: Path, budget: _Budget, member: str
 ) -> None:
     if kind == "zip":
-        _materialize_zip(path, dest_dir, budget)
+        _materialize_zip(path, dest_dir, budget, member)
     elif kind == "tar":
-        _materialize_tar(path, dest_dir, budget)
+        _materialize_tar(path, dest_dir, budget, member)
     else:
         _materialize_single(path, dest_dir, budget)
 
@@ -1393,7 +1425,7 @@ def _materialize_chain(
             raise ArchiveError(reason)
         level_dir = root / f"level-{level}"
         level_dir.mkdir(parents=True)
-        _extract_archive_level(kind, current, level_dir, budget)
+        _extract_archive_level(kind, current, level_dir, budget, member)
         extracted = _member_dest(level_dir, member)
         if not extracted.is_file():
             raise ArchiveError(
