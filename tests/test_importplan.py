@@ -20,6 +20,7 @@ from __future__ import annotations
 import pytest
 
 from tg500 import banks, bundle, dumps, importplan, model, sampleplan
+from tg500.bridge import DeviceTimeout
 from tg500.importer import ImportSource, SourceRecord
 
 
@@ -79,6 +80,50 @@ def source(*records: SourceRecord) -> ImportSource:
 
 def empty() -> importplan.Destination:
     return importplan.Destination.from_profile(banks.TG500, {})
+
+
+class _FakeRecord:
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+
+
+class _FakeDevice:
+    """``read_record`` fake recording every call, optionally raising once."""
+
+    def __init__(
+        self,
+        payload: bytes | None = None,
+        *,
+        fail_on_call: int | None = None,
+        exc: Exception | None = None,
+    ) -> None:
+        self.payload = voice("INIT", 0).raw if payload is None else payload
+        self.fail_on_call = fail_on_call
+        self.exc = exc
+        self.calls: list[tuple[str, int | None, int]] = []
+
+    def read_record(
+        self, fmt: str, memory_type: int | None, number: int
+    ) -> _FakeRecord:
+        self.calls.append((fmt, memory_type, number))
+        if self.fail_on_call is not None and len(self.calls) == self.fail_on_call:
+            assert self.exc is not None
+            raise self.exc
+        return _FakeRecord(self.payload)
+
+
+def _expected_calls(keys: list[str]) -> list[tuple[str, int | None, int]]:
+    expected: list[tuple[str, int | None, int]] = []
+    for key in keys:
+        bank = banks.bank(banks.TG500, key)
+        expected.extend(
+            (bank.format, bank.memory_type, bank.first + index)
+            for index in range(bank.count)
+        )
+    return expected
+
+
+_ELIGIBLE = ["int1-voices", "int2-voices", "int1-performances", "multi"]
 
 
 def _user_voice(name: str, number: int = 0, wave: int = 0) -> SourceRecord:
@@ -299,3 +344,153 @@ def test_fitting_sequential_selection_plans_correctly() -> None:
         ("voice", "int1-voices", 1),
         ("voice", "int1-voices", 2),
     ]
+
+
+def test_snapshot_without_banks_reads_every_eligible_bank() -> None:
+    device = _FakeDevice()
+    destination = importplan.snapshot(device, banks.TG500)
+    assert device.calls == _expected_calls(_ELIGIBLE)
+    assert destination.unread == frozenset()
+    assert set(destination.records) == set(_ELIGIBLE)
+
+
+def test_snapshot_restricted_read_touches_only_named_banks_in_order() -> None:
+    device = _FakeDevice()
+    destination = importplan.snapshot(
+        device, banks.TG500, banks=["multi", "int1-voices"]
+    )
+    # Exact sequence: the named banks only, in the order given.
+    assert device.calls == _expected_calls(["multi", "int1-voices"])
+    assert set(destination.records) == {"multi", "int1-voices"}
+    assert destination.unread == frozenset({"int2-voices", "int1-performances"})
+    # Capacity still covers every eligible bank, unread included.
+    assert destination.count("int1-voices") == 63
+    assert destination.count("int2-voices") == 63
+    assert destination.count("int1-performances") == 64
+    assert destination.count("multi") == 16
+    assert destination.first_slot("int2-voices") == 0
+    assert destination.payload("multi", 15) == device.payload
+
+
+def test_snapshot_unknown_bank_raises_before_any_read() -> None:
+    device = _FakeDevice()
+    with pytest.raises(importplan.PlanError) as excinfo:
+        importplan.snapshot(device, banks.TG500, banks=["multi", "no-such-bank"])
+    assert "no-such-bank" in str(excinfo.value)
+    assert device.calls == []
+
+
+def test_unread_bank_is_never_free_and_holds_no_records() -> None:
+    device = _FakeDevice()
+    destination = importplan.snapshot(device, banks.TG500, banks=["multi"])
+    assert destination.is_free("int1-voices", 0) is False
+    assert destination.free_slots("int1-voices") == []
+    assert destination.find("int1-voices", dumps.VOICE, "anything") is None
+    # A read bank of INIT slots is free, by contrast.
+    assert destination.is_free("multi", 0) is True
+    assert destination.free_slots("multi") == list(range(16))
+
+
+def test_set_into_an_unread_bank_makes_it_known() -> None:
+    destination = importplan.snapshot(_FakeDevice(), banks.TG500, banks=["multi"])
+    assert "int1-voices" in destination.unread
+    destination.set("int1-voices", 0, voice("INIT", 0).raw)
+    assert "int1-voices" not in destination.unread
+    assert "int2-voices" in destination.unread
+    assert destination.is_free("int1-voices", 0) is True
+    assert destination.free_slots("int1-voices")[0] == 0
+
+
+def test_unread_preferred_bank_refuses_allocation() -> None:
+    image = source(voice("Dep", 3), performance("Root", ((0, 0, 3, True),)))
+    destination = importplan.snapshot(
+        _FakeDevice(), banks.TG500, banks=["int1-performances"]
+    )
+    assert "int1-voices" in destination.unread
+    with pytest.raises(importplan.PlanError) as excinfo:
+        importplan.Planner(image, destination).plan_single(
+            [("perf1", 0)], "int1-performances", slots=[0]
+        )
+    message = str(excinfo.value)
+    assert "was not read" in message
+    assert "int1-voices" in message
+    assert "no free slot" not in message
+
+
+def test_snapshot_cancel_stops_reads_and_reports_progress_so_far() -> None:
+    device = _FakeDevice()
+    progress_calls: list[tuple[str, int, int]] = []
+    checks = 0
+
+    def cancel() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks > 3
+
+    with pytest.raises(importplan.PlanError, match="cancelled"):
+        importplan.snapshot(
+            device,
+            banks.TG500,
+            banks=["int1-voices"],
+            progress=lambda bank, done, total: progress_calls.append(
+                (bank, done, total)
+            ),
+            cancel=cancel,
+        )
+    # Checked before each read: three reads happened, the fourth was refused.
+    assert len(device.calls) == 3
+    assert checks == 4
+    assert len(progress_calls) == 3
+
+
+def test_snapshot_cancel_before_first_read_reads_nothing() -> None:
+    device = _FakeDevice()
+    with pytest.raises(importplan.PlanError, match="cancelled"):
+        importplan.snapshot(device, banks.TG500, banks=["multi"], cancel=lambda: True)
+    assert device.calls == []
+
+
+def test_snapshot_read_error_propagates_unchanged() -> None:
+    for exc in (DeviceTimeout("timed out"), ValueError("boom")):
+        device = _FakeDevice(fail_on_call=2, exc=exc)
+        progress_calls: list[tuple[str, int, int]] = []
+        with pytest.raises(type(exc)) as excinfo:
+            importplan.snapshot(
+                device,
+                banks.TG500,
+                banks=["multi"],
+                progress=lambda bank, done, total, _c=progress_calls: _c.append(
+                    (bank, done, total)
+                ),
+            )
+        assert excinfo.value is exc
+        assert len(device.calls) == 2
+        # Only the first, successful read reported progress.
+        assert progress_calls == [("multi", 1, 16)]
+
+
+def test_snapshot_progress_is_after_each_read_cumulative_and_stable() -> None:
+    device = _FakeDevice()
+    seen: list[tuple[str, int, int, int]] = []
+
+    def progress(bank_key: str, done: int, total: int) -> None:
+        # len(device.calls) at callback time proves the call happens
+        # after the read it reports, not before it.
+        seen.append((bank_key, done, total, len(device.calls)))
+
+    importplan.snapshot(
+        device,
+        banks.TG500,
+        banks=["int1-voices", "multi"],
+        progress=progress,
+    )
+    total_reads = 63 + 16
+    assert len(seen) == len(device.calls) == total_reads
+    assert [done for _bank, done, _total, _calls in seen] == list(
+        range(1, total_reads + 1)
+    )
+    assert {total for _bank, _done, total, _calls in seen} == {total_reads}
+    assert all(done == calls for _bank, done, _total, calls in seen)
+    assert [bank_key for bank_key, _done, _total, _calls in seen] == (
+        ["int1-voices"] * 63 + ["multi"] * 16
+    )
