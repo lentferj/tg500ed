@@ -59,6 +59,7 @@ __all__ = [
     "SAMPLE_FLAG_OFFSET",
     "SAMPLE_RECORD_LENGTH",
     "SAMPLE_TABLE_OFFSET",
+    "SIMM_PCM_OFFSET",
     "WAVE_DISK_PCM_OFFSET",
     "WAVE_NAME_LENGTH",
     "WAVE_NAME_OFFSET",
@@ -112,6 +113,31 @@ _RATE_IDENTITY_OFFSET = 1
 
 #: PCM data starts this many bytes after the ``SY85WVALL`` signature.
 PCM_OFFSET = 0x2000
+
+#: PCM start in volatile/SIMM images, whose sample bases are absolute word
+#: addresses rather than word offsets into the PCM area.
+#:
+#: Source: the non-volatile layout (PCM at ``+0x2000``) is
+#: ``docs/WAVE-MEMORY-FINDINGS.md`` section 3.  In the real SY85 corpus the
+#: MegaDx7 and ProPiano SIMM sets are twins of their 1 MB non-volatile sets:
+#: identical frames, loops and pitches, bases differing by ``0x7C0000``
+#: words (lowest SIMM base ``0x7C0000``), and the SIMM PCM stream sits one
+#: ``0x1000``-byte header block earlier, at ``+0x1000``, where the NV stream
+#: sits at ``+0x2000``.  The Ambient/Techno volatile image has the same
+#: absolute bases and its PCM at ``+0x1000`` matches its SDS files, and the
+#: Orchestral ``VIOLNSEC`` image (lowest base ``0x7C0000``) overruns a
+#: ``+0x2000`` read by exactly the header-block size in words while fitting
+#: at ``+0x1000``.  The shift between the layouts is therefore
+#: ``(PCM_OFFSET - SIMM_PCM_OFFSET) // 2`` words, from the two PCM offsets
+#: above, not a separate constant.
+SIMM_PCM_OFFSET = 0x1000
+
+#: A region start at or above this many words cannot be a word offset into
+#: non-volatile wave RAM: that memory is at most two 0.5 MB SYEMB06 boards
+#: (1 MB, ``docs/SAMPLE-RAM-TODO.md`` section "Hardware"), i.e. half as many
+#: 16-bit words.  Such a start is an absolute SIMM/volatile address (the
+#: corpus fixtures sit at ``0x7C0000`` words).
+_ABSOLUTE_REGION_MIN = 0x80000
 
 #: PCM start on a wave-only Disk2, whose header is compact instead of the
 #: directory-sized normal image.
@@ -413,11 +439,16 @@ def parse_keymap_payload(payload: bytes) -> Keymap:
 
 
 def sample_region_start(image: WaveImage) -> int:
-    """The lowest sample base in ``image``.
+    """The lowest sample base in ``image``, as stored.
 
-    Normal and 1 MB non-volatile images start at 0.  The volatile/SIMM
-    variants keep absolute wave-memory addresses (around ``0x7C0000``), so
-    their PCM stream begins at the lowest base rather than at word zero.
+    Normal and 1 MB non-volatile images start at 0, matching their PCM
+    area at :data:`PCM_OFFSET`.  The volatile/SIMM variants keep absolute
+    wave-memory addresses instead (around ``0x7C0000`` words in the corpus
+    fixtures, whose NV twins start at 0 with bases exactly that much lower),
+    so their lowest base is returned as-is and :func:`pcm_words` maps an
+    absolute region start to :data:`SIMM_PCM_OFFSET`.  Either way
+    ``sample.base - sample_region_start(image)`` is the sample's word
+    offset within the PCM stream.
     """
     bases = [sample.base for waveform in image.waveforms for sample in waveform.samples]
     return min(bases) if bases else 0
@@ -706,13 +737,19 @@ def pcm_words(
 ) -> tuple[int, ...]:
     """Decode one sample's PCM as signed 16-bit big-endian words.
 
-    The PCM area begins ``PCM_OFFSET`` bytes after the ``SY85WVALL``
-    signature and is mono 16-bit signed big-endian.  Sample ``base`` is in
-    frames, so its first word is at
-    ``offset + PCM_OFFSET + 2 * (base - region_start)``.  ``region_start`` is
-    the image's lowest base (see :func:`sample_region_start`); it is 0 for
-    normal and non-volatile images and ``0x7C0000`` for the SIMM variants.
-    An empty sample (``frames == 0``) decodes to ``()``.
+    The PCM area is mono 16-bit signed big-endian and begins after the
+    ``SY85WVALL`` signature: at :data:`PCM_OFFSET` in normal and
+    non-volatile images and at :data:`SIMM_PCM_OFFSET` in volatile/SIMM
+    images (see that constant for the fixture evidence).  Sample ``base``
+    is in frames, so its first word is at
+    ``offset + pcm_offset + 2 * (base - region_start)``, where
+    ``pcm_offset`` is selected by ``region_start``: an absolute start at or
+    above :data:`_ABSOLUTE_REGION_MIN` words (around ``0x7C0000`` in the
+    fixtures, far beyond the 1 MB NV word capacity) selects
+    :data:`SIMM_PCM_OFFSET`, otherwise :data:`PCM_OFFSET`.  ``region_start``
+    is the image's lowest base (see :func:`sample_region_start`).  A sample
+    whose range would run past the end of ``data`` raises instead of being
+    truncated.  An empty sample (``frames == 0``) decodes to ``()``.
     """
     if offset is None:
         offset = find(data)
@@ -736,7 +773,10 @@ def pcm_words(
         )
     if sample.frames == 0:
         return ()
-    start = offset + PCM_OFFSET + 2 * relative
+    pcm_offset = (
+        SIMM_PCM_OFFSET if region_start >= _ABSOLUTE_REGION_MIN else PCM_OFFSET
+    )
+    start = offset + pcm_offset + 2 * relative
     end = start + 2 * sample.frames
     if start < 0 or end > len(data):
         raise WvallError(

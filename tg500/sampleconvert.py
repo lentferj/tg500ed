@@ -88,12 +88,15 @@ def to_sds_sample(  # noqa: PLR0913 - the callers set every SDS field
         resolved_period = wvall.resolve_period_ns(sample, period_ns)
     except wvall.WvallError as exc:
         raise SampleConvertError(str(exc)) from exc
-    words = wvall.pcm_words(
-        data,
-        sample,
-        offset=image.offset,
-        region_start=wvall.sample_region_start(image),
-    )
+    try:
+        words = wvall.pcm_words(
+            data,
+            sample,
+            offset=image.offset,
+            region_start=wvall.sample_region_start(image),
+        )
+    except wvall.WvallError as exc:
+        raise SampleConvertError(str(exc)) from exc
     frames = len(words)
     if not 0 <= sample.loop_start <= sample.loop_end <= 0x1FFFFF:
         raise SampleConvertError(
