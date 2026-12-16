@@ -349,3 +349,163 @@ names match the H01 inventory and the H02 manifest.
 - Unknown: whether the reserved sentinel fields above are intentionally unused
   on this unit; whether ROM/card banks contain additional records (bank select
   still required).
+
+## H10 — reviewed library import flow, 2026-12-14 — offline, unverified
+
+### Method
+
+Code and tests only; no MIDI port was opened and no hardware run of the new
+flow has been made. The behaviour below is what the code does, as covered by
+the named tests.
+
+### Provenance
+
+The library screen's `i` now goes through the reviewed import flow
+(`Tg500LibraryScreen.action_send` → `Tg500edApp.request_library_import` →
+`ImportSingleScreen` mapping → `ImportPlanScreen` review →
+`ImportFenceScreen`), instead of a flat send. The design is adapted from the
+sibling project `rxved`'s library load flow (`xv/importplan.py`,
+`rxved/loadui.py` `LoadMapScreen`/`LoadFenceScreen`: two independently
+scrolling panes, cursor follow, in-place cell updates, explicit overwrite
+wording, named arm-then-fire fence).
+
+Adapted, not copied. TG500 differences kept:
+
+- Yamaha bulk frames and its own bank numbering (`00–62` voices, drum slot
+  `63`, first slot per bank);
+- subset mapping: only assigned rows are imported;
+- dependency rewriting by `tg500.importplan.Planner` and linked sample sends
+  through `librarywavesend.send_selection`;
+- the existing session write gate and record-level undo.
+
+### Classification rules
+
+`tg500.importreview.classify` assigns each review step one state:
+`unassigned`, `write`, `overwrite` (the destination holds a name for which
+`holds_named_program` is true), `identical`, or `refused`.
+`identical` is decided by bytes only: final bytes equal to the reviewed
+destination bytes are `identical` even when the name field differs; a
+differing name with equal bytes is not rewritten. That review-time
+classification is not the execution-time skip decision — after the fence,
+a fresh targeted re-read covers every planned target and the skip is
+decided from those fresh bytes only (below). The `INIT`-name rule
+(`INIT`/`INIT …`, bounded prefix; `INITIAL PATCH` does not match) is
+display/allocation-only —
+the fence lists every destination regardless of it.
+
+### Backup completeness and pre-sample preflight
+
+- A destination bank that was not read is never treated as free:
+  `Destination.unread`, and `Planner._allocate` raises
+  `destination bank '...' was not read`.
+- `tg500.backup.backup_complete_targets` raises `BackupError` naming any
+  timeout-skipped target; a destination that cannot be read back must not be
+  overwritten. `backup_targets`/`backup_all` semantics are unchanged.
+- `librarywavesend.send_selection` preflights the record writes and takes its
+  one required backup with `backup_complete_targets` before the first sample
+  byte is sent.
+- Explicit drum snapshot: `snapshot(..., banks=["int1-drum"])` /
+  `["int2-drum"]` reads that bank's single `FMT_DRUM` record directly at
+  absolute slot 63 (memory types 0/3), landing under slot 63 with profile
+  geometry `first=63`/`count=1`, so a drum root plans into the read slot.
+  ROM, absent, read-only or wrongly shaped explicit drum banks are refused
+  before any read; the default sweep still skips drum banks entirely
+  (`tests/test_review_drum_snapshot.py`; synthetic devices only).
+- Fresh destination validation: before the wave sender, sample phase or any
+  record write, `_fresh_destination_preflight` takes a complete targeted
+  backup covering exactly every planned `(bank, slot)` target, parses each
+  entry back, and requires checksum/format/memory-type/slot agreement and
+  set equality with the planned targets. Any reviewed payload that differs
+  by even one byte — including a same-name body change — refuses the whole
+  import with zero sample/record mutations; a target absent from the
+  reviewed snapshot takes the fresh payload as its baseline. Failed,
+  incomplete or malformed fresh reads refuse the same way, retaining the
+  fresh backup. A step is skipped as `identical` only when its planned
+  bytes equal the fresh bytes; a record identical at review but changed
+  since is refused, never skipped from stale bytes
+  (`tests/test_review_destination_freshness.py`; synthetic devices only).
+
+### Writer
+
+Identical steps are skipped (no dump) based on the fresh preflight payload,
+dependency order is kept, and written/identical/failed/unattempted are
+reported. `ctrl+s` in the plan screen is review-only; the fence (`a` arm,
+`w` fire) is the destructive confirmation.
+
+Wave-linked execution (corrected): when any step of the approved plan
+carries a linked wave set, the whole plan — roots and pulled-in
+dependencies, mixed kinds, plan order — is handed to the real wave sender
+as explicit rows at their planned `target_bank`/`slot` with planned
+payloads, so a linked voice dependency writes before its parent at its
+planned target (Int2 at memory type 3, never Int1), with the parent
+pointer rewritten and the voice wave remapped per row. Only the approved
+steps' assets are sent. Explicitly annotated library-send rows likewise
+write exactly at their named bank/slot; malformed, ROM, absent,
+wrong-kind, duplicate or out-of-range explicit destinations refuse before
+anything is sent, while unannotated rows keep the legacy
+first-writable-bank routing. Step identity stays source-linked: each step
+resolves its library row and frozen `(id, set digest)` by exact
+`(source_bank, source_number)` provenance captured at planning time, never
+by name, and the write worker does not re-open the library database. A
+wave-linked step whose identity/id or required linked asset did not
+resolve refuses the whole send before mutation — it is not dropped to the
+plain loop; the plain loop runs only when no step of the approved plan
+resolves to a linked wave set (`tests/test_review_wave_dependencies.py`,
+`tests/test_review_explicit_targets.py`; synthetic seams only — the sender
+itself is real, the sample inventory/executor are fakes).
+
+Sampled roots with `mn=None`: library roots carry `mn=None` with the row
+ordinal in `index`. Sample-phase preparation uses that index, so such a
+user-wave root reaches plan review (with an unresolved-wave warning)
+instead of raising; a dependency's explicit `mn=0` is retained distinct
+from its ordinal. If linked assets are absent at execution the refusal
+still fires before any session write
+(`tests/test_review_sampled_roots.py`; synthetic devices only).
+
+Cooperative cancellation: Stop/Esc (`_import_cancelled`) is honoured only
+at safe boundaries — before the fresh read and before each targeted read,
+before device traffic/inventory, between wave-sender phases, after the
+safety backup, before the sample executor and before each sample/keymap
+send inside it, before stored-record writes, between records, and before
+each plain-loop step. A Stop mid-transfer takes effect at the next
+boundary: samples/records not yet sent stay unsent, no device manifest is
+committed for a partial wave send, and records already written keep their
+undo inverses in the session log (`tests/test_review_wave_cancel.py` over
+a synthetic SDS transport; freshness-sweep cancellation in
+`tests/test_review_destination_freshness.py`).
+
+### Confirmed vs inferred vs unknown
+
+- Confirmed (code/tests): the flow order above; the five review states and
+  the byte-only `identical` rule (`tests/test_importreview.py`); unread-bank
+  refusal (`tests/test_importplan.py`); `backup_complete_targets` refusal
+  (`tests/test_backup.py`); fresh-verified identical-step skipping and counts
+  (`tests/test_app_import_write.py`,
+  `tests/test_review_destination_freshness.py`); the fence
+  (`tests/test_import_fence.py`, `tests/test_app_import_fence.py`); library
+  `i` routing (`tests/test_library_keys.py`); dependency pull-in unchanged
+  (`tests/test_library_dependencies.py`).
+- Confirmed (synthetic tests only; no MIDI port opened): every approved
+  mixed-kind dependency step executes through the wave sender at its
+  planned explicit bank/slot, with source-linked `(id, set digest)`
+  identity retained and only approved steps' assets sent; unresolved
+  identity/assets refuse before mutation rather than falling back
+  (`tests/test_review_wave_dependencies.py`,
+  `tests/test_review_explicit_targets.py`); `mn=None` sampled library roots
+  reach review and explicit dependency `mn=0` is retained
+  (`tests/test_review_sampled_roots.py`); the fresh preflight re-reads every
+  planned target and refuses on any drift before samples/records, deciding
+  `identical` skips from fresh bytes only
+  (`tests/test_review_destination_freshness.py`); cooperative Stop takes
+  effect at safe boundaries on the wave path, retaining undo inverses for
+  records already written (`tests/test_review_wave_cancel.py`); explicit
+  drum banks snapshot-read directly at absolute slot 63 while the default
+  sweep still skips drums (`tests/test_review_drum_snapshot.py`).
+- Inferred: none new in H10.
+- Unknown / not established: there has been no hardware run of the new flow,
+  so on-unit behaviour of the mapping → review → fence → write path —
+  including the corrected wave-execution, fresh-validation, cancellation
+  and drum reads above — is unverified; all of that evidence is synthetic
+  (fake memory/SDS devices, patched inventory/executor seams). CLI batch
+  load/undo commands and cross-session undo files exist in `rxved` but do
+  not exist in tg500ed and were not added.

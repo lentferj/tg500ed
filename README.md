@@ -36,7 +36,9 @@ record's details and the key hints below. No MIDI port is open.*
 - Protocol facts and the verified/inferred/unknown record are in
   [docs/RESOLUTION_NOTES.md](docs/RESOLUTION_NOTES.md); sample findings are in
   [docs/SAMPLE-IMPORT-PLAN.md](docs/SAMPLE-IMPORT-PLAN.md) and
-  [docs/SAMPLE-LIBRARY-PLAN.md](docs/SAMPLE-LIBRARY-PLAN.md).
+  [docs/SAMPLE-LIBRARY-PLAN.md](docs/SAMPLE-LIBRARY-PLAN.md). Recursive and
+  archive library import (and clearing the library) are described in
+  [docs/LIBRARY-IMPORT-AND-CLEAR.md](docs/LIBRARY-IMPORT-AND-CLEAR.md).
 
 ## Use at your own risk — back up first
 
@@ -120,8 +122,11 @@ before anything is sent:
 - `I` in the browser picks a file. The planner resolves performance→voice and
   multi→voice/performance dependencies, allocates or reuses destination slots,
   rewrites the pointers and writes dependencies first. The plan screen shows
-  every step and the safety backup location; `ctrl+s` performs the write
-  through the armed gate and `WriteSession`, with read-back.
+  every step (`current` and `state` per step, plus a counts line) and the
+  safety backup location; `ctrl+s` opens the named fence, and only `a` then
+  `w` there writes through the armed gate and `WriteSession`, with read-back.
+  Steps whose final bytes already match the destination (`identical`) are
+  skipped.
 - `tg500cli import FILE --to BANK` is the CLI equivalent; `--plan` prints the
   steps without a unit.
 - `tg500cli export`, `send` and `store` handle file export, gated whole-file
@@ -135,12 +140,29 @@ The sysex library (`L`) stores records with search, ratings, tags, notes,
 favourites, dedupe and erase. Rows whose records have linked wave assets are
 marked `(s)`. Its import, capture, asset-detail and sample-aware send flows are
 described under [TUI: the sysex library and its sample assets](#tui-the-sysex-library-and-its-sample-assets).
+Library import also accepts a whole directory (`ctrl+d` in the picker) or a
+supported archive (zip/gz/xz/tar; RAR is reported unsupported). Recursive
+and archive scans stage only known import suffixes (`.syx`/`.sysex`/`.mid`/
+`.midi`/`.g01`/`.g02`/`.bin`, plus archive-detected files), an explicitly
+picked single file is still content-detected, and sample support files
+(`Samples/`, `sampleNN.syx`, wave-only `.G01` companions) are quietly
+skipped. The CLI form is `tg500cli db-import FILE` (recursive by default,
+`--no-recursive` to stay at the top level, exit code 1 on partial success),
+and `C` clears the library — assets before records, after a verified
+backup — behind three confirmations ending in the exact phrase
+`CLEAR LIBRARY` — see
+[docs/LIBRARY-IMPORT-AND-CLEAR.md](docs/LIBRARY-IMPORT-AND-CLEAR.md).
 
 A library row can also be used as an **import source** (`I` → “Sysex
 library”). That path plans records, not wave assets; a selected voice that
 references a user waveform is refused there rather than written with a
 missing sample. Use the library screen's send path (`L` → `i`) when the
-selection needs its samples.
+selection needs its samples: `i` freezes the visible rows, offers the
+compatible writable target bank(s), reads the destination bank first (names
+and payloads), then opens the mapping, the plan review and the named
+arm-then-fire fence — and only then writes. A locked write gate or a
+demo/no-real-port session refuses before any screen opens. Only assigned
+rows are imported.
 
 ## Samples and wave RAM
 
@@ -282,9 +304,11 @@ fully offline.
    PCM rate (44.1 kHz, 22.05 kHz or 36 kHz) before planning. With captured
    `sampleNN.syx` headers there is no prompt; the headers win.
 4. On the plan screen, `v` cycles sample verification (`full`, `headers`,
-   `off`), `w` arms the write gate, and `ctrl+s` performs the import. `p`
-   turns BulkPr off when it blocks bulk writes; `esc`/`q` cancels. The sample
-   and keymap phase runs first; records are written only after it verifies.
+   `off`), `w` arms the write gate, and `ctrl+s` opens the named fence
+   (`a` arms, `w` writes). `p` turns BulkPr off when it blocks bulk writes;
+   `esc`/`q` cancels. The sample and keymap phase runs first — preflight
+   validates the record writes and takes the required backup before the
+   first sample byte; records are written only after it verifies.
 5. After a successful import with user waveforms, the app offers the panel
    assignment. Position the unit on the printed start screen and confirm; the
    app drives the switches. Choose **Later** to keep the assignment pending,
@@ -303,11 +327,22 @@ missing user waveform. Use the library send path below instead.
 2. `A` opens the asset detail for the selected row: source, set digest,
    sample/keymap/waveform counts, ranges and pitches. `B` backs up the
    library, the `wave_assets.sqlite` sidecar and the device manifest.
-3. Select one or more rows, arm with `w`, and press `i` to send. When the
-   selection has linked assets, the send hashes every occupied sample slot,
-   reuses only compatible PCM+keymap slots, uploads the missing samples,
-   rewrites keymaps, remaps the records and writes them. The progress screen
-   stays attached and Esc cancels cooperatively.
+3. Select one or more rows, arm with `w`, and press `i`. It no longer sends
+   straight away: the visible rows are frozen, you choose among the
+   compatible writable target bank(s), the destination bank is read first
+   (names and payloads), and then the mapping screen, plan review and named
+   fence follow — writes happen only after the fence. A locked gate or a demo/no-real-port
+   session refuses before any screen opens. The mapping is two panes (source
+   rows; every destination slot with its current program): only assigned
+   rows are imported, and the state words (`unassigned`, `write`,
+   `overwrite`, `identical`, `refused`) say what each assignment will do.
+   When the selection has linked assets, the send hashes every occupied
+   sample slot, reuses only compatible PCM+keymap slots, uploads the missing
+   samples, rewrites keymaps, remaps the records and writes them; its
+   preflight validates the record writes and takes the required backup
+   before the first sample byte. The progress screen stays attached and Esc
+   cancels cooperatively, and the writer reports
+   written/identical/failed/unattempted counts.
 4. After the records are written, the same panel-assignment prompt appears as
    after a file import. `A` repeats it later.
 5. `f`, `*`, `t`, `n`, `V` and `D`/`E` manage favourites, ratings, tags,
@@ -416,10 +451,12 @@ sidecar beside the library fills that gap:
 - Importing a `.G01`/`.G02` (or a file with a sibling `Samples/` directory or
   an embedded `SY85WVALL` tag) captures and links its assets. `db-import`
   captures by default; `--no-samples` skips that.
-- A library send (`L` → `i`) hashes every occupied sample slot, reuses only a
-  compatible PCM+keymap, sends the missing ones, rewrites keymaps, remaps the
-  records, writes them through the gate, and then offers the panel sequence.
-  The status line reports samples sent and reused.
+- A library send (`L` → `i`) goes through target choice, destination read,
+  mapping, plan review and the fence before writing; it hashes every
+  occupied sample slot, reuses only a compatible PCM+keymap, sends the
+  missing ones, rewrites keymaps, remaps the records, writes them through
+  the gate, and then offers the panel sequence. The status line reports
+  samples sent and reused.
 - `wave_device_state.json` beside the sidecar caches the waveform bases that
   were assigned. It is a cache, not the authority for sample reuse. A library
   backup includes the library, the sidecar and this manifest.

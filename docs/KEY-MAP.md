@@ -75,11 +75,12 @@ all performance banks, and so on). The `Slot` column (`I1-00`, `P1-04`, …)
 tells the banks apart in the combined view.
 
 The sysex library (`L`) has its own legend: `I` adds a file to the **library**
-(not the unit), `c` captures the edit buffer, `i` sends the visible selection
-to the machine's first writable stored bank, `l` previews only the edit buffer,
+(not the unit), `c` captures the edit buffer, `i` opens the reviewed import
+below for the visible rows, `l` previews only the edit buffer,
 `a`/`p` auto-preview/auto-play, `v` view, `s` sort, `/` search, `f` favourite,
 `*`/`t`/`n` rating/tags/note, `V` rating filter, `w` gate, `D` dedupe, `E`
-erase, `esc`/`q` close. Arm the gate with `w` before `i`; auto-play auditions
+erase, `esc`/`q` close. Arm the gate with `w` before `i`; a locked gate or a
+demo/no-real-port session refuses before any screen opens. Auto-play auditions
 after a verified preview. An empty library names the two ways to add the first
 record.
 
@@ -96,20 +97,53 @@ screens use their own bindings (`RemoteScreen`, `DedupeModal`, `BackupModal`,
 library). `I` first chooses the source: a file or the sysex library. The library source
 groups its rows by Yamaha kind (voices, performances, …), then both sources use
 the same source-bank → whole/append/single → target-bank → mapping flow. In the
-mapping table `F` cycles the source rows all → favourites → non-favourites
-(library rows carry their favourite flag; a file source reports that it has
-none). `l` pre-listens a performance strictly (free/identical voice slots
-only); `L` allows borrowing and restoring voice slots when the target bank is
-full. For performances, the `non-ROM` column counts the active layers that
+mapping screen (`ImportSingleScreen`) there are two panes: left `#source-table`
+(`#`, name, target, state, non-ROM) and right `#slot-table` (`#`, current
+program) showing every destination slot. `tab`/`shift+tab` switch pane focus;
+moving the source cursor follows its assigned destination slot without changing
+assignments. `space` assigns the highlighted source row to the lowest unused
+blank/INIT slot; digits then `enter` type a slot number; `enter` in the
+destination pane assigns the highlighted slot to the highlighted source row
+(refused if held by another row); `u` unassigns; `A` assigns all; `U` clears;
+`F` cycles the source rows all → favourites → non-favourites (library rows
+carry their favourite flag; a file source reports that it has none); `l`
+previews a performance strictly (free/identical voice slots only); `L`
+pre-listens (overwrite — allows borrowing and restoring voice slots when the
+target bank is full); `w` arms the write gate; `p` turns BulkPr off; `ctrl+s`
+opens the plan review (it does not write); `esc`/`q` goes back. Only assigned
+rows are imported.
+
+State words: `unassigned` (dim), `write` (blank/INIT-named destination),
+`overwrite` (bold red — destination holds a named program), `identical` (dim —
+final bytes equal the destination's), `refused` (red, reason in the status
+line). A mapped destination `#` is bold, bold-red when it destroys a named
+program. The status line names the highlighted row's target:
+`will overwrite slot 05: "Old" -> "New"` or `writes into empty slot 07`. A slot
+named `INIT`/`INIT …` counts as empty for display only; the fence still lists
+every destination.
+
+For performances, the `non-ROM` column counts the active layers that
 address a non-ROM voice (internal or card); preset layers are ROM and are not
-counted. The import preview adds `i` to map and write the parsed records;
+counted. The import preview adds `i` to open the mapping;
 `Esc`/`q` in the import flow steps back one screen (mapping → target bank →
 mode → source bank/file picker → File/Sysex source) without redoing the earlier
 choices; a running import reports `n/m` progress and `Esc` stops it between
-records (writes already sent stay undoable). Library performance/multi imports
-now pull their referenced voices from the library by provenance and rewrite
-the pointers; the flat `i` send does not rewrite them and warns instead. See
-`docs/IMPORT-DEPENDENCIES.md` for the rules and remaining limits.
+records (writes already sent stay undoable). The plan review
+(`ImportPlanScreen`) shows `current` and `state` per step plus a counts line
+(`N writes · M named overwrites · K identical (skipped) · D dependency
+records`) and a review-aware prompt; there `w` arms the gate, `p` turns BulkPr
+off, `v` cycles sample verification, `ctrl+s` opens the fence, `esc`/`q` goes
+back. The fence (`ImportFenceScreen`) lists every destination with the name it
+replaces: `a` arms, `w` writes (only while armed), `esc`/`q` cancel, and any
+other key disarms; opening or arming sends nothing. The writer skips
+`identical` steps, keeps dependency order, and reports
+written/identical/failed/unattempted counts; record-level undo and the safety
+backup are kept. Library performance/multi imports now pull their referenced
+voices from the library by provenance and rewrite the pointers;
+dependency-aware imports and linked sample/wave sends keep working, with
+preflight that validates the record writes and takes the required backup
+before the first sample byte. See `docs/IMPORT-DEPENDENCIES.md` for the rules
+and remaining limits.
 
 Samples and keymaps are sent before records. `v` cycles sample verification (full/headers/off). `(s)` marks user-RAM voices. `W` stays read-only: it reads `0040SA`
 keymaps and SDS headers, shows the `SY85WVALL` worksheet, builds a source
@@ -117,9 +151,8 @@ manifest from the `.G01`/`SY85WVALL` chosen with `o`, and lists the free
 sample slots. It writes nothing. The import preview (`I` → plan) shows a
 read-only sample/keymap table (sample number, frames, target slot,
 waveform, role) and a red "panel assignment required" row while waveform
-Enable/From/To and names are unconfirmed. The import write (`ctrl+s`/`i` in
-the preview) still writes records only: it never sends samples or keymaps
-and does not assign waveforms; Enable/From/To and names stay panel-only.
+Enable/From/To and names are unconfirmed. The plan's `ctrl+s` only opens the
+fence; Enable/From/To and names stay panel-only.
 
 Stored-record editors (voice, performance, multi, drum, setup) are editable
 when the slot is a writable internal record: `+`/`-` change the focused
