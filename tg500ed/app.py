@@ -1269,9 +1269,12 @@ class Tg500edApp(App):
         if table.id == "bank-table":
             if getattr(self, "_bank_populating", False):
                 return
+            # A queued highlight can outlive the browser pane: the import
+            # switches the bank pane away and shutdown unmounts it.  Do not
+            # touch the DOM or the remembered bank in that case.
+            if not self.query("#slot-table"):
+                return
             self.current_bank_index = self._bank_index_for_row(event.cursor_row)
-            # A queued highlight can outlive the screen that owns #search
-            # (the import switches the bank pane away); do not crash on it.
             search = self.query("#search")
             if search:
                 self.search_query = search.first(Input).value
