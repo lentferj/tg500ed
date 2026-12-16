@@ -32,6 +32,7 @@ import os
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.coordinate import Coordinate
 from textual.widgets import DataTable, Label, Static
@@ -84,6 +85,11 @@ def _status(screen: FilePickerScreen) -> str:
     """What the status line says, if anything."""
     label = screen.query_one(f"#{FilePickerScreen.STATUS_ID}", Static)
     return str(label.content)
+
+
+def _hint(screen: FilePickerScreen) -> str:
+    """What the hint line says."""
+    return str(screen.query_one(".hint", Static).content)
 
 
 async def test_start_row_puts_the_cursor_back(folder: Path) -> None:
@@ -237,26 +243,249 @@ async def test_an_unreadable_directory_is_a_message_not_a_crash(
         denied.chmod(0o700)
 
 
-async def test_a_letter_jumps_to_the_next_matching_entry(folder: Path) -> None:
-    """Type-ahead: a letter walks to the next row starting with it."""
+async def test_typing_filters_the_visible_entries(tmp_path: Path) -> None:
+    """Typing narrows the table to substring matches, directories first."""
+    (tmp_path / "gamma.syx").write_bytes(b"\xf0\xf7")
+    (tmp_path / "other.syx").write_bytes(b"\xf0\xf7")
+    (tmp_path / "notes.txt").write_text("not a dump", encoding="utf-8")
+    (tmp_path / "GammaDir").mkdir()
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(tmp_path))
+        await app.push_screen(screen)
+        await pilot.pause()
+
+        await pilot.press("g", "a", "m")
+        await pilot.pause()
+
+        # `..` stays visible regardless of the filter; the matching
+        # directory still sorts ahead of the matching file, and the
+        # match is case-insensitive (`GammaDir`).
+        assert _listing(screen) == ["..", "GammaDir/", "gamma.syx"]
+        assert screen._filter == "gam"
+        assert _status(screen) == "filter: gam"
+        assert "filter: gam" in _folder_line(screen)
+        # The cursor lands on the first visible row after each change.
+        assert _table(screen).cursor_row == 0
+        hint = str(screen.query_one(".hint", Static).content)
+        assert "type to filter" in hint
+
+
+async def test_no_match_shows_none_and_enter_is_harmless(folder: Path) -> None:
+    """A filter matching nothing leaves only ``..``; ``⏎`` does nothing."""
+    answered: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder))
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+
+        await pilot.press("z", "z", "z")
+        await pilot.pause()
+        assert _listing(screen) == [".."]
+        assert _status(screen) == "no entry matches 'zzz'"
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.screen is screen
+        assert answered == []
+        assert screen.folder == folder
+
+
+async def test_backspace_widens_the_filter(folder: Path) -> None:
+    """``⌫`` erases one filter character at a time until none is left."""
     app = _Host()
     async with app.run_test(size=(100, 40)) as pilot:
         screen = FilePickerScreen(start=str(folder))
         await app.push_screen(screen)
         await pilot.pause()
-        table = _table(screen)
 
-        # `Sub/` and `song.syx` both start with S: the first press takes
-        # the first, the second press the next one.
-        await pilot.press("s")
+        await pilot.press("s", "o", "n", "g", "x")
         await pilot.pause()
-        assert table.cursor_row == 1
-        await pilot.press("s")
+        assert _listing(screen) == [".."]
+
+        await pilot.press("backspace")
         await pilot.pause()
-        assert table.cursor_row == 2
-        await pilot.press("n")
+        assert _listing(screen) == ["..", "song.syx"]
+        assert screen._filter == "song"
+        assert _status(screen) == "filter: song"
+
+        await pilot.press("backspace", "backspace", "backspace", "backspace")
         await pilot.pause()
-        assert table.cursor_row == 3
+        assert screen._filter == ""
+        assert _listing(screen) == ["..", "Sub/", "song.syx", "notes.txt"]
+        assert _status(screen) == ""
+
+
+async def test_q_and_r_extend_an_active_filter(folder: Path) -> None:
+    """With a filter, ``q`` and ``r`` are text; with none, ``q`` cancels."""
+    answered: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder))
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+
+        await pilot.press("s", "o")
+        await pilot.pause()
+        assert _listing(screen) == ["..", "song.syx"]
+
+        # `q` extends the filter instead of cancelling.
+        await pilot.press("q")
+        await pilot.pause()
+        assert app.screen is screen
+        assert answered == []
+        assert screen._filter == "soq"
+        assert _status(screen) == "no entry matches 'soq'"
+
+        await pilot.press("backspace")
+        await pilot.pause()
+        assert screen._filter == "so"
+
+        # `r` extends the filter instead of refreshing.
+        await pilot.press("r")
+        await pilot.pause()
+        assert app.screen is screen
+        assert screen._filter == "sor"
+        assert _listing(screen) == [".."]
+
+        # Erase the filter; now `q` is the cancel key again.
+        await pilot.press("backspace", "backspace", "backspace")
+        await pilot.pause()
+        assert screen._filter == ""
+        await pilot.press("q")
+        await pilot.pause()
+        assert answered == [None]
+
+
+async def test_escape_cancels_with_a_filter_active(folder: Path) -> None:
+    """``escape`` always cancels, filter or no filter."""
+    answered: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder))
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+        await pilot.press("s", "o")
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert answered == [None]
+
+
+async def test_refresh_reads_again_and_keeps_the_filter(folder: Path) -> None:
+    """``r`` with no filter refreshes; a refresh never clears a filter."""
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder))
+        await app.push_screen(screen)
+        await pilot.pause()
+
+        (folder / "added.syx").write_bytes(b"\xf0\xf7")
+        await pilot.press("r")
+        await pilot.pause()
+        assert _listing(screen) == [
+            "..",
+            "Sub/",
+            "added.syx",
+            "song.syx",
+            "notes.txt",
+        ]
+
+        await pilot.press("s", "o")
+        await pilot.pause()
+        assert _listing(screen) == ["..", "song.syx"]
+        (folder / "song2.syx").write_bytes(b"\xf0\xf7")
+        screen.action_refresh()
+        await pilot.pause()
+        assert screen._filter == "so"
+        assert _listing(screen) == ["..", "song.syx", "song2.syx"]
+        assert _status(screen) == "filter: so"
+
+
+async def test_entering_and_leaving_a_directory_clears_the_filter(
+    folder: Path,
+) -> None:
+    """Navigation clears the filter; a failed stay would keep it."""
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder))
+        await app.push_screen(screen)
+        await pilot.pause()
+
+        await pilot.press("s", "u")
+        await pilot.pause()
+        assert _listing(screen) == ["..", "Sub/"]
+        await pilot.press("down")  # `..` -> `Sub/`
+        await pilot.press("enter")
+        await pilot.pause()
+        assert screen._filter == ""
+        assert _status(screen) == ""
+        assert _folder_line(screen) == str(folder / "Sub")
+        assert _listing(screen) == ["..", "inner.mid"]
+
+        await pilot.press("i", "n", "n")
+        await pilot.pause()
+        assert _listing(screen) == ["..", "inner.mid"]
+        await pilot.press("enter")  # on `..`, back to the parent folder
+        await pilot.pause()
+        assert screen._filter == ""
+        assert _status(screen) == ""
+        assert _folder_line(screen) == str(folder)
+        assert _listing(screen) == ["..", "Sub/", "song.syx", "notes.txt"]
+
+
+async def test_enter_on_a_filtered_file_answers_its_absolute_path(
+    tmp_path: Path,
+) -> None:
+    """``⏎`` on a visible filtered file answers it, as an absolute path."""
+    gamma = tmp_path / "gamma.syx"
+    gamma.write_bytes(b"\xf0\xf7")
+    (tmp_path / "other.syx").write_bytes(b"\xf0\xf7")
+    answered: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(tmp_path))
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+
+        await pilot.press("g", "a", "m")
+        await pilot.pause()
+        assert _listing(screen) == ["..", "gamma.syx"]
+        await pilot.press("down")  # `..` -> `gamma.syx`
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert answered == [os.path.abspath(gamma)]
+        # `last_row` is the index within the visible (filtered) list.
+        assert screen.last_row == 1
+
+
+async def test_a_bracket_name_renders_literally_as_a_filter(tmp_path: Path) -> None:
+    """``[b]`` in a name -- and in the typed filter -- is data, not markup."""
+    (tmp_path / "take[b].syx").write_bytes(b"\xf0\xf7")
+    (tmp_path / "notes.txt").write_text("not a dump", encoding="utf-8")
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(tmp_path))
+        await app.push_screen(screen)
+        await pilot.pause()
+        # The cells hold markup-escaped text; rendered as markup, the
+        # plain text is the name itself, brackets and all.
+        def rendered_names() -> list[str]:
+            table = _table(screen)
+            return [
+                Text.from_markup(str(table.get_row_at(row)[0])).plain
+                for row in range(table.row_count)
+            ]
+
+        assert "take[b].syx" in rendered_names()
+
+        await pilot.press("[", "b", "]")
+        await pilot.pause()
+        assert rendered_names() == ["..", "take[b].syx"]
+        assert _status(screen) == "filter: [b]"
+        assert _folder_line(screen) == f"{tmp_path}  filter: [b]"
 
 
 async def test_a_bracket_folder_is_data_not_markup(tmp_path: Path) -> None:
@@ -274,3 +503,160 @@ async def test_a_bracket_folder_is_data_not_markup(tmp_path: Path) -> None:
         # The widget must render the path with markup off: with markup on,
         # Textual would parse the bracket as a tag and swallow it.
         assert label._render_markup is False
+
+
+async def test_ctrl_d_answers_the_current_folder_when_allowed(
+    folder: Path,
+) -> None:
+    """``ctrl+d`` answers with the current folder, absolute."""
+    answered: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=True)
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+        assert "ctrl+d folder" in _hint(screen)
+
+        await pilot.press("ctrl+d")
+        await pilot.pause()
+
+        assert answered == [os.path.abspath(folder)]
+
+
+async def test_ctrl_d_after_navigating_answers_that_subdirectory(
+    folder: Path,
+) -> None:
+    """Navigation is unchanged, and ``ctrl+d`` answers where it landed."""
+    answered: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=True)
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+
+        await pilot.press("down")  # `..` -> `Sub/`
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.screen is screen
+        assert _folder_line(screen) == str(folder / "Sub")
+        assert _listing(screen) == ["..", "inner.mid"]
+
+        await pilot.press("ctrl+d")
+        await pilot.pause()
+
+        assert answered == [os.path.abspath(folder / "Sub")]
+
+
+async def test_ctrl_d_answers_the_folder_with_a_filter_active(
+    folder: Path,
+) -> None:
+    """A filter -- even one matching nothing -- does not block ``ctrl+d``."""
+    answered: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=True)
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+
+        await pilot.press("s", "o")
+        await pilot.pause()
+        assert _listing(screen) == ["..", "song.syx"]
+        assert _status(screen) == "filter: so"
+
+        # Extend the filter until nothing matches: `⏎` would do
+        # nothing here, but the folder itself is still the answer.
+        await pilot.press("z", "z")
+        await pilot.pause()
+        assert _listing(screen) == [".."]
+        assert _status(screen) == "no entry matches 'sozz'"
+
+        await pilot.press("ctrl+d")
+        await pilot.pause()
+
+        assert answered == [os.path.abspath(folder)]
+
+
+async def test_ctrl_d_does_nothing_when_directories_are_not_allowed(
+    folder: Path,
+) -> None:
+    """By default ``ctrl+d`` is ignored: screen, filter, status stay."""
+    answered: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder))
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+        assert "ctrl+d folder" not in _hint(screen)
+
+        await pilot.press("s", "o")
+        await pilot.pause()
+        assert _status(screen) == "filter: so"
+
+        await pilot.press("ctrl+d")
+        await pilot.pause()
+
+        assert app.screen is screen
+        assert answered == []
+        assert screen._filter == "so"
+        assert _status(screen) == "filter: so"
+        assert _listing(screen) == ["..", "song.syx"]
+
+
+async def test_hint_mentions_ctrl_d_folder_only_when_allowed(
+    folder: Path,
+) -> None:
+    """The hint names ``ctrl+d folder`` only for a directory picker."""
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder))
+        await app.push_screen(screen)
+        await pilot.pause()
+        assert _hint(screen) == (
+            "⏎ open · type to filter · ⌫ erase · r refresh · esc / q cancel"
+        )
+
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=True)
+        await app.push_screen(screen)
+        await pilot.pause()
+        assert _hint(screen) == (
+            "⏎ open · type to filter · ⌫ erase · r refresh "
+            "· ctrl+d folder · esc / q cancel"
+        )
+
+
+async def test_enter_on_a_file_still_answers_when_directories_are_allowed(
+    folder: Path,
+) -> None:
+    """Allowing directories does not change the file answer."""
+    answered: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=True)
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+
+        await pilot.press("down")  # `..` -> `Sub/`
+        await pilot.press("down")  # `Sub/` -> `song.syx`
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert answered == [os.path.abspath(folder / "song.syx")]
+
+
+async def test_cancel_still_answers_none_when_directories_are_allowed(
+    folder: Path,
+) -> None:
+    """``escape`` still cancels a directory picker with ``None``."""
+    answered: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=True)
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+
+        await pilot.press("escape")
+        await pilot.pause()
+
+        assert answered == [None]

@@ -24,8 +24,14 @@ module stays usable in a test with no application around it.
 **One directory at a time.**  ``⏎`` on ``..`` or on a directory rebuilds
 the table in place and keeps the screen open, so walking to the file is
 arrow keys and ``⏎`` rather than a stack of screens.  ``⏎`` on a file is
-the answer.  ``escape``/``q`` cancel, ``r`` re-reads the directory --
-useful when the file was copied in after the screen opened.
+the answer.  Typing filters the visible entries by a case-insensitive
+substring of their names; ``⌫`` erases one filter character, and entering
+or leaving a directory clears the filter.  ``escape`` always cancels,
+``q`` cancels only with an empty filter (otherwise it is filter text),
+and ``r`` refreshes only with an empty filter -- useful when the file
+was copied in after the screen opened.  With ``allow_directories``,
+``ctrl+d`` answers with the current directory instead, filter or no
+filter; without it, ``ctrl+d`` does nothing.
 
 **Every file is listed.**  A browser that hid everything but ``.syx``
 would be lying about what is in the folder, and the user might be
@@ -144,9 +150,10 @@ class FilePickerScreen(ModalScreen[str | None]):
 
     ``start`` is a directory, a file or nothing; :func:`start_folder`
     decides what is opened.  The answer is the absolute path of the file
-    ``⏎`` landed on, or ``None`` when the user cancels.  The screen
-    never closes on navigation, so the answer is always one deliberate
-    key away.
+    ``⏎`` landed on, or ``None`` when the user cancels.  With
+    ``allow_directories``, ``ctrl+d`` instead answers with the current
+    directory.  The screen never closes on navigation, so the answer
+    is always one deliberate key away.
     """
 
     DEFAULT_CSS = """
@@ -166,6 +173,7 @@ class FilePickerScreen(ModalScreen[str | None]):
         Binding("escape", "cancel", "Cancel"),
         Binding("q", "cancel", "Cancel"),
         Binding("r", "refresh", "Refresh"),
+        Binding("ctrl+d", "select_directory", "Folder"),
         # ``⏎`` answers here, so it must not be swallowed by the focused
         # DataTable's own row-selected handling.
         Binding("enter", "open", "Open", priority=True),
@@ -187,9 +195,11 @@ class FilePickerScreen(ModalScreen[str | None]):
         start: str = "",
         title: str = "Open an import file",
         start_row: int = 0,
+        allow_directories: bool = False,
     ) -> None:
         super().__init__()
         self._title = title
+        self._allow_directories = allow_directories
         self._folder = Path(start_folder(start))
         #: The row to put the cursor on when the directory opens.  The
         #: app uses this to return to the file it was on after a preview
@@ -198,11 +208,23 @@ class FilePickerScreen(ModalScreen[str | None]):
         #: The row a file was answered from, for the same return trip.
         self._last_row = 0
         #: Rows in table order; index *i* is the row key ``str(i)``.
+        #: This is every entry in the directory; the table shows the
+        #: filtered subset returned by :meth:`_visible_entries`.
         self._entries: list[_Entry] = []
+        #: Text typed so far; ``""`` means no filter is active.
+        self._filter = ""
+        #: The last read failure, shown ahead of any filter status.
+        self._load_error = ""
 
     # --- layout --------------------------------------------------------
 
     def compose(self) -> ComposeResult:
+        hint = "⏎ open · type to filter · ⌫ erase · r refresh · esc / q cancel"
+        if self._allow_directories:
+            hint = (
+                "⏎ open · type to filter · ⌫ erase · r refresh "
+                "· ctrl+d folder · esc / q cancel"
+            )
         with Vertical():
             yield Label(self._title, classes="title")
             # A directory name is data, not markup: ``[live]`` must not
@@ -217,11 +239,7 @@ class FilePickerScreen(ModalScreen[str | None]):
                 zebra_stripes=True,
             )
             yield Static("", id=self.STATUS_ID, classes="status", markup=False)
-            yield Static(
-                "⏎ open · r refresh · esc / q cancel",
-                classes="hint",
-                markup=False,
-            )
+            yield Static(hint, classes="hint", markup=False)
 
     def on_mount(self) -> None:
         table = self.query_one(f"#{self.TABLE_ID}", DataTable)
@@ -232,18 +250,67 @@ class FilePickerScreen(ModalScreen[str | None]):
     # --- reading and drawing ------------------------------------------
 
     def _show_folder(self) -> None:
-        """Put the current directory on the header line."""
-        self.query_one(f"#{self.FOLDER_ID}", Static).update(str(self._folder))
+        """Put the current directory on the header line.
+
+        An active filter is appended there as well as on the status
+        line.  The widget has markup off, so both the path and the
+        user's filter text render literally.
+        """
+        text = str(self._folder)
+        if self._filter:
+            text += f"  filter: {self._filter}"
+        self.query_one(f"#{self.FOLDER_ID}", Static).update(text)
 
     def _set_status(self, message: str) -> None:
         """Replace the status line; an empty message clears it."""
         self.query_one(f"#{self.STATUS_ID}", Static).update(message)
 
+    def _update_header_and_status(self) -> None:
+        """Refresh the folder and status lines for the current state.
+
+        A read failure is shown first.  Otherwise an active filter is
+        shown as ``filter: <text>``, or as ``no entry matches '<text>'``
+        when nothing but the ``..`` row is visible.
+        """
+        self._show_folder()
+        if self._load_error:
+            message = self._load_error
+        elif self._filter:
+            if any(kind != "parent" for kind, _path in self._visible_entries()):
+                message = f"filter: {self._filter}"
+            else:
+                message = f"no entry matches '{self._filter}'"
+        else:
+            message = ""
+        self._set_status(message)
+
+    def _visible_entries(self) -> list[_Entry]:
+        """The entries the table shows, in table order.
+
+        With no filter this is every entry.  Otherwise a real entry is
+        shown only when the filter is a case-insensitive substring of
+        its name; the ``..`` row stays visible regardless, and the
+        directory-first ordering of :attr:`_entries` is preserved.
+        """
+        if not self._filter:
+            return list(self._entries)
+        needle = self._filter.lower()
+        return [
+            entry
+            for entry in self._entries
+            if entry[0] == "parent" or needle in entry[1].name.lower()
+        ]
+
     def _rebuild(self, cursor: int = 0) -> None:
-        """Redraw the table from :attr:`_entries`, keeping the screen open."""
+        """Redraw the table from the visible entries, keeping the screen open.
+
+        Row keys are indexes into the visible list, so with no filter
+        they are the indexes into :attr:`_entries` as before.
+        """
+        visible = self._visible_entries()
         table = self.query_one(f"#{self.TABLE_ID}", DataTable)
         table.clear(columns=False)
-        for index, (kind, path) in enumerate(self._entries):
+        for index, (kind, path) in enumerate(visible):
             if kind == "parent":
                 label = _PARENT
             elif kind == "dir":
@@ -251,81 +318,124 @@ class FilePickerScreen(ModalScreen[str | None]):
             else:
                 label = path.name
             table.add_row(_literal(label), key=str(index))
-        if self._entries:
-            table.move_cursor(row=min(max(cursor, 0), len(self._entries) - 1))
+        if visible:
+            table.move_cursor(row=min(max(cursor, 0), len(visible) - 1))
+        self._update_header_and_status()
 
-    def _load(self, folder: Path, cursor: int = 0) -> bool:
+    def _load(
+        self, folder: Path, cursor: int = 0, *, reset_filter: bool = False
+    ) -> bool:
         """Read ``folder`` into the table; on failure say so and stay put.
 
         The current directory is only replaced after the listing has
         been read, which is what makes a denied directory a message
         rather than an empty screen: the user keeps the rows they had.
+        A successful navigation (``reset_filter``) clears the filter;
+        a refresh leaves it in place.  A failed navigation keeps both
+        the old listing and its filter, since the user never left.
         """
         try:
             entries = _read_entries(folder)
         except OSError as exc:
-            self._set_status(f"Cannot read {folder}: {exc}")
+            self._load_error = f"Cannot read {folder}: {exc}"
+            self._update_header_and_status()
             return False
+        if reset_filter:
+            self._filter = ""
+        self._load_error = ""
         self._folder = folder
         self._entries = entries
-        self._show_folder()
         self._rebuild(cursor)
-        self._set_status("")
         return True
 
     # --- answering -----------------------------------------------------
 
     def action_open(self) -> None:
-        """``⏎``: navigate into a directory, or answer with a file."""
-        if not self._entries:
+        """``⏎``: navigate into a directory, or answer with a file.
+
+        The row is an index into the visible (possibly filtered) list.
+        With a filter that matches nothing, ``⏎`` does nothing: the
+        only visible row is ``..``, and leaving the directory while
+        typing a filter would be a surprising way to lose it.
+        """
+        visible = self._visible_entries()
+        if not visible:
+            return
+        if self._filter and all(kind == "parent" for kind, _path in visible):
             return
         table = self.query_one(f"#{self.TABLE_ID}", DataTable)
         row = table.cursor_row
-        if not 0 <= row < len(self._entries):
+        if not 0 <= row < len(visible):
             return
-        kind, path = self._entries[row]
+        kind, path = visible[row]
         if kind == "file":
             self._last_row = row
             self.dismiss(os.path.abspath(path))
             return
         # `..` and a directory both have a directory to open; a failed
-        # read leaves the previous listing and cursor untouched.
-        self._load(path)
+        # read leaves the previous listing and cursor untouched.  A
+        # successful move clears the filter (see `_load`).
+        self._load(path, reset_filter=True)
+
+    def action_select_directory(self) -> None:
+        """``ctrl+d``: answer with the current directory, when allowed.
+
+        Without ``allow_directories`` this does nothing at all: the
+        screen stays open and the status line is untouched.  With it,
+        an active filter does not block the answer -- the folder on
+        show is the answer, even when no entry matches the filter.
+        """
+        if not self._allow_directories:
+            return
+        self.dismiss(os.path.abspath(self._folder))
 
     def on_key(self, event) -> None:
-        """A letter jumps to the next entry that starts with it.
+        """Typing extends the filter; ``⌫`` erases one character of it.
 
-        Type-ahead: the first press goes to the next matching row, and
-        pressing the same letter again walks to the following one, so a
-        directory full of files can be navigated without the arrows.
-        ``q`` and ``r`` are the screen's own keys (cancel, refresh) and
-        are left to their bindings.
+        A printable character appends to the filter and the table is
+        redrawn with the cursor on the first visible row.  ``q`` and
+        ``r`` are filter characters while a filter is active and are
+        left to their bindings (cancel, refresh) when it is empty, so
+        this handler runs before those bindings only for the filter
+        case.  ``escape`` is not printable here, so its binding always
+        cancels.  With an empty filter ``⌫`` does nothing, as before.
         """
         key = getattr(event, "key", "")
-        if len(key) != 1 or not key.isalpha() or key in ("q", "r"):
+        if key == "ctrl+d":
+            # Left to its binding; never filter text.
             return
-        table = self.query_one(f"#{self.TABLE_ID}", DataTable)
-        if not self._entries:
-            return
-        wanted = key.lower()
-        current = table.cursor_row
-        start = current + 1 if 0 <= current < len(self._entries) else 0
-        order = list(range(start, len(self._entries))) + list(range(0, start))
-        for row in order:
-            kind, path = self._entries[row]
-            if kind == "parent":
-                continue
-            if path.name.lower().startswith(wanted):
-                table.move_cursor(row=row)
-                event.stop()
-                event.prevent_default()
+        if key == "backspace":
+            if not self._filter:
                 return
+            self._filter = self._filter[:-1]
+            self._rebuild(0)
+            event.stop()
+            event.prevent_default()
+            return
+        if key in ("q", "r") and not self._filter:
+            return
+        character = getattr(event, "character", "") or ""
+        if len(character) != 1:
+            character = key if len(key) == 1 else ""
+        if len(character) == 1 and (character.isprintable() or character == " "):
+            self._filter += character
+            self._rebuild(0)
+            event.stop()
+            event.prevent_default()
 
     def action_refresh(self) -> None:
-        """``r``: re-read the current directory, staying on the same row."""
+        """``r``: re-read the current directory, staying on the same row.
+
+        The filter is kept: only navigation clears it.
+        """
         table = self.query_one(f"#{self.TABLE_ID}", DataTable)
-        row = table.cursor_row if self._entries else 0
+        row = table.cursor_row if self._visible_entries() else 0
         self._load(self._folder, row)
+
+    @property
+    def allow_directories(self) -> bool:
+        """Whether ``ctrl+d`` may answer with the current directory."""
+        return self._allow_directories
 
     @property
     def folder(self) -> Path:
@@ -334,9 +444,16 @@ class FilePickerScreen(ModalScreen[str | None]):
 
     @property
     def last_row(self) -> int:
-        """The row the last file answer came from."""
+        """The row the last file answer came from.
+
+        This is an index within the list visible when ``⏎`` answered
+        it -- the filtered list while a filter is active, the full
+        listing otherwise.  Callers reopen with no filter, so an
+        unfiltered answer round-trips through ``start_row`` exactly;
+        a filtered answer remembers its visible position.
+        """
         return self._last_row
 
     def action_cancel(self) -> None:
-        """``escape``/``q``: answer nothing."""
+        """``escape`` (always) / ``q`` (empty filter): answer nothing."""
         self.dismiss(None)

@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -54,6 +54,7 @@ from tg500.bridge import (
 
 __all__ = [
     "BACKUP_BANKS",
+    "CHANGED_FILE",
     "EDIT_BUFFER_BANK",
     "EDIT_BUFFER_FORMATS",
     "MANIFEST_FORMAT",
@@ -72,10 +73,13 @@ __all__ = [
     "RestoreMismatchError",
     "RestoreReport",
     "backup_all",
+    "backup_complete_targets",
     "backup_target",
     "backup_targets",
     "default_targets",
+    "read_changed",
     "read_manifest",
+    "record_changed",
     "restore_all",
 ]
 
@@ -94,6 +98,11 @@ BACKUP_BANKS = (
 MANIFEST_FORMAT = "tg500ed-backup"
 #: Manifest schema version.
 MANIFEST_VERSION = 1
+
+#: The changed-slot record written inside a backup directory.
+CHANGED_FILE = "changed.json"
+#: Changed-slot record schema version.
+_CHANGED_VERSION = 1
 
 #: Pseudo-bank for the four edit buffers.
 EDIT_BUFFER_BANK = "edit-buffers"
@@ -314,17 +323,13 @@ def _document(backup: Backup) -> dict[str, object]:
 # --- backup -----------------------------------------------------------------
 
 
-def backup_targets(
+def _backup_targets(
     bridge: Bridge,
     directory: Path | str,
     targets: Iterable[BackupTarget],
+    *,
+    require_complete: bool,
 ) -> Backup:
-    """Read exactly ``targets`` and write ``.syx`` files plus a manifest.
-
-    A single-record write (init, store) needs the record it is about to
-    overwrite, not a dump of every bank.  The manifest has the same shape as
-    a full backup, so the result restores and verifies like any other.
-    """
     destination = Path(directory)
     if destination.exists():
         if not destination.is_dir():
@@ -384,7 +389,48 @@ def backup_targets(
             f"{len(failures)} record(s) failed their checksum in {destination}",
             backup,
         )
+    if require_complete and backup.skipped:
+        names = "; ".join(
+            f"{target.label} could not be read" for target in backup.skipped
+        )
+        raise BackupError(f"backup incomplete: {names}; nothing may be written")
     return backup
+
+
+def backup_targets(
+    bridge: Bridge,
+    directory: Path | str,
+    targets: Iterable[BackupTarget],
+) -> Backup:
+    """Read exactly ``targets`` and write ``.syx`` files plus a manifest.
+
+    A single-record write (init, store) needs the record it is about to
+    overwrite, not a dump of every bank.  The manifest has the same shape as
+    a full backup, so the result restores and verifies like any other.
+    """
+    return _backup_targets(bridge, directory, targets, require_complete=False)
+
+
+def backup_complete_targets(
+    bridge: Bridge,
+    directory: Path | str,
+    targets: Iterable[BackupTarget],
+) -> Backup:
+    """Read exactly ``targets``, refusing if any target could not be read.
+
+    A destination that cannot be read back is a destination an import must
+    not overwrite; this is the fence's "back up first, unconditionally"
+    rule applied to a targeted set.  Unlike :func:`backup_targets`, a
+    timed-out target is not a tolerated skip here: after the manifest is
+    written, a non-empty ``skipped`` raises :class:`BackupError` naming
+    every skipped target.  The partial backup stays on disk so the
+    omission is visible, never vanished.
+
+    A checksum failure still raises :class:`BackupChecksumError` (with
+    the backup attached) and takes precedence over the incomplete check,
+    exactly as in :func:`backup_targets`.
+    """
+    return _backup_targets(bridge, directory, targets, require_complete=True)
 
 
 def backup_target(
@@ -501,6 +547,91 @@ def read_manifest(directory: Path | str) -> Manifest:  # noqa: C901 - one schema
     )
 
 
+# --- changed-slot record ------------------------------------------------------
+
+
+def record_changed(
+    directory: Path | str, slots: Sequence[tuple[str, int]]
+) -> str:
+    """Record the slots an import started writing, beside its backup.
+
+    Writes ``changed.json`` inside ``directory`` (which must already
+    exist): ``{"version": 1, "slots": [{"bank": .., "slot": ..}]}``,
+    in the order given with duplicates removed.  A slot is the
+    record's absolute memory number, as the planner stores it.
+
+    Returns ``""`` on success.  On an ``OSError`` it returns a human
+    message and never raises: a failed record must not undo work that
+    landed, it only means a targeted restore of this backup is
+    unavailable.
+    """
+    seen: dict[tuple[str, int], None] = {}
+    for bank, slot in slots:
+        seen.setdefault((bank, slot), None)
+    document: dict[str, object] = {
+        "version": _CHANGED_VERSION,
+        "slots": [{"bank": bank, "slot": slot} for bank, slot in seen],
+    }
+    path = Path(directory) / CHANGED_FILE
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(
+            json.dumps(document, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError as exc:
+        return (
+            f"could not write changed-slot record {path}: {exc}; "
+            "a targeted restore of this backup is unavailable"
+        )
+    return ""
+
+
+def _changed_slot(raw: object) -> tuple[str, int]:
+    if not isinstance(raw, dict):
+        raise ManifestError("changed-slot entry must be an object")
+    bank = raw.get("bank")
+    if not isinstance(bank, str):
+        raise ManifestError("changed-slot field 'bank' must be a string")
+    slot = raw.get("slot")
+    if isinstance(slot, bool) or not isinstance(slot, int):
+        raise ManifestError("changed-slot field 'slot' must be an integer")
+    if not 0 <= slot <= 127:
+        raise ManifestError("changed-slot field 'slot' must be 0..127")
+    return bank, slot
+
+
+def read_changed(directory: Path | str) -> tuple[tuple[str, int], ...] | None:
+    """Read ``changed.json`` from a backup directory.
+
+    Returns ``None`` when the record is absent and the
+    ``(bank, slot)`` pairs, in file order, when it is present.  A
+    present but malformed record raises :class:`ManifestError`, like
+    a malformed manifest.
+    """
+    path = Path(directory) / CHANGED_FILE
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ManifestError(f"cannot read changed-slot record {path}: {exc}") from exc
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ManifestError(f"{path}: invalid JSON: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ManifestError("changed-slot record must be a JSON object")
+    version = document.get("version")
+    if isinstance(version, bool) or version != _CHANGED_VERSION:
+        raise ManifestError("unsupported changed-slot record version")
+    raw_slots = document.get("slots")
+    if not isinstance(raw_slots, list):
+        raise ManifestError("changed-slot record has no 'slots' list")
+    return tuple(_changed_slot(raw) for raw in raw_slots)
+
+
 # --- restore ----------------------------------------------------------------
 
 
@@ -568,8 +699,46 @@ def _check_target(profile: banks.Profile, entry: ManifestEntry) -> None:
         raise RestoreError(f"{entry.label}: index and memory number disagree")
 
 
-def restore_all(bridge: Bridge, directory: Path | str) -> RestoreReport:
-    """Restore a manifest after checking every file, target and the gate."""
+def _selected_entries(
+    manifest: Manifest, only: Iterable[tuple[str, int]] | None
+) -> tuple[ManifestEntry, ...]:
+    """The records to restore: all of them, or only the named slots."""
+    if only is None:
+        return manifest.records
+    wanted: set[tuple[str, int]] = set()
+    missing: list[tuple[str, int]] = []
+    held = {(entry.bank, entry.mn) for entry in manifest.records}
+    for name in only:
+        if name in wanted:
+            continue
+        wanted.add(name)
+        if name not in held:
+            missing.append(name)
+    if missing:
+        names = ", ".join(f"{bank} {slot}" for bank, slot in missing)
+        raise RestoreError(
+            f"changed slot {names} is not in the backup manifest; "
+            "nothing was written"
+        )
+    return tuple(
+        entry for entry in manifest.records if (entry.bank, entry.mn) in wanted
+    )
+
+
+def restore_all(
+    bridge: Bridge,
+    directory: Path | str,
+    *,
+    only: Iterable[tuple[str, int]] | None = None,
+) -> RestoreReport:
+    """Restore a manifest after checking every file, target and the gate.
+
+    With ``only`` given, restore only the manifest records whose
+    ``(bank, mn)`` is in it -- a slot is the record's absolute memory
+    number, as the planner stores it.  A name in ``only`` that the
+    manifest does not hold raises :class:`RestoreError` naming it,
+    before anything is written.
+    """
     if not bridge.profile.writes_allowed:
         raise RestoreError(f"writes are disabled for profile {bridge.profile.name!r}")
     manifest = read_manifest(directory)
@@ -577,6 +746,8 @@ def restore_all(bridge: Bridge, directory: Path | str) -> RestoreReport:
         raise RestoreError(
             f"backup was made for {manifest.profile!r}, not {bridge.profile.name!r}"
         )
+
+    selected = _selected_entries(manifest, only)
 
     gate = bridge.gate
     if gate is None:
@@ -587,7 +758,7 @@ def restore_all(bridge: Bridge, directory: Path | str) -> RestoreReport:
 
     source = Path(directory)
     prepared: list[tuple[ManifestEntry, dumps.Record]] = []
-    for entry in manifest.records:
+    for entry in selected:
         record = _load_record(source, entry)
         _check_target(bridge.profile, entry)
         prepared.append((entry, record))

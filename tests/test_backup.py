@@ -719,3 +719,149 @@ class TestSkippedRecordPaths:
         assert len(report.restored) == 212
         assert len(report.mismatches) == 1
         assert report.mismatches[0].label == "Multi 015"
+
+
+# --- complete targeted backup -------------------------------------------------
+
+
+def plain_entry_file(target: backup.BackupTarget) -> str:
+    """The on-disk ``.syx`` path a backup writes for ``target``."""
+    return f"{target.bank}/{target.index:03d}.syx"
+
+
+def test_backup_complete_targets_matches_backup_targets_on_success(
+    tmp_path: Path,
+) -> None:
+    """On a clean read the strict variant is identical to ``backup_targets``."""
+    assert "backup_complete_targets" in backup.__all__
+    targets = backup.default_targets()[:3]
+    records = [record_for(target) for target in targets]
+
+    complete = backup.backup_complete_targets(
+        make_bridge(MemoryDevice(records)), tmp_path / "complete", targets
+    )
+    plain = backup.backup_targets(
+        make_bridge(MemoryDevice(records)), tmp_path / "plain", targets
+    )
+
+    assert complete.entries == plain.entries
+    assert complete.skipped == plain.skipped == ()
+    assert complete.profile == plain.profile
+    assert len(complete.entries) == len(targets)
+
+    complete_document = manifest_document(complete.directory)
+    plain_document = manifest_document(plain.directory)
+    # Timestamps are taken at write time and may straddle a second.
+    complete_document.pop("created_utc")
+    plain_document.pop("created_utc")
+    assert complete_document == plain_document
+
+
+def test_backup_complete_targets_refuses_a_timed_out_target(tmp_path: Path) -> None:
+    """A timeout raises ``BackupError`` naming the target; the manifest stays."""
+    targets = backup.default_targets()[:3]
+    records = [record_for(target) for target in targets]
+    timed_out = targets[1]
+    device = TimeoutOnOneDevice(records, (timed_out.fmt, timed_out.mt, timed_out.mn))
+
+    with pytest.raises(backup.BackupError) as exc:
+        backup.backup_complete_targets(
+            make_bridge(device), tmp_path / "backup", targets
+        )
+
+    assert type(exc.value) is backup.BackupError
+    assert str(exc.value) == (
+        f"backup incomplete: {timed_out.label} could not be read; "
+        "nothing may be written"
+    )
+
+    destination = tmp_path / "backup"
+    assert (destination / "manifest.json").exists()
+    document = manifest_document(destination)
+    assert document["record_count"] == 2
+    assert document["skipped_count"] == 1
+    assert document["skipped"][0]["label"] == timed_out.label
+    read_back = backup.read_manifest(destination)
+    assert read_back.skipped == (timed_out,)
+    # The records that did read are still on disk in the partial backup.
+    assert (destination / plain_entry_file(targets[0])).exists()
+    assert (destination / plain_entry_file(targets[2])).exists()
+
+
+def test_backup_complete_targets_names_every_skipped_target(tmp_path: Path) -> None:
+    """Every timed-out target's label appears in the refusal message."""
+    targets = backup.default_targets()[:2]
+    device = MemoryDevice([])
+
+    with pytest.raises(backup.BackupError) as exc:
+        backup.backup_complete_targets(
+            make_bridge(device), tmp_path / "backup", targets
+        )
+
+    assert type(exc.value) is backup.BackupError
+    message = str(exc.value)
+    for target in targets:
+        assert target.label in message
+    assert message.startswith("backup incomplete: ")
+    assert message.endswith("; nothing may be written")
+
+    document = manifest_document(tmp_path / "backup")
+    assert document["record_count"] == 0
+    assert document["skipped_count"] == 2
+    assert [entry["label"] for entry in document["skipped"]] == [
+        target.label for target in targets
+    ]
+
+
+def test_backup_complete_targets_refuses_a_non_empty_destination(
+    tmp_path: Path,
+) -> None:
+    """A non-empty destination still raises ``BackupExists`` and writes nothing."""
+    destination = tmp_path / "backup"
+    destination.mkdir()
+    (destination / "already-here").write_text("x", encoding="utf-8")
+    targets = backup.default_targets()[:1]
+    device = MemoryDevice([record_for(targets[0])])
+
+    with pytest.raises(backup.BackupExists):
+        backup.backup_complete_targets(make_bridge(device), destination, targets)
+
+    assert device.sent == []
+    assert (destination / "already-here").read_text(encoding="utf-8") == "x"
+    assert not (destination / "manifest.json").exists()
+    assert [path.name for path in destination.iterdir()] == ["already-here"]
+
+
+def test_backup_complete_targets_checksum_failure_takes_precedence(
+    tmp_path: Path,
+) -> None:
+    """``BackupChecksumError`` wins over the incomplete (skipped) check.
+
+    This is the documented precedence: a bad-checksum frame and a timed-out
+    target in the same targeted set raise ``BackupChecksumError`` with the
+    backup attached, and the manifest records both problems.
+    """
+    targets = backup.default_targets()[:3]
+    records = [record_for(target) for target in targets]
+    frame = bytearray(records[0].raw)
+    frame[-2] ^= 0x01
+    records[0] = dumps.parse_dump(bytes(frame))
+    timed_out = targets[1]
+    device = TimeoutOnOneDevice(records, (timed_out.fmt, timed_out.mt, timed_out.mn))
+
+    with pytest.raises(backup.BackupChecksumError) as exc:
+        backup.backup_complete_targets(
+            make_bridge(device), tmp_path / "backup", targets
+        )
+
+    assert type(exc.value) is backup.BackupChecksumError
+    result = exc.value.backup
+    assert len(result.checksum_failures) == 1
+    assert result.checksum_failures[0].checksum_ok is False
+    assert result.skipped == (timed_out,)
+    assert len(result.entries) == 2
+
+    document = manifest_document(result.directory)
+    assert document["records"][0]["checksum_ok"] is False
+    assert document["skipped_count"] == 1
+    assert document["skipped"][0]["label"] == timed_out.label
