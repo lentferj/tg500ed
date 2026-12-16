@@ -35,6 +35,7 @@ import sqlite3
 import sys
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -71,10 +72,11 @@ from tg500.bridge import (
     list_ports,
 )
 from tg500.undo import SessionGate, UndoError, WriteSession
-from tg500ed import libraryassets
+from tg500ed import libraryassets, libraryingest
 from vinsynlib import render
 from vinsynlib.cli import add_common_arguments, make_parser, validate_common
 from vinsynlib.midi import render_ports
+from vinsynlib.syxdb import DuplicatePolicy
 
 __all__ = ["build_parser", "main"]
 
@@ -799,49 +801,81 @@ def _db_path(args: argparse.Namespace) -> str:
     return getattr(args, "db", None) or syxdb.default_path()
 
 
-def _capture_import_samples(lib: syxdb.SyxLibrary, args: argparse.Namespace) -> None:
-    """Capture a db-import's sample assets best-effort; never fail the import."""
-    try:
-        with waveassets.WaveAssetStore(libraryassets.asset_path_for(lib.path)) as store:
-            period_ns = getattr(args, "period_ns", None)
-            samples = getattr(args, "samples", None)
-            stored = store.capture_source(
-                args.file,
-                period_ns=period_ns,
-                sds_dir=samples,
-            )
-            if stored is None:
-                return
-            linked = libraryassets.capture_and_link(
-                store,
-                lib,
-                args.file,
-                period_ns=period_ns,
-                sds_dir=samples,
-            )
-        print(f"linked sample assets to {linked} record(s)")
-    except (OSError, sqlite3.Error, ValueError) as exc:
-        print(f"warning: sample assets not captured: {exc}")
+def _cmd_db_import(  # noqa: C901 -- open, ingest and close are distinct phases
+    device: Bridge | None, args: argparse.Namespace
+) -> int:
+    """Import a file, directory tree or archive into the sysex library.
 
-
-def _cmd_db_import(device: Bridge | None, args: argparse.Namespace) -> None:
-    source = importer.read_import(args.file)
+    Returns 0 when the import had no issues, 1 when any file or archive
+    member failed (or the import was cancelled) -- records already
+    imported stay imported -- and raises :class:`CliError` with code 2
+    for a missing source path or a library that cannot be opened.  An
+    unexpected exception from the ingest itself is reported on stderr
+    and returns 1, with records already committed kept, rather than
+    being mistaken for an open failure.  The CLI has no per-hit prompt,
+    so same-sound duplicates are silently skipped, as the TUI does
+    under "Skip all duplicates of the same sound"; the sample sidecar
+    is opened only when samples are enabled, so ``--no-samples`` never
+    creates one.
+    """
+    source = Path(args.file)
+    if not source.exists() and not source.is_symlink():
+        raise CliError(f"{args.file} does not exist", code=2)
     path = _db_path(args)
-    with syxdb.SyxLibrary(path) as lib:
-        ids: list[int] = []
-        for source_record in source.records:
-            rid = lib.insert_record(
-                source_record.raw,
-                kind=source_record.kind,
-                source_kind=source_record.kind,
-                source_path=source.path,
-                source_slot=source_record.mn,
-                name=source_record.name,
+    no_samples = bool(getattr(args, "no_samples", False))
+    # Open, ingest and close are separate phases: an open or close
+    # failure is a refusal (code 2), while an unexpected ingest failure
+    # is reported and returns 1 with committed rows kept.
+    stack = ExitStack()
+    try:
+        lib = stack.enter_context(syxdb.SyxLibrary(path))
+        store = None
+        if not no_samples:
+            store = stack.enter_context(
+                waveassets.WaveAssetStore(libraryassets.asset_path_for(lib.path))
             )
-            ids.append(rid)
-        if not getattr(args, "no_samples", False):
-            _capture_import_samples(lib, args)
-    print(f"imported {len(ids)} record(s) into {path}")
+    except Exception as exc:
+        try:
+            stack.close()
+        except Exception:  # cleanup must not mask the open failure
+            pass
+        raise CliError(str(exc) or exc.__class__.__name__, code=2) from exc
+    summary = libraryingest.IngestSummary()
+    ingest_failed = False
+    try:
+        summary = libraryingest.import_path(
+            source,
+            lib,
+            store=store,
+            recursive=not getattr(args, "no_recursive", False),
+            policy=DuplicatePolicy.DISCARD_SOUND,
+            capture_samples=not no_samples,
+            period_ns=getattr(args, "period_ns", None),
+            sds_dir=getattr(args, "samples", None),
+        )
+    except Exception as exc:  # unexpected ingest failure
+        message = str(exc) or exc.__class__.__name__
+        print(f"error: {message}", file=sys.stderr)
+        ingest_failed = True
+    try:
+        stack.close()
+    except Exception as exc:
+        raise CliError(str(exc) or exc.__class__.__name__, code=2) from exc
+    if ingest_failed:
+        return 1
+    print(
+        f"imported {summary.imported} record(s) into {path}; "
+        f"skipped {summary.skipped} duplicate(s)"
+    )
+    if summary.linked:
+        print(f"linked sample assets to {summary.linked} record(s)")
+    for issue in summary.issues:
+        label = "unsupported" if issue.unsupported_archive else "issue"
+        print(f"{label}: {issue.path}: {issue.reason}", file=sys.stderr)
+    if summary.cancelled:
+        print("cancelled: import was cancelled", file=sys.stderr)
+        return 1
+    return 1 if summary.issues else 0
 
 
 # --- library sample assets ---------------------------------------------------
@@ -1163,19 +1197,37 @@ def _cmd_restore(device: Bridge, args: argparse.Namespace) -> None:
         raise CliError(  # pragma: no cover - _require_write runs first
             "restore overwrites the unit; pass --allow-write and --yes", code=2
         )
+    only: tuple[tuple[str, int], ...] | None = None
+    if getattr(args, "only_changed", False):
+        changed = backup.read_changed(args.dir)
+        if changed is None:
+            raise CliError(
+                f"no changed-slot record at "
+                f"{Path(args.dir) / backup.CHANGED_FILE}; "
+                "--only-changed needs one beside the backup",
+                code=2,
+            )
+        only = changed
     manifest = backup.read_manifest(args.dir)
+    if only is None:
+        count = len(manifest.records)
+    else:
+        wanted = set(only)
+        count = sum(
+            (entry.bank, entry.mn) in wanted for entry in manifest.records
+        )
     safety_dir = (
         Path(args.safety) if args.safety else _default_backup_dir("pre-restore-")
     )
     print(
-        f"about to restore {len(manifest.records)} record(s) from {args.dir}; "
+        f"about to restore {count} record(s) from {args.dir}; "
         f"the current memory goes to {safety_dir}"
     )
     safety = backup.backup_all(device, safety_dir)
     gate = SessionGate()
     gate.arm(safety)
     device.gate = gate
-    report = backup.restore_all(device, args.dir)
+    report = backup.restore_all(device, args.dir, only=only)
     print(
         f"restored {len(report.restored)} record(s); "
         f"safety backup at {safety.directory}"
@@ -3353,6 +3405,11 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         metavar="DIR",
         help="where to put the pre-restore safety backup",
     )
+    sp.add_argument(
+        "--only-changed",
+        action="store_true",
+        help="restore only the slots listed in the backup's changed.json",
+    )
     sp = sub.add_parser("import", help="preview or import a file")
     sp.add_argument("file")
     sp.add_argument("--to", default=None, metavar="BANK", help="import into this bank")
@@ -3411,13 +3468,26 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         help="where to put the pre-store safety backup",
     )
 
-    sp = sub.add_parser("db-import", help="import records into a sysex library")
-    sp.add_argument("file")
+    sp = sub.add_parser(
+        "db-import",
+        help="import records into a sysex library from a file, "
+        "directory or archive",
+    )
+    sp.add_argument(
+        "file",
+        metavar="FILE",
+        help="a sysex file, a directory, or a supported archive",
+    )
     sp.add_argument("--db", default=None, metavar="PATH", help="library path")
+    sp.add_argument(
+        "--no-recursive",
+        action="store_true",
+        help="do not descend into subdirectories of a directory source",
+    )
     sp.add_argument(
         "--no-samples",
         action="store_true",
-        help="do not capture the imported file's sample assets",
+        help="do not capture sample assets for the imported records",
     )
     sp.add_argument(
         "--period-ns",
@@ -3808,8 +3878,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911
     handler = _COMMANDS[args.command]
     try:
         if _is_offline(args):
-            handler(None, args)
-            return 0
+            result = handler(None, args)
+            return result if isinstance(result, int) else 0
         # Bulk protect guards every bulk-dump write, so off/on is a write.
         writes = args.command in _WRITE_COMMANDS or (
             args.command == "protect" and args.protect_command in ("off", "on")

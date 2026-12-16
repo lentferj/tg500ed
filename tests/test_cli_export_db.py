@@ -335,9 +335,36 @@ def test_db_dedupe_merges_duplicates(
 ) -> None:
     db = tmp_path / "lib.db"
     src = make_syx(tmp_path / "in.syx")
-    cli.main(["db-import", str(src), "--db", str(db)])
-    cli.main(["db-import", str(src), "--db", str(db)])
-    capsys.readouterr()
+    code = cli.main(["db-import", str(src), "--db", str(db)])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "imported 1 record(s)" in out
+    assert "skipped 0 duplicate(s)" in out
+    with syxdb.SyxLibrary(str(db)) as lib:
+        assert lib.count() == 1
+    # db-import now skips duplicates of the same sound, so re-importing
+    # the same file inserts nothing and leaves nothing for db-dedupe.
+    code = cli.main(["db-import", str(src), "--db", str(db)])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "imported 0 record(s)" in out
+    assert "skipped 1 duplicate(s)" in out
+    with syxdb.SyxLibrary(str(db)) as lib:
+        assert lib.count() == 1
+    code = cli.main(["db-dedupe", "--db", str(db)])
+    assert code == 0
+    assert "deduped 0 record(s)" in capsys.readouterr().out
+    with syxdb.SyxLibrary(str(db)) as lib:
+        assert lib.count() == 1
+    # Create a real duplicate directly through the library API, bypassing
+    # the db-import duplicate policy, so db-dedupe still has a row to merge.
+    with syxdb.SyxLibrary(str(db)) as lib:
+        existing = lib.get(1)
+        assert existing is not None
+        lib.insert_record(
+            existing.record, kind=existing.kind, name=existing.name
+        )
+        assert lib.count() == 2
     code = cli.main(["db-dedupe", "--db", str(db)])
     assert code == 0
     out = capsys.readouterr().out

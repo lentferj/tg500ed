@@ -270,6 +270,39 @@ class SyxLibrary:
                 self._store.set_record(row.id, row.record, kind=row.kind)
         return len(rows)
 
+    def clear_records(self) -> int:
+        """Delete every row from the library and return how many went.
+
+        Active and inactive rows are all removed in one transaction. The
+        shared store offers no bulk delete, so when its locked connection
+        is reachable this runs the one ``DELETE`` on it inside its
+        transaction; only the ``records`` table is emptied, leaving the
+        schema and its indexes and the unrelated ``library_meta`` state
+        intact. When the store exposes no usable ``_db`` connection --
+        the private attribute is guarded rather than assumed -- it falls
+        back to listing every row, inactive ones included, and discarding
+        each one under the store's transaction, reaching the same end
+        state through the public surface only.
+        """
+        connection = getattr(self._store, "_db", None)
+        if connection is not None and callable(
+            getattr(connection, "execute", None)
+        ):
+            with self._store.transaction():
+                result = connection.execute("DELETE FROM records")
+            return int(result.rowcount)
+        rows = list(self._store.list_records(inactive=True))
+        transaction = getattr(self._store, "transaction", None)
+        context = (
+            transaction()
+            if callable(transaction)
+            else contextlib.nullcontext()
+        )
+        with context:
+            for row in rows:
+                self._store.discard(getattr(row, "id", row))
+        return len(rows)
+
     # --- reading ----------------------------------------------------------
 
     def get(self, record_id: int) -> SyxRecord | None:
