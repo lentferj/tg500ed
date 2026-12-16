@@ -125,3 +125,64 @@ def test_a_duplicate_inside_one_file_is_inserted_once(
     assert "imported 1 record(s)" in out
     assert "skipped 1 duplicate(s)" in out
     assert _count(db) == 1
+
+
+def _fx_variant(name: str, *, sound_byte: int) -> bytes:
+    """The same voice with one effect1 parameter byte (bulk 17) changed."""
+    data = bytearray(_voice(name, sound_byte=sound_byte))
+    data[17] ^= 0x01
+    return bytes(data)
+
+
+def test_a_record_differing_only_in_effects_is_skipped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "lib.db"
+    first = _write_syx(tmp_path / "a.syx", [_voice("Vespa", sound_byte=6)])
+    assert "imported 1 record(s)" in _import(db, first, capsys)
+
+    variant = _write_syx(
+        tmp_path / "b.syx", [_fx_variant("Vespa", sound_byte=6)]
+    )
+    out = _import(db, variant, capsys)
+    assert "imported 0 record(s)" in out
+    assert "skipped 1 duplicate(s)" in out
+    assert _count(db) == 1
+
+
+def test_keep_fx_variants_imports_the_effects_only_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "lib.db"
+    first = _write_syx(tmp_path / "a.syx", [_voice("Vespa", sound_byte=6)])
+    _import(db, first, capsys)
+    variant = _write_syx(
+        tmp_path / "b.syx", [_fx_variant("Vespa", sound_byte=6)]
+    )
+    code = cli.main(
+        [
+            "db-import",
+            str(variant),
+            "--db",
+            str(db),
+            "--no-samples",
+            "--keep-fx-variants",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "imported 1 record(s)" in out
+    assert _count(db) == 2
+    # An exact copy is still skipped with the switch: it only keeps variants.
+    code = cli.main(
+        [
+            "db-import",
+            str(variant),
+            "--db",
+            str(db),
+            "--no-samples",
+            "--keep-fx-variants",
+        ]
+    )
+    assert "skipped 1 duplicate(s)" in capsys.readouterr().out
+    assert _count(db) == 2

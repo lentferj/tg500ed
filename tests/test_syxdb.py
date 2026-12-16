@@ -191,7 +191,7 @@ def test_digests_are_the_bound_codec_digests(library: syxdb.SyxLibrary) -> None:
     record_id = library.insert_record(data, kind=syxdb.VOICE)
     row = library.get(record_id)
     assert row is not None
-    assert row.sound_digest == syxdb.sound_digest(data, syxdb.VOICE)
+    assert row.sound_digest == syxdb.library_sound_digest(data, syxdb.VOICE)
     assert row.full_digest == syxdb.full_digest(data)
     assert row.extra_digest == ""
 
@@ -547,7 +547,7 @@ def test_an_adopter_v1_store_is_migrated_with_the_codec(tmp_path: Path) -> None:
     finally:
         store.close()
     assert row is not None
-    assert row.sound_digest == syxdb.sound_digest(data, syxdb.VOICE)
+    assert row.sound_digest == syxdb.library_sound_digest(data, syxdb.VOICE)
     assert row.extra_digest == ""
     assert "extra_digest" in _columns(path)
     assert _user_version(path) == shared.SCHEMA_VERSION
@@ -569,3 +569,134 @@ def test_a_v1_store_with_an_undeclared_kind_is_refused_whole(
     # The refusal wrote nothing: the file is still the v1 shape.
     assert "extra_digest" not in _columns(path)
     assert _user_version(path) == 1
+
+
+# --- effects-only duplicates (the library's FX tier) ------------------------
+
+#: An effect1 parameter byte of a voice (inside the effect block), and a
+#: reserved byte that is not an effect setting.
+_FX_BYTE = 17
+_RESERVED_BYTE = 0
+
+
+def _fx_variant(data: bytes) -> bytes:
+    return changed(data, _FX_BYTE)
+
+
+def test_a_record_differing_only_in_effects_is_an_fx_only_match(
+    library: syxdb.SyxLibrary,
+) -> None:
+    stored = record("voice", "Vespa")
+    row_id = library.insert_record(stored, kind="voice")
+    matches = library.find_matches(_fx_variant(stored), kind="voice")
+    assert [(m.row.id, m.tier) for m in matches] == [(row_id, "fx-only")]
+
+
+def test_an_effects_variant_that_is_also_renamed_is_still_fx_only(
+    library: syxdb.SyxLibrary,
+) -> None:
+    stored = record("voice", "Vespa")
+    library.insert_record(stored, kind="voice")
+    variant = bytearray(_fx_variant(stored))
+    variant[dumps.NAME_SLICE] = dumps.encode_name("Vespa 2")
+    (match,) = library.find_matches(bytes(variant), kind="voice")
+    assert (match.tier, match.names_differ) == ("fx-only", True)
+
+
+def test_a_change_outside_the_effects_is_not_a_duplicate(
+    library: syxdb.SyxLibrary,
+) -> None:
+    stored = record("voice", "Vespa")
+    library.insert_record(stored, kind="voice")
+    # Reserved bytes are not effect settings: still a different sound.
+    assert library.find_matches(changed(stored, _RESERVED_BYTE), kind="voice") == []
+    # ... as is a real parameter outside the effect block (bulk 81).
+    assert library.find_matches(changed(stored, 81), kind="voice") == []
+
+
+def test_policies_decide_an_effects_only_variant(library: syxdb.SyxLibrary) -> None:
+    from vinsynlib.syxdb import Ask, DuplicatePolicy, Insert, Skip, apply_policy
+
+    stored = record("voice", "Vespa")
+    library.insert_record(stored, kind="voice")
+    matches = library.find_matches(_fx_variant(stored), kind="voice")
+
+    # "Skip all duplicates of the same sound" refuses the variant ...
+    assert isinstance(apply_policy(matches, DuplicatePolicy.DISCARD_SOUND), Skip)
+    # ... "Skip 100% duplicates" and "without checking" keep it, and the
+    # per-duplicate policy asks, showing the fx-only tier.
+    assert isinstance(apply_policy(matches, DuplicatePolicy.DISCARD_FULL), Insert)
+    assert isinstance(apply_policy(matches, DuplicatePolicy.BYPASS), Insert)
+    assert isinstance(apply_policy(matches, DuplicatePolicy.PER_HIT), Ask)
+
+
+def test_duplicate_groups_tier_an_effects_variant_as_fx_only(
+    library: syxdb.SyxLibrary,
+) -> None:
+    stored = record("voice", "Vespa")
+    first = library.insert_record(stored, kind="voice")
+    second = library.insert_record(_fx_variant(stored), kind="voice")
+    (group,) = library.duplicate_groups()
+    assert {row.id for row, _tier in group.with_tiers()} == {first, second}
+    assert sorted(tier for _row, tier in group.with_tiers()) == ["full", "fx-only"]
+
+
+def test_the_planner_digest_stays_exact_about_effects() -> None:
+    """The planner decides which slot already holds a sound; effects count."""
+    stored = record("voice", "Vespa")
+    variant = _fx_variant(stored)
+    assert syxdb.sound_digest(stored, "voice") != syxdb.sound_digest(variant, "voice")
+    assert syxdb.library_sound_digest(stored, "voice") == syxdb.library_sound_digest(
+        variant, "voice"
+    )
+
+
+def test_a_library_from_before_the_fx_tier_is_reindexed_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = str(tmp_path / "old.db")
+    stored = record("voice", "Vespa")
+    variant = _fx_variant(stored)
+    # Written under the exact (pre-FX-tier) codec: no migration marker.
+    with syxdb.SyxLibrary(path, codec=Tg500Codec()) as old:
+        first = old.insert_record(stored, kind="voice")
+        second = old.insert_record(variant, kind="voice")
+        assert row_of(old, first).sound_digest != row_of(old, second).sound_digest
+
+    calls: list[int] = []
+    original = syxdb.SyxLibrary.reindex
+
+    def counting(self: syxdb.SyxLibrary) -> int:
+        count = original(self)
+        calls.append(count)
+        return count
+
+    monkeypatch.setattr(syxdb.SyxLibrary, "reindex", counting)
+    with syxdb.SyxLibrary(path) as migrated:
+        assert calls == [2]
+        assert row_of(migrated, first).sound_digest == row_of(
+            migrated, second
+        ).sound_digest
+        assert [m.tier for m in migrated.find_matches(variant, kind="voice")] == [
+            "fx-only",
+            "full",
+        ]
+    # A second open finds the marker and leaves the digests alone.
+    with syxdb.SyxLibrary(path) as again:
+        assert len(again.list_records()) == 2
+    assert calls == [2]
+
+
+def test_a_fresh_library_is_marked_without_a_reindex(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(
+        syxdb.SyxLibrary, "reindex", lambda self: calls.append(1) or 0
+    )
+    path = str(tmp_path / "fresh.db")
+    with syxdb.SyxLibrary(path):
+        pass
+    with syxdb.SyxLibrary(path):
+        pass
+    assert calls == []

@@ -37,8 +37,17 @@ already was, while every other byte still counts and a real edit is still a
 new sound. The setup record is a configuration, not a sound, and E2 gives it
 no name row; it is refused rather than hashed under a mask that would hide
 eight unrelated parameters. There is no extra (remap) mask -- the TG500 does
-not rewrite record bytes on its own -- and no FX tier, so the fingerprint is
-the sound digest and the raw bytes are the full digest.
+not rewrite record bytes on its own.
+
+By default there is also no FX tier, so the fingerprint is the sound digest
+and the raw bytes are the full digest; this is the exact notion the import
+planner relies on when it decides which destination slot already holds a
+sound.  ``Tg500Codec(fx_tier=True)`` is the library's duplicate-check codec:
+it additionally ignores the effect settings (see :data:`FX_RUNS`) when
+fingerprinting, and reports them through :meth:`Tg500Codec.fx_bytes`, so two
+records that differ *only* in their effects match as an ``fx-only`` duplicate
+-- which the "skip duplicates of the same sound" policy refuses -- while a
+change anywhere else is still a different sound.
 
 The kinds are the store's vocabulary, not a second wire format: they are the
 same strings :mod:`tg500.dumps` uses, so an imported record's kind needs no
@@ -63,6 +72,25 @@ KINDS: tuple[str, ...] = (
     dumps.PERFORMANCE,
     dumps.MULTI,
 )
+
+
+#: Byte runs ``(start, count)`` of a record's effect settings, by kind.
+#:
+#: Derived from E2's parameter tables (``tests/test_codec.py`` re-checks them
+#: against :mod:`tg500.params` so a table correction cannot leave them stale).
+#: A voice's effect block is bulk 1..63 and 65..69 -- mode, the two types, the
+#: controller routing and limits, both effects' parameters and levels, mix,
+#: balance and the effect LFO -- plus its effect send level at bulk 118.  The
+#: reserved bytes inside and beside the block (0, 64, 70..72) are left out on
+#: purpose: they are not effect settings, so a difference there still makes a
+#: different sound.  Drum, performance and multi records carry the same block
+#: at bulk 1..72 (their trailing "effect insert" rows included).
+FX_RUNS: dict[str, tuple[tuple[int, int], ...]] = {
+    dumps.VOICE: ((1, 63), (65, 5), (118, 1)),
+    dumps.DRUM: ((1, 72),),
+    dumps.PERFORMANCE: ((1, 72),),
+    dumps.MULTI: ((1, 72),),
+}
 
 
 def _width(kind: str) -> int:
@@ -100,6 +128,11 @@ class Tg500Codec(RecordCodec):
         )
         for kind in KINDS
     }
+
+    def __init__(self, *, fx_tier: bool = False) -> None:
+        #: Whether effect settings are ignored by the fingerprint and reported
+        #: through :meth:`fx_bytes` (the library's duplicate-check codec).
+        self.fx_tier = fx_tier
 
     def _require_kind(self, kind: str) -> None:
         """Refuse a kind this codec does not name, before touching bytes."""
@@ -142,4 +175,23 @@ class Tg500Codec(RecordCodec):
         self._require_kind(kind)
         runs = [(dumps.NAME_OFFSET * 8, dumps.NAME_LENGTH * 8)]
         runs.extend(bundle.reference_mask_runs(kind))
+        if self.fx_tier:
+            runs.extend((start * 8, count * 8) for start, count in FX_RUNS[kind])
         return Mask(*runs)
+
+    def fx_bytes(self, record: bytes, kind: str) -> bytes | None:
+        """The effect settings, when this codec has an FX tier; else ``None``.
+
+        Two records whose sound fingerprints match are a ``full`` duplicate
+        when these bytes agree and an ``fx-only`` duplicate when they do not.
+        An undeclared kind or a wrong-width record is refused rather than
+        sliced at a guessed offset.
+        """
+        if not self.fx_tier:
+            return None
+        self._require_kind(kind)
+        data = bytes(record)
+        width = self.kinds[kind].record_bytes
+        if len(data) != width:
+            raise ValueError(f"a {kind} record is {width} bytes, not {len(data)}")
+        return b"".join(data[start : start + count] for start, count in FX_RUNS[kind])

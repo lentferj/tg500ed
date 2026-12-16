@@ -102,7 +102,7 @@ def test_row_note_for_a_stored_record_and_raw_bytes() -> None:
     data = bytearray((index * 7 + 3) & 0x7F for index in range(206))
     data[dumps.NAME_SLICE] = dumps.encode_name("Alpha")
     raw = bytes(data)
-    sound = syxdb.sound_digest(raw, dumps.VOICE)
+    sound = syxdb.library_sound_digest(raw, dumps.VOICE)
     full = syxdb.full_digest(raw)
     expected = f"sound {sound[:16]} · full {full[:16]}"
 

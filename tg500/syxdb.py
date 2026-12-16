@@ -42,6 +42,7 @@ open path -- nothing here migrates anything, and no legacy SQL remains.
 from __future__ import annotations
 
 import contextlib
+import sqlite3
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
@@ -71,6 +72,7 @@ __all__ = [
     "SyxRecord",
     "default_path",
     "full_digest",
+    "library_sound_digest",
     "masked_sound",
     "sound_digest",
 ]
@@ -91,7 +93,22 @@ MULTI = dumps.MULTI
 NAME_MASK_START = dumps.NAME_OFFSET
 NAME_MASK_BYTES = dumps.NAME_LENGTH
 
+#: The exact fingerprint: only the name is ignored.  The import planner uses it
+#: to decide which destination slot already holds a sound, so a record whose
+#: effects were edited must not look like the sound already in a slot.
 _CODEC = Tg500Codec()
+
+#: The library's duplicate-check codec: it also ignores the effect settings
+#: and reports them as the FX tier, so records that differ only in their
+#: effects match as ``fx-only`` duplicates (see :mod:`tg500.codec`).
+_LIBRARY_CODEC = Tg500Codec(fx_tier=True)
+
+#: Names the digest scheme the stored ``sound_digest`` column was computed
+#: under.  The shared schema cannot tell that a codec mask changed, so the
+#: wrapper records the scheme in ``library_meta`` and re-indexes once when a
+#: library written under an older scheme is opened.
+_DIGEST_SCHEME_KEY = "tg500_digest_scheme"
+_DIGEST_SCHEME = "fx-tier-1"
 
 #: The application's binding: its name, its paths, its codec.
 Bound = _syxdb.bind(APP_NAME, _CODEC)
@@ -141,6 +158,16 @@ def sound_digest(record: bytes | Sequence[int], kind: str) -> str:
     return _syxdb.sound_digest(data, kind, _CODEC)
 
 
+def library_sound_digest(record: bytes | Sequence[int], kind: str) -> str:
+    """The library's duplicate fingerprint: the name and the effects ignored.
+
+    This is the value stored in a library row's ``sound_digest`` column;
+    :func:`sound_digest` is the exact one the import planner compares.
+    """
+    data = _record_bytes(record, kind)
+    return _syxdb.sound_digest(data, kind, _LIBRARY_CODEC)
+
+
 def full_digest(record: bytes | Sequence[int]) -> str:
     """The full-content fingerprint: SHA-256 hex over the raw record."""
     return _syxdb.full_digest(bytes(record))
@@ -162,7 +189,7 @@ class DuplicateGroup(_syxdb.DuplicateGroup):
         self, codec: _syxdb.RecordCodec | None = None
     ) -> tuple[tuple[SyxRecord, str], ...]:
         """Every row with its tier against ``best``, the survivor first."""
-        return super().with_tiers(_CODEC if codec is None else codec)
+        return super().with_tiers(_LIBRARY_CODEC if codec is None else codec)
 
 
 # --- store -------------------------------------------------------------------
@@ -188,10 +215,43 @@ class SyxLibrary:
     def __init__(
         self, path: str | None = None, *, codec: _syxdb.RecordCodec | None = None
     ) -> None:
-        self.codec = _CODEC if codec is None else codec
+        self.codec = _LIBRARY_CODEC if codec is None else codec
         self._store = _syxdb.SyxLibrary(
             default_path() if path is None else path, codec=self.codec
         )
+        self._ensure_digest_scheme()
+
+    def _ensure_digest_scheme(self) -> None:
+        """Re-index once when the stored digests predate the FX tier.
+
+        Only the library's own FX-tier codec is migrated; a caller-supplied
+        codec keeps whatever digests it computes.  The marker lives in
+        ``library_meta`` through the store's connection (guarded, like
+        :meth:`clear_records`); where that is not reachable, or the file is
+        read-only, the library is left as it is.
+        """
+        if not getattr(self.codec, "fx_tier", False):
+            return
+        connection = getattr(self._store, "_db", None)
+        if connection is None or not callable(getattr(connection, "execute", None)):
+            return
+        try:
+            row = connection.execute(
+                "SELECT value FROM library_meta WHERE key = ?",
+                (_DIGEST_SCHEME_KEY,),
+            ).fetchone()
+            if row is not None and str(row[0]) == _DIGEST_SCHEME:
+                return
+            if self._store.count(inactive=True):
+                self.reindex()
+            with self._store.transaction():
+                connection.execute(
+                    "INSERT OR REPLACE INTO library_meta (key, value) "
+                    "VALUES (?, ?)",
+                    (_DIGEST_SCHEME_KEY, _DIGEST_SCHEME),
+                )
+        except sqlite3.Error:
+            return
 
     @property
     def path(self) -> str:

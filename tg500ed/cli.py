@@ -813,8 +813,10 @@ def _cmd_db_import(  # noqa: C901 -- open, ingest and close are distinct phases
     unexpected exception from the ingest itself is reported on stderr
     and returns 1, with records already committed kept, rather than
     being mistaken for an open failure.  The CLI has no per-hit prompt,
-    so same-sound duplicates are silently skipped, as the TUI does
-    under "Skip all duplicates of the same sound"; the sample sidecar
+    so same-sound duplicates -- records that match a stored one except
+    for the name or the effect settings -- are silently skipped, as the
+    TUI does under "Skip all duplicates of the same sound";
+    ``--keep-fx-variants`` keeps the effects-only variants.  The sample sidecar
     is opened only when samples are enabled, so ``--no-samples`` never
     creates one.
     """
@@ -848,7 +850,11 @@ def _cmd_db_import(  # noqa: C901 -- open, ingest and close are distinct phases
             lib,
             store=store,
             recursive=not getattr(args, "no_recursive", False),
-            policy=DuplicatePolicy.DISCARD_SOUND,
+            policy=(
+                DuplicatePolicy.DISCARD_FULL
+                if getattr(args, "keep_fx_variants", False)
+                else DuplicatePolicy.DISCARD_SOUND
+            ),
             capture_samples=not no_samples,
             period_ns=getattr(args, "period_ns", None),
             sds_dir=getattr(args, "samples", None),
@@ -3483,6 +3489,12 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "--no-recursive",
         action="store_true",
         help="do not descend into subdirectories of a directory source",
+    )
+    sp.add_argument(
+        "--keep-fx-variants",
+        action="store_true",
+        help="also import records that match an existing one except for their "
+        "effect settings (by default such a record is skipped as a duplicate)",
     )
     sp.add_argument(
         "--no-samples",

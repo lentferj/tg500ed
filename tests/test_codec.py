@@ -29,8 +29,8 @@ from __future__ import annotations
 
 import pytest
 
-from tg500 import bundle, dumps
-from tg500.codec import KINDS, Tg500Codec
+from tg500 import bundle, dumps, params
+from tg500.codec import FX_RUNS, KINDS, Tg500Codec
 from vinsynlib.syxdb import extra_digest, masked_sound, sound_digest, tier
 
 #: Every kind the codec declares, in E2's appended Table 1 order.
@@ -283,3 +283,98 @@ def test_tier_refuses_two_different_sounds(codec: Tg500Codec, kind: str) -> None
 def test_tier_refuses_records_of_different_kinds(codec: Tg500Codec) -> None:
     with pytest.raises(ValueError, match="different kinds"):
         tier(record("voice"), record("drum"), codec)
+
+
+# --- the library's FX tier ---------------------------------------------------
+
+#: A byte inside every kind's effect block (bulk 17: an effect1 parameter row
+#: for a voice, an effect parameter for the other kinds) and one reserved byte
+#: that is not an effect setting.
+FX_BYTE = 17
+RESERVED_BYTE = 0
+
+
+@pytest.fixture
+def fx_codec() -> Tg500Codec:
+    return Tg500Codec(fx_tier=True)
+
+
+def _fx_offsets(kind: str) -> set[int]:
+    return {
+        offset
+        for start, count in FX_RUNS[kind]
+        for offset in range(start, start + count)
+    }
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_fx_runs_cover_exactly_the_named_effect_rows(kind: str) -> None:
+    """The hand-kept byte runs must agree with E2's parameter tables.
+
+    Every named, non-reserved ``effect...`` row of the common block is inside
+    a run, and no other named parameter is -- so an edit to a table cannot
+    silently hide a real sound change behind the FX tier.
+    """
+    table = {
+        "voice": params.VOICE,
+        "drum": params.DRUM,
+        "performance": params.PERF,
+        "multi": params.MULTI,
+    }[kind]
+    covered = _fx_offsets(kind)
+    for row in table.rows:
+        if row.bulk is None or row.subgroup != 0 or row.reserved:
+            continue
+        offsets = {row.bulk} | ({row.bulk_hi} if row.bulk_hi is not None else set())
+        is_effect = row.name.lower().startswith("effect")
+        if is_effect:
+            assert offsets <= covered, f"{row.name} at {offsets} is not covered"
+        elif not row.unknown:
+            assert not offsets & covered, f"{row.name} at {offsets} is wrongly FX"
+    name_bytes = set(range(dumps.NAME_OFFSET, dumps.NAME_OFFSET + dumps.NAME_LENGTH))
+    assert not covered & name_bytes
+    assert RESERVED_BYTE not in covered
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_the_default_codec_is_exact_about_effects(codec: Tg500Codec, kind: str) -> None:
+    original = record(kind)
+    assert codec.fx_bytes(original, kind) is None
+    assert sound_digest(original, kind, codec) != sound_digest(
+        flipped(original, FX_BYTE), kind, codec
+    )
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_fx_tier_ignores_only_effects_and_the_name(
+    fx_codec: Tg500Codec, kind: str
+) -> None:
+    original = record(kind)
+    digest = sound_digest(original, kind, fx_codec)
+    assert sound_digest(flipped(original, FX_BYTE), kind, fx_codec) == digest
+    assert sound_digest(renamed(original), kind, fx_codec) == digest
+    # A reserved byte and a byte outside the effect block are still sound.
+    assert sound_digest(flipped(original, RESERVED_BYTE), kind, fx_codec) != digest
+    # Byte 81 follows the name: neither an effect byte nor a masked pointer.
+    outside = dumps.NAME_OFFSET + dumps.NAME_LENGTH
+    assert outside not in _fx_offsets(kind)
+    assert outside not in {bit >> 3 for bit in mask_bits(kind)}
+    assert sound_digest(flipped(original, outside), kind, fx_codec) != digest
+
+
+@pytest.mark.parametrize("kind", ALL_KINDS)
+def test_fx_bytes_report_the_effect_block(fx_codec: Tg500Codec, kind: str) -> None:
+    original = record(kind)
+    fx = fx_codec.fx_bytes(original, kind)
+    assert fx is not None
+    assert len(fx) == sum(count for _start, count in FX_RUNS[kind])
+    assert fx != fx_codec.fx_bytes(flipped(original, FX_BYTE), kind)
+    assert fx == fx_codec.fx_bytes(renamed(original), kind)
+    assert fx == fx_codec.fx_bytes(flipped(original, RESERVED_BYTE), kind)
+
+
+def test_fx_bytes_refuse_a_wrong_width_or_kind(fx_codec: Tg500Codec) -> None:
+    with pytest.raises(ValueError):
+        fx_codec.fx_bytes(b"short", "voice")
+    with pytest.raises(ValueError):
+        fx_codec.fx_bytes(record("voice"), "setup")

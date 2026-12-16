@@ -241,7 +241,7 @@ def row_note(record: Any, match: Any | None = None) -> str:
         if kind is not None:
             raw = bytes(record)
             try:
-                sound = syxdb.sound_digest(raw, kind)
+                sound = syxdb.library_sound_digest(raw, kind)
                 full = syxdb.full_digest(raw)
             except (KeyError, ValueError):
                 sound = full = None

@@ -128,6 +128,39 @@ the UI thread reconciles and captures once the rows land. The closing
 status line reports imported, skipped, scanned, failed and linked counts,
 plus the first issue when there is one.
 
+## Duplicates, and records that differ only in their effects
+
+An import checks each record against the library before inserting it. A
+record is a *duplicate* when it matches a stored one except for its name,
+and — for the library only — except for its **effect settings** (the effect
+mode and types, effect parameters and levels, mix/balance, effect LFO and,
+for a voice, its effect send level). Such a match is reported as the
+`fx-only` tier; an exact match (name aside) is the `full` tier. A change in
+any other byte, reserved bytes included, makes a different sound.
+
+The duplicate-policy question maps onto the tiers:
+
+| Policy | exact match (`full`) | effects-only variant (`fx-only`) |
+|---|---|---|
+| Insert, checking for duplicates (ask per duplicate) | asks | asks, naming the tier |
+| Insert without checking | inserts | inserts |
+| Skip 100% duplicates | skips | **inserts** |
+| Skip all duplicates of the same sound | skips | **skips (refused)** |
+
+`tg500cli db-import` always skips same-sound duplicates, so an effects-only
+variant of a stored record is skipped too; `--keep-fx-variants` imports such
+variants (an exact copy is still skipped). The Dedupe screen (`D`) groups
+effects-only variants with the record they vary.
+
+The import planner is unaffected: when it decides which *device* slot
+already holds a sound, an edited effect still counts as a different sound,
+so a changed record is never written over a slot just because only its
+effects differ.
+
+A library written before this tier existed is re-indexed once, the first
+time it is opened (a few seconds for several thousand rows); the stored
+digests are then marked as current and later opens skip the pass.
+
 ## Command line
 
 ```sh
