@@ -66,3 +66,26 @@ def _keep_safety_backups_in_tmp(
 @pytest.fixture
 def demo_device() -> DemoDevice:
     return DemoDevice()
+
+
+@pytest.fixture(autouse=True)
+def _pilot_pause_waits_for_busy_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let ``pilot.pause()`` also wait for ``run_busy`` jobs.
+
+    A busy job runs in a worker so the popup can animate; without this a
+    test that presses a key and pauses would race the worker.  Only the
+    ``busy`` worker group is awaited, never unrelated long-running workers.
+    """
+    from textual.pilot import Pilot
+
+    from tg500ed.ui.busy import BUSY_GROUP
+
+    original = Pilot.pause
+
+    async def pause(self: Pilot, delay: float | None = None) -> None:  # type: ignore[type-arg]
+        jobs = [w for w in self.app.workers if w.group == BUSY_GROUP]
+        if jobs:
+            await self.app.workers.wait_for_complete(jobs)
+        await original(self, delay)
+
+    monkeypatch.setattr(Pilot, "pause", pause)
