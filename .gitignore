@@ -44,3 +44,9 @@ docs/screenshots/*.png.tmp
 .mypy-report.txt
 .mypy-new.txt
 .secrets-scan.json
+
+# Local AI assistant instructions and orchestration files.
+/docs/AUTONOMOUS-RUN-PROMPT.md
+/docs/AUTONOMOUS-TUI-PROMPT.md
+/docs/IMPLEMENTATION-PROMPT.md
+/.opencode/
