@@ -25,10 +25,10 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Static
+from textual.widgets import DataTable, Static
 
 from tg500 import waveassets
-from tg500ed import libraryassets, libraryclear, libraryingest
+from tg500ed import libraryassets, libraryclear, libraryingest, recorddetail
 from tg500ed.libraryclear import LibraryClearError, clear_library
 from tg500ed.screens.library_clear import (
     CLEAR_LIBRARY_PHRASE,
@@ -49,7 +49,7 @@ from tg500ed.syxdblib import (
 )
 from tg500ed.ui.legend import BrowserLegend
 from vinsynlib.ui.confirm import ConfirmScreen
-from vinsynlib.ui.library import LibraryScreen
+from vinsynlib.ui.library import LibraryScreen, _literal
 from vinsynlib.ui.prompt import PromptScreen
 
 #: The clear service as imported here, so a caller may patch either
@@ -87,9 +87,11 @@ LIBRARY_KEY_HINTS: tuple[str, ...] = (
     "c capture",
     "i send→unit",
     "l preview",
+    "d detail",
     "a/p auto",
     "v view",
     "s sort",
+    "T kind",
     "/ search",
     "f favourite",
     "*/t/n rate/tags/note",
@@ -207,6 +209,8 @@ class Tg500LibraryScreen(LibraryScreen):
     """
 
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
+        Binding("d", "detail", "Detail", show=True),
+        Binding("T", "cycle_kind", "Kind", show=True),
         Binding("A", "show_assets", "Assets", show=True),
         Binding("B", "backup_library", "Backup", show=True),
         Binding("C", "clear_library", "Clear library", show=True),
@@ -302,6 +306,95 @@ class Tg500LibraryScreen(LibraryScreen):
             self._say("no sample assets linked to this row", refused=True)
             return
         self.app.push_screen(AssetSetScreen(lines, title="Sample Assets"))
+
+    def action_detail(self) -> None:
+        """``d``: the focused voice or performance, with its referenced samples."""
+        record = self._cursor_record()
+        if record is None:
+            self._say("no record selected", refused=True)
+            return
+        kind = str(getattr(record, "kind", "") or "")
+        data = bytes(getattr(record, "record", b"") or b"")
+        name = str(getattr(record, "name", "") or "")
+        profile_of = getattr(self.app, "_library_row_profile", None)
+        profile = profile_of(record) if callable(profile_of) else "tg500"
+        lines = recorddetail.build_detail(
+            kind,
+            data,
+            name=name,
+            profile=profile,
+            describe_wave=self._describer_for(record),
+            resolve_voice=self._voice_resolver(record),
+            note=self._detail_note(record),
+        )
+        self.app.push_screen(
+            recorddetail.RecordDetailScreen(lines, title=f"Detail — {name}")
+        )
+
+    @staticmethod
+    def _detail_note(record: Any) -> str:
+        source = str(getattr(record, "source_path", "") or "")
+        slot = getattr(record, "source_slot", None)
+        where = f"{source}" + (f" · slot {slot}" if slot is not None else "")
+        return f"id {getattr(record, 'id', '?')} · from {where}" if source else ""
+
+    def _describer_for(self, row: Any) -> Any:
+        """A ``describe_wave`` that reads ``row``'s linked wave set."""
+        store = self._asset_store
+
+        def describe(wave: Any, _data: bytes) -> list[str]:
+            if store is None:
+                return ["no sample store is open"]
+            record_id = getattr(row, "id", None)
+            try:
+                stored = store.set_for_record(record_id) if record_id else None
+            except Exception as exc:
+                return [f"sample store error: {exc}"]
+            if stored is None:
+                return [
+                    "no wave set is linked to this row "
+                    "(import its .G01 to capture the samples)"
+                ]
+            return recorddetail.lines_from_stored_set(stored, wave.number)
+
+        return describe
+
+    def _voice_resolver(self, parent: Any) -> Any:
+        """Find the library voice a performance layer points at, if possible.
+
+        Rows are matched on the bank and slot they were imported from, so a
+        row stored without its source bank label cannot be resolved; the
+        detail then says so rather than guessing.
+        """
+        bank_key = getattr(self.app, "_library_bank_key", None)
+        if not callable(bank_key):
+            return None
+        try:
+            voices = list(self._library.list_records(kind="voice"))
+        except Exception:
+            return None
+        parent_path = str(getattr(parent, "source_path", "") or "")
+
+        def resolve(reference: Any) -> tuple[Any, ...] | None:
+            matches = [
+                row
+                for row in voices
+                if getattr(row, "source_slot", None) == reference.number
+                and bank_key(row) == reference.bank
+            ]
+            if not matches:
+                return None
+            same = [
+                row for row in matches if str(row.source_path or "") == parent_path
+            ]
+            chosen = max(same or matches, key=lambda row: int(row.id or 0))
+            return (
+                str(chosen.name),
+                bytes(chosen.record),
+                self._describer_for(chosen),
+            )
+
+        return resolve
 
     def action_backup_library(self) -> None:
         """Copy the library, its sidecar and the device manifest."""
@@ -692,6 +785,92 @@ class Tg500LibraryScreen(LibraryScreen):
             pass
         self._say(f"import refused: {message}", refused=True)
 
+    #: ``T`` cycles the record kind the table shows (``None`` = every kind).
+    _KIND_CYCLE: ClassVar[tuple[str | None, ...]] = (
+        None,
+        "voice",
+        "performance",
+        "multi",
+        "drum",
+        "setup",
+    )
+    _kind_filter: str | None = None
+
+    def _visible_records(self) -> list[Any]:
+        rows = super()._visible_records()
+        if self._kind_filter is None:
+            return rows
+        return [
+            row
+            for row in rows
+            if str(getattr(row, "kind", "") or "").casefold() == self._kind_filter
+        ]
+
+    def action_cycle_kind(self) -> None:
+        """``T``: all kinds, then voices, performances, multis, drums, setups."""
+        if self._refuse_if_busy():
+            return
+        cycle = self._KIND_CYCLE
+        index = cycle.index(self._kind_filter) if self._kind_filter in cycle else 0
+        self._kind_filter = cycle[(index + 1) % len(cycle)]
+        self._refill_keeping_place()
+        shown = len(self._rows)
+        label = self._kind_filter or "all kinds"
+        self._say(f"kind: {label} ({shown} row(s))")
+
+    def action_toggle_write_gate(self) -> None:
+        """``w``: arm behind the busy popup (full backup), or lock at once.
+
+        Only the plain key is routed here; send reads the gate synchronously
+        through the shared screen and is unchanged.
+        """
+        gate = self._write_gate
+        arm = getattr(self.app, "arm_write_with_popup", None)
+        if gate is None or getattr(gate, "armed", False) or not callable(arm):
+            super().action_toggle_write_gate()
+            return
+
+        def done() -> None:
+            describe = getattr(gate, "describe", None)
+            armed = bool(getattr(gate, "armed", False))
+            self._say(
+                str(describe())
+                if callable(describe)
+                else ("write gate ARMED" if armed else "write gate locked")
+            )
+
+        arm(done)
+
+    def action_toggle_favourite(self) -> None:
+        """``f``: flip the flag, repainting only that row when nothing moves.
+
+        The shared action rebuilds the whole table (every row, plus a wave
+        asset reconcile), which takes seconds on a large library.  A
+        favourite flag changes neither the order (id, name, rating, added)
+        nor, in the "all rows" view, which rows are shown, so one cell is
+        enough.  The filtered favourites views fall back to the full rebuild.
+        """
+        if self._view != "all":
+            super().action_toggle_favourite()
+            return
+        if self._refuse_if_busy() or self._require_favorites():
+            return
+        record = self._selected_record()
+        if record is None:
+            return
+        try:
+            state = self._library.toggle_favourite(record.id)
+            fresh = self._library.get(record.id)
+            table = self.query_one("#library-table", DataTable)
+            table.update_cell(str(record.id), "fav", "♥" if state else "")
+        except Exception:
+            super()._refill_keeping_place()
+            return
+        if fresh is not None:
+            self._rows = [fresh if row.id == record.id else row for row in self._rows]
+        name = _literal(self._display.get(record.id, record.name))
+        self._say(f"{name}: {'favourite on' if state else 'favourite off'}")
+
     def _refill_keeping_place(self) -> None:
         """Reconcile unlinked wave assets, then rebuild the table as usual.
 
@@ -805,18 +984,15 @@ class Tg500LibraryScreen(LibraryScreen):
     def _unlinked_count(
         store: Any, linked_ids: set[int] | None, path_records: list[Any]
     ) -> int:
-        """How many of ``path_records`` have no asset link in ``store``."""
-        if linked_ids is not None:
-            return sum(
-                1
-                for record in path_records
-                if _row_id(record) is None or _row_id(record) not in linked_ids
-            )
-        return sum(
-            1
-            for record in path_records
-            if not libraryassets.record_has_assets(store, record)
-        )
+        """How many rows of ``path_records`` need assets and have no link.
+
+        Only rows that reference user-RAM waves are ever linked (performances
+        and preset/card voices from the same file never are), and a row whose
+        wave lives on another disk is deliberately left unlinked.  Counting
+        those made every such file look permanently unlinked, and the whole
+        file was re-captured on each open.
+        """
+        return libraryassets.unlinked_rows(store, linked_ids, path_records)
 
     def _reconcile_path(
         self,
@@ -916,13 +1092,20 @@ class Tg500LibraryScreen(LibraryScreen):
 
     def _refresh_title(self) -> None:
         super()._refresh_title()
-        if self._rows:
+        kind = self._kind_filter
+        if kind is None and self._rows:
             return
         try:
             title = self.query_one("#library-title", Static)
             text = str(title.render())
-            if "empty" not in text.lower():
-                title.update(text + " — empty: I import / c capture")
+            if kind is not None and f"kind {kind}" not in text:
+                text += f" · kind {kind}"
+            if not self._rows and "empty" not in text.lower():
+                if kind is not None:
+                    text += f" — no {kind} rows"
+                else:
+                    text += " — empty: I import / c capture"
+            title.update(text)
         except Exception:
             pass
 

@@ -333,6 +333,25 @@ async def test_preview_autoplay_auditions_short_phrase(tmp_path: Path) -> None:
         assert any(f == bytes((0xB0 | ch, 123, 0)) for f in mem.sent)
 
 
+@pytest.mark.asyncio
+async def test_preview_accepts_the_shared_screens_play_keyword(tmp_path: Path) -> None:
+    """vinsynlib's screen calls ``preview(record, kind, play=<auto-play>)``."""
+    bridge, _mem = _memory_bridge()
+    app = _make_app(bridge, tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("w")
+        await pilot.pause()
+        previewer = Tg500LibraryPreviewer(app, autoplay=lambda: True)
+        silent = previewer.preview(_voice_bytes("Gamma"), dumps.VOICE, play=False)
+        assert silent.outcome == PREVIEW_VERIFIED
+        assert silent.played is False
+        loud = Tg500LibraryPreviewer(app).preview(
+            _voice_bytes("Gamma"), dumps.VOICE, play=True
+        )
+        assert loud.played is True
+
+
 def test_audition_sends_notes_and_all_off() -> None:
     mem = FakeTransport()
     _audition(mem, 0)

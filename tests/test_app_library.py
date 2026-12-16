@@ -42,6 +42,35 @@ async def test_library_has_import_and_capture_sources(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_library_search_prompt_is_visible_and_accepts_input(
+    tmp_path: Path,
+) -> None:
+    from textual.widgets import Input, Label
+
+    from vinsynlib.ui.prompt import PromptScreen
+
+    app = _make_app(tmp_path)
+    async with app.run_test(size=(100, 30)) as pilot:
+        app._open_library()
+        await pilot.pause()
+        library = app.screen
+        await pilot.press("/")
+        await pilot.pause()
+        assert isinstance(app.screen, PromptScreen)
+        label = app.screen.query_one(Label)
+        field = app.screen.query_one(Input)
+        assert label.region.y > 0
+        assert label.region.bottom == field.region.y
+        assert label.region.width == field.region.width
+        assert label.styles.background.a == 1
+        assert field.has_focus
+        await pilot.press("p", "i", "a", "n", "o", "enter")
+        await pilot.pause()
+        assert app.screen is library
+        assert library._search == "piano"
+
+
+@pytest.mark.asyncio
 async def test_library_import_key_opens_file_picker(tmp_path: Path) -> None:
     app = _make_app(tmp_path)
     async with app.run_test() as pilot:
@@ -229,3 +258,71 @@ async def test_library_import_folder_does_not_move_the_direct_import(
         # The library's picker memory is its own.
         assert app._import_folder == "/direct/import"
         assert app._import_cursor == 7
+
+
+@pytest.mark.asyncio
+async def test_library_favourite_toggle_repaints_one_row_without_a_rebuild(
+    tmp_path: Path,
+) -> None:
+    from tg500 import dumps, syxdb
+    from vinsynlib.ui.library import _literal  # noqa: F401
+
+    path = str(tmp_path / "library.db")
+    library = syxdb.SyxLibrary(path)
+    payload = bytearray(DemoDevice().voice)
+    payload[dumps.NAME_SLICE] = dumps.encode_name("FavTest1")
+    row_id = library.insert_record(bytes(payload), kind="voice")
+    library.close()
+
+    app = Tg500edApp(device=DemoDevice(), demo=True, library_path=path)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app._open_library()
+        await pilot.pause()
+        screen = app.screen
+        rebuilds: list[int] = []
+        original = screen._refill_keeping_place
+        screen._refill_keeping_place = lambda: (rebuilds.append(1), original())[1]  # type: ignore[method-assign]
+        screen.action_toggle_favourite()
+        await pilot.pause()
+        assert screen._library.get(row_id).favourite is True
+        assert screen._rows[0].favourite is True
+        table = screen.query_one("#library-table")
+        assert "♥" in str(table.get_row(str(row_id)))
+        screen.action_toggle_favourite()
+        assert screen._library.get(row_id).favourite is False
+        assert rebuilds == []
+
+
+@pytest.mark.asyncio
+async def test_library_t_cycles_the_kind_filter(tmp_path: Path) -> None:
+    from tg500 import dumps, syxdb
+
+    path = str(tmp_path / "library.db")
+    library = syxdb.SyxLibrary(path)
+    voice = bytearray(DemoDevice().voice)
+    voice[dumps.NAME_SLICE] = dumps.encode_name("KindVce1")
+    library.insert_record(bytes(voice), kind="voice")
+    performance = bytearray(DemoDevice().performance)
+    performance[dumps.NAME_SLICE] = dumps.encode_name("KindPrf1")
+    library.insert_record(bytes(performance), kind="performance")
+    library.close()
+
+    app = Tg500edApp(device=DemoDevice(), demo=True, library_path=path)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app._open_library()
+        await pilot.pause()
+        screen = app.screen
+        assert [row.kind for row in screen._rows] == ["voice", "performance"]
+        await pilot.press("T")
+        await pilot.pause()
+        assert [row.kind for row in screen._rows] == ["voice"]
+        await pilot.press("T")
+        await pilot.pause()
+        assert [row.kind for row in screen._rows] == ["performance"]
+        for _ in range(4):
+            await pilot.press("T")
+        await pilot.pause()
+        assert screen._kind_filter is None
+        assert len(screen._rows) == 2

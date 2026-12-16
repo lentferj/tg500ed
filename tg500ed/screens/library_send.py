@@ -1047,8 +1047,15 @@ class Tg500LibraryPreviewer:
         except Exception:
             return 0
 
-    def preview(self, record: bytes, kind: str):  # noqa: C901, PLR0911, PLR0912
-        """Load ``record`` into the edit buffer, read back, classify, audition."""
+    def preview(  # noqa: C901, PLR0911, PLR0912
+        self, record: bytes, kind: str, play: bool | None = None
+    ):
+        """Load ``record`` into the edit buffer, read back, classify, audition.
+
+        ``play`` is the shared screen's current auto-play state; when it is
+        given it decides the audition, otherwise the adapter's own
+        ``autoplay`` setting does.
+        """
         from tg500 import dumps, messages
         from vinsynlib.ui.library import (
             PREVIEW_FAILED,
@@ -1117,7 +1124,7 @@ class Tg500LibraryPreviewer:
         if outcome != PREVIEW_VERIFIED:
             return self._preview_result(outcome, verdict_detail)
 
-        if not self._autoplay_on():
+        if not (self._autoplay_on() if play is None else bool(play)):
             return self._preview_result(PREVIEW_VERIFIED, "")
         try:
             _audition(device, self._audition_channel())
