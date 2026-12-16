@@ -298,9 +298,11 @@ async def test_mapping_shows_the_non_rom_voice_count(tmp_path: Path) -> None:
         await pilot.pause()
         app.push_screen(screen)
         await pilot.pause()
-        table = screen.query_one("#single-import-table", DataTable)
-        assert table.get_row_at(0)[5] == "1"
-        assert table.get_row_at(1)[5] == "-"
+        table = screen.query_one("#source-table", DataTable)
+        # Source columns are #, name, target, state, non-ROM.
+        assert str(list(table.columns.values())[4].label) == "non-ROM"
+        assert table.get_row_at(0)[4] == "1"
+        assert table.get_row_at(1)[4] == "-"
 
 
 def _prelisten_app(tmp_path: Path, *, free_slot: bool = False) -> tuple[Any, Any, Any]:

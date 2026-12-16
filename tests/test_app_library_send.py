@@ -138,7 +138,7 @@ async def test_locked_gate_sends_nothing(tmp_path: Path) -> None:
         before = len(mem.sent)
         assert app.gate is None
         sender = Tg500LibrarySender(app)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="reviewed import flow"):
             sender.send(_bank(_voice_row()))
         # no write frames emitted while the gate is locked
         assert _writes(mem) == []
@@ -155,7 +155,7 @@ async def test_demo_sends_nothing(tmp_path: Path) -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         sender = Tg500LibrarySender(app)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="reviewed import flow"):
             sender.send(_bank(_voice_row()))
         # nothing armed, nothing written
         assert app.session is None or getattr(app.session, "log", None) is None
@@ -179,7 +179,13 @@ async def test_armed_gate_sends_stored_slot_with_backup_and_undo(
         mem.sent.clear()
 
         sender = Tg500LibrarySender(app)
-        sender.send(_bank(_voice_row("Gamma", slot=5)))
+        # The direct entry point refuses even with the gate armed: only the
+        # reviewed import flow (mapping -> review -> fence) may write.
+        with pytest.raises(ValueError, match="reviewed import flow"):
+            sender.send(_bank(_voice_row("Gamma", slot=5)))
+        assert _writes(mem) == []
+        mem.sent.clear()
+        sender.send_planned(_bank(_voice_row("Gamma", slot=5)))
 
         writes = _writes(mem)
         stored = [w for w in writes if w.mt != 127]
@@ -345,7 +351,7 @@ async def test_library_send_reuses_the_shared_session(tmp_path: Path) -> None:
         await pilot.pause()
         before = app.session
         assert before is not None
-        Tg500LibrarySender(app).send(_bank(_voice_row("Shared", slot=5)))
+        Tg500LibrarySender(app).send_planned(_bank(_voice_row("Shared", slot=5)))
         assert app.session is before
         # A targeted safety copy of the one slot, not a whole-unit dump.
         assert app.backup is not None
@@ -366,7 +372,7 @@ async def test_library_send_refuses_an_overrun_before_any_write(
         await pilot.pause()
         mem.sent.clear()
         with pytest.raises(ValueError):
-            Tg500LibrarySender(app).send(_bank(*rows))
+            Tg500LibrarySender(app).send_planned(_bank(*rows))
         assert _writes(mem) == []
 
 
@@ -433,7 +439,7 @@ async def test_library_send_warns_about_missing_performance_dependencies(
         await pilot.pause()
         await pilot.press("w")
         await pilot.pause()
-        Tg500LibrarySender(app).send(_bank(row))
+        Tg500LibrarySender(app).send_planned(_bank(row))
         status = str(app.query_one("#status").render())
         assert "dependency warning" in status
         assert "int1-voices 03" in status

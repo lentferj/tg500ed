@@ -56,7 +56,7 @@ async def test_library_import_key_opens_file_picker(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_library_import_picker_choice_reaches_stage_import(
+async def test_library_import_picker_choice_reaches_start_ingest(
     tmp_path: Path,
 ) -> None:
     data = bytearray(206)
@@ -72,27 +72,26 @@ async def test_library_import_picker_choice_reaches_stage_import(
         await pilot.pause()
         screen = app.screen
         assert isinstance(screen, LibraryScreen)
-        staged: list[tuple[object, object]] = []
-        screen.stage_import = lambda rows=None, *, error=None: staged.append(  # type: ignore[method-assign]
-            (rows, error)
-        )
+        ingested: list[str] = []
+        screen.start_ingest = ingested.append  # type: ignore[method-assign]
         app._library_import_folder = str(tmp_path)
         await pilot.press("I")
         await pilot.pause()
         from tg500ed.screens.file_picker import FilePickerScreen
 
         assert isinstance(app.screen, FilePickerScreen)
+        # The library picker may answer with a whole folder (ctrl+d) and
+        # says it imports into the library, not the device.
+        assert app.screen.allow_directories is True
+        assert "library" in app.screen._title.lower()
         await pilot.press("down")  # `..` -> `rec.bin`
         await pilot.press("enter")
         await pilot.pause()
-        rows, error = staged[0]
-        assert error is None
-        assert rows
-        assert rows[0].record  # type: ignore[index]
-        # Provenance travels with the row so the detail line can say where
-        # a duplicate came from: container, bank inside it, and file path.
-        assert rows[0].source_kind == "raw"  # type: ignore[index]
-        assert rows[0].source_path == str(path)  # type: ignore[index]
+        # The chosen path goes to the background ingest, unopened here;
+        # provenance is written by the ingest service, not by a staging
+        # read on this thread.
+        assert ingested == [str(path)]
+        assert app._library_import_folder == str(tmp_path)
 
 
 @pytest.mark.asyncio

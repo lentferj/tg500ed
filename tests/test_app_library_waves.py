@@ -502,10 +502,10 @@ async def test_library_wave_done_with_no_panel_does_not_offer(
         assert offer_called["called"] is False
 
 
-def test_Tg500LibrarySender_send_routes_to_app_start_library_wave_send_when_sets_exist(
+def test_send_planned_routes_to_app_start_library_wave_send_when_sets_exist(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Tg500LibrarySender.send routes to app.start_library_wave_send when sets exist."""
+    """send_planned routes to app.start_library_wave_send when sets exist."""
     app = Tg500edApp(
         device=cast(Any, SimpleNamespace(transport=object(), channel=0)),
         demo=False,
@@ -552,16 +552,16 @@ def test_Tg500LibrarySender_send_routes_to_app_start_library_wave_send_when_sets
     monkeypatch.setattr("tg500ed.screens.library_send._gate_refusal", lambda _app: None)
 
     sender = Tg500LibrarySender(app)
-    sender.send(bank)
+    sender.send_planned(bank)
 
     assert calls["start_wave_send"] is True
     assert calls["write_rows"] is False
 
 
-def test_Tg500LibrarySender_send_calls_write_rows_when_no_sets(
+def test_Tg500LibrarySender_send_planned_calls_write_rows_when_no_sets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Tg500LibrarySender.send calls _write_rows when no sets exist."""
+    """Tg500LibrarySender.send_planned calls _write_rows when no sets exist."""
     app = Tg500edApp(
         device=cast(Any, SimpleNamespace(transport=object(), channel=0)),
         demo=False,
@@ -599,7 +599,7 @@ def test_Tg500LibrarySender_send_calls_write_rows_when_no_sets(
     monkeypatch.setattr("tg500ed.screens.library_send._gate_refusal", lambda _app: None)
 
     sender = Tg500LibrarySender(app)
-    sender.send(bank)
+    sender.send_planned(bank)
 
     assert calls["write_rows"] is True
 

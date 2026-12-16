@@ -15,7 +15,10 @@ the TUI shell rather than the library.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
+from functools import partial
+from pathlib import Path
 from typing import Any, ClassVar
 
 from textual.app import ComposeResult
@@ -24,7 +27,18 @@ from textual.containers import VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
-from tg500ed import libraryassets
+from tg500 import waveassets
+from tg500ed import libraryassets, libraryclear, libraryingest
+from tg500ed.libraryclear import LibraryClearError, clear_library
+from tg500ed.screens.library_clear import (
+    CLEAR_LIBRARY_PHRASE,
+    asset_stats,
+    consequence_prompt,
+    final_prompt,
+    record_count,
+    scope_prompt,
+)
+from tg500ed.screens.library_ingest_progress import LibraryIngestProgressScreen
 from tg500ed.syxdblib import (
     AppWriteGate,
     Tg500CaptureSource,
@@ -34,7 +48,29 @@ from tg500ed.syxdblib import (
     row_note,
 )
 from tg500ed.ui.legend import BrowserLegend
+from vinsynlib.ui.confirm import ConfirmScreen
 from vinsynlib.ui.library import LibraryScreen
+from vinsynlib.ui.prompt import PromptScreen
+
+#: The clear service as imported here, so a caller may patch either
+#: ``tg500ed.syxdbui.clear_library`` or ``tg500ed.libraryclear.clear_library``
+#: (see :meth:`Tg500LibraryScreen._run_clear_library`).
+_ORIGINAL_CLEAR_LIBRARY = clear_library
+
+#: The ingest service as imported here, so a caller may patch either
+#: ``tg500ed.syxdbui.import_path`` or
+#: ``tg500ed.libraryingest.import_path``
+#: (see :func:`_ingest_function`).
+_ORIGINAL_IMPORT_PATH = libraryingest.import_path
+import_path = _ORIGINAL_IMPORT_PATH
+
+
+def _ingest_function() -> Any:
+    """The ingest service, honouring a patch on either module."""
+    current = globals().get("import_path")
+    if current is not None and current is not _ORIGINAL_IMPORT_PATH:
+        return current
+    return libraryingest.import_path
 
 __all__ = [
     "LIBRARY_KEY_HINTS",
@@ -63,6 +99,7 @@ LIBRARY_KEY_HINTS: tuple[str, ...] = (
     "E erase",
     "A assets",
     "B backup",
+    "C clear",
     "esc/q close",
 )
 
@@ -114,6 +151,53 @@ class AssetSetScreen(ModalScreen[None]):
         self.dismiss()
 
 
+def _row_field(record: Any, name: str) -> Any:
+    """One attribute of a row object, or of a mapping-shaped row."""
+    if isinstance(record, dict):
+        return record.get(name)
+    return getattr(record, name, None)
+
+
+def _row_id(record: Any) -> int | None:
+    """A row's integer id, or ``None`` when it has none usable."""
+    value = _row_field(record, "id")
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _row_source_path(record: Any) -> str:
+    """A row's source path as text, or ``""`` when it has none."""
+    raw = _row_field(record, "source_path")
+    return "" if not raw else str(raw)
+
+
+def _linked_record_ids(store: Any) -> set[int] | None:
+    """Every record id linked in ``store``, or ``None`` to fall back per row.
+
+    The fast path walks the distinct stored sets once instead of loading a
+    full wave set per record. A store without that shape (or one that
+    refuses) returns ``None`` and the caller checks rows one by one.
+    """
+    list_sets = getattr(store, "list_sets", None)
+    record_ids_for = getattr(store, "record_ids", None)
+    if not callable(list_sets) or not callable(record_ids_for):
+        return None
+    try:
+        linked: set[int] = set()
+        for stored in list_sets():
+            set_id = getattr(stored, "id", None)
+            if set_id is None:
+                return None
+            linked.update(int(record_id) for record_id in record_ids_for(set_id))
+        return linked
+    except Exception:
+        return None
+
+
 class Tg500LibraryScreen(LibraryScreen):
     """The shared library with the app's legend and an empty-state hint."""
 
@@ -125,6 +209,7 @@ class Tg500LibraryScreen(LibraryScreen):
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         Binding("A", "show_assets", "Assets", show=True),
         Binding("B", "backup_library", "Backup", show=True),
+        Binding("C", "clear_library", "Clear library", show=True),
     ]
 
     def __init__(
@@ -138,16 +223,65 @@ class Tg500LibraryScreen(LibraryScreen):
     ) -> None:
         super().__init__(library, **kwargs)
         # The sidecar is either the application's (shared, never closed here)
-        # or this screen's own (closed on unmount). The one-time flag keeps a
-        # refill from repeating the capture walk; an import resets it.
+        # or this screen's own (closed on unmount). Asset reconciliation is
+        # guarded per wave-source path (see ``_reconcile_assets``): a refill
+        # only re-captures a path that still has unlinked rows, and only when
+        # its row count differs from the count last attempted, so an
+        # uncapturable path is not retried on every refill. ``_assets_reconciled``
+        # is kept as the legacy "a pass has run" marker; it no longer gates.
         self._asset_store = asset_store
         self._owns_asset_store = owns_asset_store and asset_store is not None
         self._asset_period_ns = asset_period_ns
         self._assets_reconciled = False
+        self._asset_attempts: dict[str, int] = {}
+        self._wave_path_verdicts: dict[str, tuple[int, bool]] = {}
+        # One library ingest at a time (see ``start_ingest``): the cancel
+        # flag the progress screen's stop sets, the screen it drives, the
+        # token the shared ``_import_token`` slot carries while it runs,
+        # and the worker handle. All are cleared when the run finishes.
+        self._ingest_cancel: threading.Event | None = None
+        self._ingest_progress: LibraryIngestProgressScreen | None = None
+        self._ingest_token: object | None = None
+        self._ingest_worker: Any = None
+        self._last_ingest_summary: Any = None
 
     def compose(self) -> ComposeResult:
         yield from super().compose()
         yield _LibraryLegend(LIBRARY_KEY_HINTS, cap=len(LIBRARY_KEY_HINTS))
+
+    def action_send(self) -> None:
+        """``i``: hand the visible selection to the reviewed import flow.
+
+        The frozen visible rows (the current view after its filters, in id
+        order) go to the application, which opens the target-bank choice
+        and the mapping screen; nothing is sent from here.  An empty or
+        mixed-kind view is refused in the shared screen's wording, and the
+        application refuses again (busy screen, locked gate, demo) on the
+        library's own status line before any screen opens.
+        """
+        if self._refuse_if_busy():
+            return
+        rows = sorted(
+            self.current_rows(), key=lambda row: getattr(row, "id", 0) or 0
+        )
+        if not rows:
+            self._say("no records to send", refused=True)
+            return
+        kinds = {getattr(row, "kind", None) for row in rows}
+        if len(kinds) != 1:
+            self._say("send needs a single record kind", refused=True)
+            return
+        request = getattr(self.app, "request_library_import", None)
+        if not callable(request):
+            self._say(
+                "send refused: the reviewed import flow is unavailable",
+                refused=True,
+            )
+            return
+        request(self, list(rows))
+
+    # The shared screen spells the send key by its longer sibling name too.
+    action_send_selection = action_send
 
     def action_toggle_auto_play(self) -> None:
         super().action_toggle_auto_play()
@@ -187,41 +321,588 @@ class Tg500LibraryScreen(LibraryScreen):
             else "library backup: nothing to copy (in-memory library)"
         )
 
+    def action_clear_library(self) -> None:
+        """``C``: clear the whole library behind three confirmations.
+
+        Step 1 names the database, its record count and its asset counts
+        and says what is removed and what remains; step 2 states the
+        consequence; step 3 demands the exact phrase typed into a text
+        prompt.  Esc (or any non-affirmative answer) cancels that step
+        with nothing changed, and the clear service runs only after all
+        three steps have affirmatively passed.
+        """
+        if self._refuse_if_busy():
+            return
+        library_path = getattr(self._library, "path", None)
+        scope = scope_prompt(
+            str(library_path) if library_path else ":memory:",
+            record_count(self._library),
+            asset_stats(self._asset_store),
+        )
+        self.app.push_screen(
+            ConfirmScreen(scope, confirm="Continue", cancel="Cancel", danger=True),
+            self._clear_after_scope,
+        )
+
+    def _clear_after_scope(self, answer: bool | None) -> None:
+        """Step 1 answered: an affirmative answer opens step 2."""
+        if answer is not True:
+            self._say("clear library cancelled", refused=True)
+            return
+        if self._refuse_if_busy():
+            return
+        self.app.push_screen(
+            ConfirmScreen(
+                consequence_prompt(),
+                confirm="Clear",
+                cancel="Cancel",
+                danger=True,
+            ),
+            self._clear_after_consequence,
+        )
+
+    def _clear_after_consequence(self, answer: bool | None) -> None:
+        """Step 2 answered: an affirmative answer opens the phrase prompt."""
+        if answer is not True:
+            self._say("clear library cancelled", refused=True)
+            return
+        if self._refuse_if_busy():
+            return
+        self.app.push_screen(PromptScreen(final_prompt(), ""), self._clear_after_typed)
+
+    def _clear_after_typed(self, text: str | None) -> None:
+        """Step 3 answered: only the exact phrase runs the clear."""
+        if text is None:
+            self._say("clear library cancelled", refused=True)
+            return
+        if text != CLEAR_LIBRARY_PHRASE:
+            self._say(
+                f"clear library refused: type {CLEAR_LIBRARY_PHRASE} exactly",
+                refused=True,
+            )
+            return
+        if self._refuse_if_busy():
+            return
+        self._execute_clear_library()
+
+    def _run_clear_library(self) -> Any:
+        """Call the clear service, honouring a patch on either module."""
+        clear_fn = (
+            clear_library
+            if clear_library is not _ORIGINAL_CLEAR_LIBRARY
+            else libraryclear.clear_library
+        )
+        return clear_fn(
+            self._library,
+            self._asset_store,
+            library_path=getattr(self._library, "path", None),
+        )
+
+    def _execute_clear_library(self) -> None:
+        """Clear after the third confirmation; report the outcome."""
+        if self._refuse_if_busy():
+            return
+        try:
+            report = self._run_clear_library()
+        except LibraryClearError as exc:
+            self._say(f"clear library refused: {exc}", refused=True)
+            return
+        except Exception as exc:
+            self._say(f"clear library refused: {exc}", refused=True)
+            return
+        try:
+            if getattr(self.app, "_pending_library_assets", None) is not None:
+                self.app._pending_library_assets = []
+        except Exception:
+            pass
+        self._asset_attempts.clear()
+        self._wave_path_verdicts.clear()
+        self._assets_reconciled = False
+        self._refill_keeping_place()
+        backup_dir = getattr(report, "backup_dir", None)
+        records = getattr(report, "records", 0)
+        if backup_dir is not None:
+            self._say(
+                f"library cleared: {records} record(s) removed; backup: {backup_dir}"
+            )
+        else:
+            self._say(
+                f"library cleared: {records} record(s) removed "
+                "(in-memory library, no backup)"
+            )
+
     def stage_import(
         self, rows: list[Any] | None = None, *, error: str | None = None
     ) -> None:
-        """Deliver staged rows, letting the next refill reconcile assets."""
+        """Deliver staged rows, letting refills reconcile assets.
+
+        The per-path attempt cache is deliberately kept: a path attempted at
+        its current row count is not re-captured until that count grows, and
+        a path whose rows are all linked needs no capture at all.
+        """
         self._assets_reconciled = False
         super().stage_import(rows, error=error)
 
-    def _refill_keeping_place(self) -> None:
-        """Reconcile sample assets once, then rebuild the table as usual."""
-        self._reconcile_assets_once()
-        super()._refill_keeping_place()
+    # --- recursive/archive ingest (the picker's ``I`` path) ----------------
 
-    def _reconcile_assets_once(self) -> None:
-        """Capture wave sources once per import; failures never reach the UI."""
-        if self._assets_reconciled:
+    def start_ingest(self, path: str | Path) -> None:
+        """Import ``path`` (file, folder or archive) in the background.
+
+        Refuses while another chain owns the screen. The duplicate
+        policy is the shared screen's own question; only once it is
+        answered does the run take the busy token, push the progress
+        screen and start the worker, so cancelling the policy question
+        leaves the screen exactly as free as it found it.
+        """
+        if self._refuse_if_busy():
             return
-        self._assets_reconciled = True
-        store = self._asset_store
+        if not path or not str(path):
+            self._say("import cancelled")
+            return
+        chosen_path = str(path)
+
+        def chosen(policy: Any) -> None:
+            self._begin_ingest(chosen_path, policy)
+
+        self._choose_policy(chosen)
+
+    def _request_ingest_stop(self) -> None:
+        """Stop request from the progress screen (``esc``/``q``)."""
+        cancel = getattr(self, "_ingest_cancel", None)
+        if cancel is not None:
+            cancel.set()
+
+    def _begin_ingest(self, path: str, policy: Any) -> None:
+        """Take the busy token, show progress and launch the worker."""
+        if self._refuse_if_busy():
+            return
+        token = object()
+        cancel = threading.Event()
+        progress_screen = LibraryIngestProgressScreen(
+            verb="importing", on_stop=self._request_ingest_stop
+        )
+        self._import_token = token
+        self._ingest_token = token
+        self._chain_live = True
+        self._ingest_cancel = cancel
+        self._ingest_progress = progress_screen
+        self._assets_reconciled = False
+        try:
+            self.app.push_screen(progress_screen)
+            self._ingest_worker = self.run_worker(
+                partial(
+                    self._run_ingest_worker,
+                    path,
+                    policy,
+                    token,
+                    progress_screen,
+                    cancel,
+                ),
+                name="library-ingest",
+                thread=True,
+                exit_on_error=False,
+            )
+        except Exception as exc:
+            self._finish_ingest_error(
+                token, progress_screen, str(exc) or exc.__class__.__name__
+            )
+
+    def _persistent_asset_store_path(self) -> str | None:
+        """The screen store's file path, or ``None`` when not persistent.
+
+        Only the path is read here (never by using the store): the store
+        itself belongs to the UI thread, so a worker must open its own
+        connection to this file instead.
+        """
+        store = getattr(self, "_asset_store", None)
         if store is None:
+            return None
+        try:
+            raw = getattr(store, "path", None)
+            if raw is None:
+                raw = getattr(store, "_path", None)
+        except Exception:
+            return None
+        if raw is None or callable(raw):
+            return None
+        text = str(raw)
+        if not text or text == ":memory:":
+            return None
+        return text
+
+    def _run_ingest_worker(
+        self,
+        path: str,
+        policy: Any,
+        token: object,
+        progress_screen: LibraryIngestProgressScreen,
+        cancel: threading.Event,
+    ) -> None:
+        """Run the ingest service off the UI thread; post back to it."""
+
+        def progress(done: int, total: int, display: str) -> None:
+            try:
+                self.app.call_from_thread(
+                    progress_screen.set_progress, done, total, display
+                )
+            except Exception:
+                pass
+
+        def run_ingest(store: Any) -> Any:
+            return _ingest_function()(
+                path,
+                library=self._library,
+                store=store,
+                policy=policy,
+                progress=progress,
+                cancel=cancel.is_set,
+            )
+
+        try:
+            # Never hand the worker the screen's UI-thread store: its
+            # SQLite connection would raise ``ProgrammingError`` here.  A
+            # persistent sidecar gets a fresh store opened (and closed)
+            # on this thread; an in-memory or missing store passes
+            # ``None``, and ``_finish_ingest`` reconciles on the UI
+            # thread once the rows are in.
+            store_path = self._persistent_asset_store_path()
+            if store_path is None:
+                summary = run_ingest(None)
+            else:
+                try:
+                    worker_store = waveassets.WaveAssetStore(store_path)
+                except Exception:
+                    worker_store = None
+                if worker_store is None:
+                    summary = run_ingest(None)
+                else:
+                    with worker_store as opened_store:
+                        summary = run_ingest(opened_store)
+        except Exception as exc:
+            message = str(exc) or exc.__class__.__name__
+            try:
+                self.app.call_from_thread(
+                    self._finish_ingest_error, token, progress_screen, message
+                )
+            except Exception:
+                pass
             return
         try:
-            records = self._library.list_records(inactive=True)
-            paths = libraryassets.wave_source_paths(records)
-            pending = getattr(self.app, "_pending_library_assets", None)
-            for path in pending or ():
-                if path and str(path) not in paths:
-                    paths.append(str(path))
-            libraryassets.reconcile(
-                store, self._library, paths, period_ns=self._asset_period_ns
+            self.app.call_from_thread(
+                self._finish_ingest, token, progress_screen, summary
             )
-            if pending:
-                app: Any = self.app
-                app._pending_library_assets = []
         except Exception:
+            pass
+
+    def _release_ingest(self, token: object | None) -> None:
+        """Release the busy token and ingest state, whatever happened."""
+        if token is None or getattr(self, "_import_token", None) is token:
+            self._chain_live = False
+            self._import_token = None
+            self._ingest_token = None
+            self._ingest_cancel = None
+            self._ingest_progress = None
+            self._ingest_worker = None
+
+    @staticmethod
+    def _ingest_summary_message(summary: Any) -> str:
+        """The closing status line for one finished ingest."""
+
+        def count(name: str) -> int:
+            try:
+                return int(getattr(summary, name, 0) or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        imported = count("imported")
+        skipped = count("skipped")
+        scanned = count("scanned")
+        failed = count("files_failed")
+        linked = count("linked")
+        issues = tuple(getattr(summary, "issues", ()) or ())
+        core = (
+            f"imported {imported}, skipped {skipped}, "
+            f"scanned {scanned}, failed {failed}"
+        )
+        if linked:
+            core += f", linked {linked}"
+        if bool(getattr(summary, "cancelled", False)):
+            core = f"import cancelled: {core}"
+        if issues:
+            first = issues[0]
+            first_path = (
+                first.get("path", "")
+                if isinstance(first, dict)
+                else getattr(first, "path", "")
+            )
+            first_reason = (
+                first.get("reason", "")
+                if isinstance(first, dict)
+                else getattr(first, "reason", "")
+            )
+            core += f", {len(issues)} issue(s)"
+            if first_path or first_reason:
+                core += f"; first issue: {first_path}: {first_reason}"
+        return core
+
+    def _finish_ingest(
+        self,
+        token: object | None,
+        progress_screen: LibraryIngestProgressScreen | None,
+        summary: Any,
+    ) -> None:
+        """UI-thread completion: dismiss, release, refill, report."""
+        if token is not None and getattr(self, "_import_token", None) is not token:
             return
+        self._last_ingest_summary = summary
+        try:
+            if progress_screen is not None:
+                try:
+                    progress_screen.dismiss_if_present()
+                except Exception:
+                    pass
+        finally:
+            self._release_ingest(token)
+        try:
+            self._refill_keeping_place()
+        except Exception:
+            pass
+        self._say(self._ingest_summary_message(summary))
+
+    def _finish_ingest_error(
+        self,
+        token: object | None,
+        progress_screen: LibraryIngestProgressScreen | None,
+        message: str,
+    ) -> None:
+        """UI-thread failure: dismiss, release, refill, refused status."""
+        if token is not None and getattr(self, "_import_token", None) is not token:
+            return
+        try:
+            if progress_screen is not None:
+                try:
+                    progress_screen.dismiss_if_present()
+                except Exception:
+                    pass
+        finally:
+            self._release_ingest(token)
+        try:
+            self._refill_keeping_place()
+        except Exception:
+            pass
+        self._say(f"import refused: {message}", refused=True)
+
+    def _refill_keeping_place(self) -> None:
+        """Reconcile unlinked wave assets, then rebuild the table as usual.
+
+        The shared import walk refills progressively -- after the first
+        insert and every 25 rows -- and once more when it finishes, so a
+        one-shot guard fires after the first row and later rows never get
+        linked. Reconciling on every refill, cheap-guarded per path, links
+        each batch as it lands and repairs rows an earlier session left
+        unlinked when the library is reopened.
+        """
+        self._reconcile_assets()
+        super()._refill_keeping_place()
+
+    def report_import_run(
+        self,
+        run: Any,
+        *,
+        verb: str,
+        inserted: int,
+        stopped: bool,
+        tail: str,
+    ) -> None:
+        """Run one final asset reconcile when an import or capture finishes.
+
+        The shared walk's closing refill already reconciled, so this is
+        normally a cheap no-op; it catches anything that became linkable
+        after that refill and rebuilds the table when it linked new rows.
+        The base hook only exists in newer shared screens, so it is
+        called when present rather than assumed.
+        """
+        parent_report = getattr(super(), "report_import_run", None)
+        if callable(parent_report):
+            parent_report(run, verb=verb, inserted=inserted, stopped=stopped, tail=tail)
+        try:
+            if self._reconcile_assets():
+                self._refill_keeping_place()
+        except Exception:
+            pass
+
+    def _all_records(self) -> list[Any]:
+        """Every library row, inactive ones included, when the store allows."""
+        try:
+            return list(self._library.list_records(inactive=True))
+        except TypeError:
+            try:
+                return list(self._library.list_records())
+            except Exception:
+                return []
+        except Exception:
+            return []
+
+    def _pending_asset_paths(self) -> list[str]:
+        """The application's pending wave paths, de-duplicated, or empty."""
+        try:
+            pending = getattr(self.app, "_pending_library_assets", None)
+        except Exception:
+            return []
+        paths: list[str] = []
+        seen: set[str] = set()
+        for path in pending or ():
+            if not path:
+                continue
+            text = str(path)
+            if text not in seen:
+                seen.add(text)
+                paths.append(text)
+        return paths
+
+    def _clear_pending_asset_paths(self, handled: set[str]) -> None:
+        """Drop pending paths a reconcile pass has fully considered."""
+        try:
+            current = getattr(self.app, "_pending_library_assets", None) or []
+            self.app._pending_library_assets = [
+                path for path in current if str(path) not in handled
+            ]
+        except Exception:
+            pass
+
+    def _is_wave_source_path(self, path: str, record: Any, count: int) -> bool:
+        """Whether ``path`` may carry waves, cached per path and row count.
+
+        Re-testing on every refill would re-read plain record files; the
+        verdict is only recomputed when the path's row count changes, which
+        is exactly when a new batch (or a newly added ``Samples`` directory
+        beside new rows) could change the answer.
+        """
+        cached = self._wave_path_verdicts.get(path)
+        if cached is not None and cached[0] == count:
+            return cached[1]
+        try:
+            verdict = path in libraryassets.wave_source_paths([record])
+        except Exception:
+            verdict = False
+        self._wave_path_verdicts[path] = (count, verdict)
+        return verdict
+
+    def _candidate_paths(
+        self, groups: dict[str, list[Any]], pending: list[str]
+    ) -> list[str]:
+        """Wave-source paths present in the library, plus pending paths."""
+        candidates: list[str] = []
+        for path, path_records in groups.items():
+            if self._is_wave_source_path(path, path_records[0], len(path_records)):
+                candidates.append(path)
+        for path in pending:
+            if path not in candidates:
+                candidates.append(path)
+        return candidates
+
+    @staticmethod
+    def _unlinked_count(
+        store: Any, linked_ids: set[int] | None, path_records: list[Any]
+    ) -> int:
+        """How many of ``path_records`` have no asset link in ``store``."""
+        if linked_ids is not None:
+            return sum(
+                1
+                for record in path_records
+                if _row_id(record) is None or _row_id(record) not in linked_ids
+            )
+        return sum(
+            1
+            for record in path_records
+            if not libraryassets.record_has_assets(store, record)
+        )
+
+    def _reconcile_path(
+        self,
+        path: str,
+        path_records: list[Any],
+        linked_ids: set[int] | None,
+        pending_set: set[str],
+        handled_pending: set[str],
+    ) -> int:
+        """Capture and link one path when the guards say it needs it.
+
+        Fully linked paths and paths already attempted at this row count
+        are skipped; a pending path is marked handled either way, because
+        its rows (when they land) rediscover it as a wave source.
+        """
+        store = self._asset_store
+        count = len(path_records)
+        if path_records and not self._unlinked_count(store, linked_ids, path_records):
+            self._asset_attempts.pop(path, None)
+            if path in pending_set:
+                handled_pending.add(path)
+            return 0
+        if self._asset_attempts.get(path) == count:
+            if path in pending_set:
+                handled_pending.add(path)
+            return 0
+        self._asset_attempts[path] = count
+        if path in pending_set:
+            handled_pending.add(path)
+        try:
+            result = libraryassets.capture_and_link(
+                store, self._library, path, period_ns=self._asset_period_ns
+            )
+        except Exception:
+            return 0
+        return result if isinstance(result, int) and result > 0 else 0
+
+    def _reconcile_assets(self) -> int:
+        """Link every wave-source row that is not linked yet; return links.
+
+        Cheap guard per path: compare the store's linked record ids with
+        the path's record ids, and only re-run the expensive capture when
+        unlinked rows remain *and* the path's row count differs from the
+        count last attempted. A path that yields nothing capturable is
+        therefore attempted once per row count, not on every refill, while
+        a later batch from the same path (a higher count) is captured and
+        linked. Pending application paths are candidates too, and are
+        dropped once a pass has considered them. Failures never reach
+        the UI: every store or capture error is swallowed here.
+        """
+        store = self._asset_store
+        if store is None:
+            return 0
+        links = 0
+        try:
+            groups: dict[str, list[Any]] = {}
+            for record in self._all_records():
+                raw = _row_source_path(record)
+                if raw:
+                    groups.setdefault(raw, []).append(record)
+            pending = self._pending_asset_paths()
+            candidates = self._candidate_paths(groups, pending)
+            if not candidates:
+                self._assets_reconciled = True
+                return 0
+            linked_ids = _linked_record_ids(store)
+            pending_set = set(pending)
+            handled_pending: set[str] = set()
+            for path in candidates:
+                links += self._reconcile_path(
+                    path,
+                    groups.get(path, []),
+                    linked_ids,
+                    pending_set,
+                    handled_pending,
+                )
+            if handled_pending:
+                self._clear_pending_asset_paths(handled_pending)
+            self._assets_reconciled = True
+        except Exception:
+            return links
+        return links
+
+    def _reconcile_assets_once(self) -> int:
+        """Backward-compatible alias for :meth:`_reconcile_assets`."""
+        return self._reconcile_assets()
 
     def on_unmount(self) -> None:
         # Textual's Screen has no ``on_unmount`` of its own; the message is

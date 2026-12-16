@@ -516,7 +516,7 @@ async def test_import_single_marks_user_wave_voices(tmp_path: Path) -> None:
         await pilot.pause()
         app.push_screen(screen)
         await pilot.pause()
-        table = screen.query_one("#single-import-table", DataTable)
+        table = screen.query_one("#source-table", DataTable)
         assert table.get_row_at(0)[1] == "Alpha (s)"
 
 

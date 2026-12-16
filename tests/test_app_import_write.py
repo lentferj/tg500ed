@@ -82,6 +82,23 @@ def _writes(mem: MemoryDevice) -> list[dumps.Record]:
     return out
 
 
+async def _fire_import_fence(pilot: Any) -> Any:
+    """Wait for the import fence, then arm (``a``) and fire (``w``)."""
+    from tg500ed.screens.import_fence import ImportFenceScreen
+
+    for _ in range(200):
+        if isinstance(pilot.app.screen, ImportFenceScreen):
+            break
+        await asyncio.sleep(0.01)
+    fence = pilot.app.screen
+    assert isinstance(fence, ImportFenceScreen)
+    await pilot.press("a")
+    await pilot.pause()
+    await pilot.press("w")
+    await pilot.pause()
+    return fence
+
+
 def _raw_file(path: Path, names: tuple[str, ...]) -> Path:
     width = dumps.FORMATS[dumps.FMT_VOICE][1] or 206
     chunks: list[bytes] = []
@@ -242,7 +259,6 @@ def test_import_screen_target_mapping() -> None:
 async def test_import_single_mapping_writes_the_typed_target(tmp_path: Path) -> None:
     from tg500ed.screens.import_plan import ImportPlanScreen
     from tg500ed.screens.import_single import ImportSingleScreen
-    from vinsynlib.ui.confirm import ConfirmScreen
 
     bridge, mem = _memory_bridge("Orig")
     app = _make_app(bridge, tmp_path)
@@ -269,7 +285,7 @@ async def test_import_single_mapping_writes_the_typed_target(tmp_path: Path) -> 
             "refused"
         )
         assert app.screen.query_one("#single-import-gate", Static).has_class("locked")
-        # armed: plan, then the danger confirmation, then write.
+        # armed: plan, then the named fence, then write.
         app.action_arm_write()
         await pilot.press("ctrl+s")
         for _ in range(200):
@@ -278,12 +294,7 @@ async def test_import_single_mapping_writes_the_typed_target(tmp_path: Path) -> 
                 break
         assert isinstance(app.screen, ImportPlanScreen)
         await pilot.press("ctrl+s")
-        for _ in range(200):
-            await asyncio.sleep(0.01)
-            if isinstance(app.screen, ConfirmScreen):
-                break
-        assert isinstance(app.screen, ConfirmScreen)
-        await pilot.press("y")
+        await _fire_import_fence(pilot)
         for _ in range(200):
             await asyncio.sleep(0.01)
             if any(w.fmt == dumps.FMT_VOICE and w.mn == 5 for w in _writes(mem)):
@@ -298,7 +309,7 @@ async def test_whole_bank_plan_keeps_the_plan_when_the_gate_is_locked(
     tmp_path: Path,
 ) -> None:
     from tg500ed.screens.import_plan import ImportPlanScreen
-    from vinsynlib.ui.confirm import ConfirmScreen
+    from tg500ed.screens.import_single import ImportSingleScreen
 
     bridge, mem = _memory_bridge("Orig")
     app = _make_app(bridge, tmp_path)
@@ -312,26 +323,31 @@ async def test_whole_bank_plan_keeps_the_plan_when_the_gate_is_locked(
         await pilot.press("enter")  # first target bank
         for _ in range(300):
             await asyncio.sleep(0.01)
+            if isinstance(app.screen, ImportSingleScreen):
+                break
+        assert isinstance(app.screen, ImportSingleScreen)
+        # Whole bank opens the mapping pre-filled with the proposal.
+        assert app.screen._assignments == {0: 0, 1: 1}
+        mem.sent.clear()
+        # Locked gate refuses in place; the map is kept.
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        assert isinstance(app.screen, ImportSingleScreen)
+        assert _writes(mem) == []
+        assert app.screen.query_one("#single-import-status", Static).has_class(
+            "refused"
+        )
+        assert app.screen.query_one("#single-import-gate", Static).has_class("locked")
+        # Arm in the same screen, then confirm through plan and fence.
+        app.action_arm_write()
+        await pilot.press("ctrl+s")
+        for _ in range(300):
+            await asyncio.sleep(0.01)
             if isinstance(app.screen, ImportPlanScreen):
                 break
         assert isinstance(app.screen, ImportPlanScreen)
-        mem.sent.clear()
-        # Locked gate refuses in place; the plan is not rebuilt.
         await pilot.press("ctrl+s")
-        await pilot.pause()
-        assert isinstance(app.screen, ImportPlanScreen)
-        assert _writes(mem) == []
-        assert app.screen.query_one("#import-plan-status", Static).has_class("refused")
-        assert app.screen.query_one("#import-plan-gate", Static).has_class("locked")
-        # Arm in the same screen and confirm.
-        app.action_arm_write()
-        await pilot.press("ctrl+s")
-        for _ in range(200):
-            await asyncio.sleep(0.01)
-            if isinstance(app.screen, ConfirmScreen):
-                break
-        assert isinstance(app.screen, ConfirmScreen)
-        await pilot.press("y")
+        await _fire_import_fence(pilot)
         for _ in range(300):
             await asyncio.sleep(0.01)
             names = [w.name for w in _writes(mem) if w.name in ("Alpha", "Beta")]
@@ -347,7 +363,7 @@ async def test_import_shows_progress_until_the_write_finishes(
 ) -> None:
     from tg500ed.screens.import_plan import ImportPlanScreen
     from tg500ed.screens.import_progress import ImportProgressScreen
-    from vinsynlib.ui.confirm import ConfirmScreen
+    from tg500ed.screens.import_single import ImportSingleScreen
 
     mem = SlowMemoryDevice(_all_records("Orig"))
     bridge = Bridge(banks.TG500, mem, device_number=15)
@@ -362,17 +378,19 @@ async def test_import_shows_progress_until_the_write_finishes(
         await pilot.press("enter")  # first target bank
         for _ in range(300):
             await asyncio.sleep(0.01)
+            if isinstance(app.screen, ImportSingleScreen):
+                break
+        assert isinstance(app.screen, ImportSingleScreen)
+        assert app.screen._assignments == {0: 0, 1: 1, 2: 2, 3: 3}
+        app.action_arm_write()
+        await pilot.press("ctrl+s")
+        for _ in range(300):
+            await asyncio.sleep(0.01)
             if isinstance(app.screen, ImportPlanScreen):
                 break
         assert isinstance(app.screen, ImportPlanScreen)
-        app.action_arm_write()
         await pilot.press("ctrl+s")
-        for _ in range(200):
-            await asyncio.sleep(0.01)
-            if isinstance(app.screen, ConfirmScreen):
-                break
-        assert isinstance(app.screen, ConfirmScreen)
-        await pilot.press("y")
+        await _fire_import_fence(pilot)
         for _ in range(300):
             await asyncio.sleep(0.01)
             if isinstance(app.screen, ImportProgressScreen):
@@ -476,8 +494,8 @@ async def test_progress_popup_colours_work_and_refusal(
 async def test_planning_popup_is_visible_while_the_plan_resolves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tg500ed.screens.import_plan import ImportPlanScreen
     from tg500ed.screens.import_planning import ImportPlanningScreen
+    from tg500ed.screens.import_single import ImportSingleScreen
 
     real_snapshot = importplan.snapshot
     started = threading.Event()
@@ -511,14 +529,16 @@ async def test_planning_popup_is_visible_while_the_plan_resolves(
         release.set()
         for _ in range(300):
             await asyncio.sleep(0.01)
-            if isinstance(app.screen, ImportPlanScreen):
+            if isinstance(app.screen, ImportSingleScreen):
                 try:
-                    app.screen.query_one("#import-plan-table")
+                    app.screen.query_one("#source-table")
                 except Exception:
                     continue
                 break
         await pilot.pause()
-        assert isinstance(app.screen, ImportPlanScreen)
+        # The read finished into the pre-filled mapping, not a plan.
+        assert isinstance(app.screen, ImportSingleScreen)
+        assert app.screen._assignments == {0: 0, 1: 1}
         assert not isinstance(app._import_planning, ImportPlanningScreen)
 
 
@@ -822,3 +842,212 @@ async def test_g01_plan_writes_dependencies_then_the_performance(
         ]
         refs = bundle.performance_references(writes[-1].data)
         assert (refs[0].bank, refs[0].number) == ("int1-voices", 3)
+
+
+def _voice_payload(name: str, marker: int = 0) -> bytes:
+    data = bytearray(206)
+    data[dumps.NAME_SLICE] = dumps.encode_name(name)
+    data[0] = marker % 256
+    return bytes(data)
+
+
+class _ProgressSpy:
+    """Records the progress callbacks ``_import_plan_write`` posts."""
+
+    def __init__(self) -> None:
+        self.statuses: list[str] = []
+        self.steps: list[tuple[int, int, Any, str, int]] = []
+
+    def set_status(self, text: str) -> None:
+        self.statuses.append(str(text))
+
+    def set_progress(
+        self,
+        done: int,
+        total: int,
+        slot: int | None = None,
+        name: str = "",
+        failures: int = 0,
+    ) -> None:
+        self.steps.append((done, total, slot, str(name), failures))
+
+
+class _FailSlotOneDevice(MemoryDevice):
+    """Refuses the bulk dump for voice slot 1, mid-sweep."""
+
+    def send(self, frame: bytes) -> None:
+        try:
+            parsed = messages.parse(frame)
+        except Exception:
+            parsed = None
+        if (
+            parsed is not None
+            and parsed.kind == messages.KIND_BULK_DUMP
+            and parsed.mn == 1
+        ):
+            raise RuntimeError("boom on slot 01")
+        super().send(frame)
+
+
+@pytest.mark.asyncio
+async def test_import_plan_write_skips_identical_step_and_reports_counts(
+    tmp_path: Path,
+) -> None:
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    same = _voice_payload("Orig003", marker=7)
+    orig004 = _voice_payload("Orig004", marker=9)
+    # Seed the fake unit with the stated baseline bytes, so the sparse
+    # reviewed snapshot matches the live device it claims to document.
+    mem.records[(dumps.FMT_VOICE, 0, 3)] = messages.bulk_dump(
+        0, dumps.FMT_VOICE, 0, 3, same
+    )
+    mem.records[(dumps.FMT_VOICE, 0, 4)] = messages.bulk_dump(
+        0, dumps.FMT_VOICE, 0, 4, orig004
+    )
+    destination = importplan.Destination.from_profile(
+        banks.TG500,
+        {"int1-voices": {3: same, 4: orig004}},
+    )
+    plan = importplan.ImportPlan(
+        steps=(
+            importplan.Step(
+                kind=dumps.VOICE,
+                target=importplan.Target("int1-voices", 3),
+                data=same,
+                source_bank="voice1",
+                source_number=3,
+                source_name="Orig003",
+                root=True,
+            ),
+            importplan.Step(
+                kind=dumps.VOICE,
+                target=importplan.Target("int1-voices", 4),
+                data=_voice_payload("Gamma004", marker=11),
+                source_bank="voice1",
+                source_number=4,
+                source_name="Gamma",
+                root=True,
+            ),
+        )
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._plan_destination = destination
+        app._import_destination = destination
+        app.action_arm_write()
+        mem.sent.clear()
+        progress = _ProgressSpy()
+        assert app._import_plan_write(plan, progress=progress) is True
+        for _ in range(200):
+            if any("identical 1" in text for text in progress.statuses):
+                break
+            await pilot.pause()
+            await asyncio.sleep(0.01)
+        # The identical step sent no dump and added no undo entry.
+        assert [(w.fmt, w.mt, w.mn) for w in _writes(mem)] == [
+            (dumps.FMT_VOICE, 0, 4)
+        ]
+        assert app.session is not None
+        assert len(app.session.log) == 1
+        status = str(app.query_one("#status", Static).render())
+        assert "written 1" in status
+        assert "identical 1" in status
+        assert "failed 0" in status
+        assert "unattempted 0" in status
+        assert "read back and verified" in status
+        assert any("identical 1" in text for text in progress.statuses)
+
+
+@pytest.mark.asyncio
+async def test_import_plan_write_failure_mid_sweep_reports_counts_and_backup(
+    tmp_path: Path,
+) -> None:
+    mem = _FailSlotOneDevice(_all_records("Orig"))
+    bridge = Bridge(banks.TG500, mem, device_number=15)
+    app = _make_app(bridge, tmp_path)
+    destination = importplan.Destination.from_profile(banks.TG500, {})
+    plan = importplan.ImportPlan(
+        steps=tuple(
+            importplan.Step(
+                kind=dumps.VOICE,
+                target=importplan.Target("int1-voices", slot),
+                data=_voice_payload(f"{name}00{slot}", marker=slot + 1),
+                source_bank="voice1",
+                source_number=slot,
+                source_name=name,
+                root=True,
+            )
+            for slot, name in enumerate(("Alpha", "Beta", "Gamma"))
+        )
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._plan_destination = destination
+        app._import_destination = destination
+        app.action_arm_write()
+        assert app.backup is not None
+        armed_directory = str(app.backup.directory)
+        mem.sent.clear()
+        progress = _ProgressSpy()
+        assert app._import_plan_write(plan, progress=progress) is False
+        # The import's one safety backup is the fresh preflight backup, not
+        # the gate's arm backup a second dump used to replace it with.
+        assert app._fresh_preflight_backup is not None
+        backup_directory = str(app._fresh_preflight_backup.directory)
+        assert backup_directory != armed_directory
+        assert str(app.backup.directory) == backup_directory
+        for _ in range(200):
+            if any("failed 1" in text for text in progress.statuses):
+                break
+            await pilot.pause()
+            await asyncio.sleep(0.01)
+        assert [(w.fmt, w.mt, w.mn) for w in _writes(mem)] == [
+            (dumps.FMT_VOICE, 0, 0)
+        ]
+        assert app.session is not None
+        assert len(app.session.log) == 1
+        status = str(app.query_one("#status", Static).render())
+        assert "written 1" in status
+        assert "identical 0" in status
+        assert "failed 1" in status
+        assert "unattempted 1" in status
+        assert backup_directory in status
+        assert "1 record(s) written before the failure" in status
+        assert any(
+            "failed 1" in text and backup_directory in text
+            for text in progress.statuses
+        )
+
+
+@pytest.mark.asyncio
+async def test_import_single_mapping_carries_destination_payloads(
+    tmp_path: Path,
+) -> None:
+    from tg500ed.screens.import_single import ImportSingleScreen
+
+    bridge, mem = _memory_bridge("Orig")
+    app = _make_app(bridge, tmp_path)
+    # Slot 05 on the fake unit holds exactly these bytes (name + zeroes).
+    path = _raw_file(tmp_path / "rec.bin", ("Orig005",))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._import_path_chosen(str(path))
+        await pilot.pause()
+        await pilot.press("down", "down", "enter")  # Single / multiple
+        await pilot.pause()
+        await pilot.press("enter")  # first target bank starts the read
+        for _ in range(500):
+            if isinstance(app.screen, ImportSingleScreen):
+                break
+            await asyncio.sleep(0.01)
+        assert isinstance(app.screen, ImportSingleScreen)
+        await pilot.pause()
+        screen = app.screen
+        assert screen._slot_payloads is not None
+        expected = dumps.parse_dump(mem.records[(dumps.FMT_VOICE, 0, 5)]).data
+        assert screen._slot_payloads[5] == expected
+        await pilot.press("5", "enter")
+        await pilot.pause()
+        table = screen.query_one("#source-table", DataTable)
+        assert "identical" in str(table.get_row_at(0)[3])

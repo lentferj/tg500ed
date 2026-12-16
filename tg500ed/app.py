@@ -23,6 +23,7 @@ import json
 import re
 import sys
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,6 +45,7 @@ from tg500 import (
     config,
     dumps,
     importplan,
+    importreview,
     initial,
     livenames,
     messages,
@@ -271,6 +273,78 @@ def _demo_banks() -> list[_Bank]:
         slots = [_Slot(name=f"Demo {kind.title()} {i + 1}") for i in range(4)]
         banks.append(_Bank(name=bank_name, kind=kind, key=key, slots=slots))
     return banks
+
+
+class _DemoSnapshotDevice:
+    """A ``read_record`` shim over the demo browser's invented slot names.
+
+    :class:`DemoDevice` carries one blank record per kind and no
+    ``read_record`` at all, so the import destination read cannot run
+    against it directly.  Demo mode therefore snapshots this shim: each
+    requested slot answers a blank payload of the bank's format length
+    carrying the demo browser's name for that slot (truncated to the
+    eight-byte wire field, as a real record would be).
+    """
+
+    def __init__(
+        self,
+        profile: banks.Profile,
+        view_banks: list[_Bank],
+        bank_keys: list[str],
+    ) -> None:
+        wanted = set(bank_keys)
+        views = {bank.key: bank for bank in view_banks}
+        self._records: dict[tuple[str, int, int], dumps.Record] = {}
+        for profile_bank in profile.banks:
+            if profile_bank.key not in wanted or profile_bank.memory_type is None:
+                continue
+            length = dumps.FORMATS.get(profile_bank.format, (None, None))[1] or 206
+            view = views.get(profile_bank.key)
+            for offset in range(profile_bank.count):
+                slot = profile_bank.first + offset
+                name = ""
+                if view is not None and offset < len(view.slots):
+                    name = str(getattr(view.slots[offset], "name", "") or "")
+                data = bytearray(length)
+                if length >= dumps.NAME_SLICE.stop:
+                    try:
+                        encoded = dumps.encode_name(name[: dumps.NAME_LENGTH])
+                    except ValueError:
+                        encoded = b" " * dumps.NAME_LENGTH
+                    data[dumps.NAME_SLICE] = encoded
+                payload = bytes(data)
+                self._records[(profile_bank.format, profile_bank.memory_type, slot)] = (
+                    dumps.Record(
+                        kind=profile_bank.kind,
+                        fmt=profile_bank.format,
+                        mt=profile_bank.memory_type,
+                        mn=slot,
+                        data=payload,
+                        name=(
+                            dumps.decode_name(payload[dumps.NAME_SLICE])
+                            if length >= dumps.NAME_SLICE.stop
+                            else ""
+                        ),
+                        raw=b"",
+                        checksum_ok=True,
+                    )
+                )
+
+    def read_record(self, fmt: str, mt: int, mn: int) -> dumps.Record:
+        record = self._records.get((fmt, mt, mn))
+        if record is None:
+            length = dumps.FORMATS.get(fmt, (None, None))[1] or 206
+            record = dumps.Record(
+                kind="",
+                fmt=fmt,
+                mt=mt,
+                mn=mn,
+                data=bytes(length),
+                name="",
+                raw=b"",
+                checksum_ok=True,
+            )
+        return record
 
 
 def _normalised_init_kind(kind: str) -> str:
@@ -740,6 +814,27 @@ class Tg500edApp(App):
         #: The destination snapshot the worker just read; the UI thread uses
         #: its names to refresh the browser before the plan screen opens.
         self._plan_destination: Any = None
+        #: The targeted fresh backup taken by the most recent pre-write
+        #: freshness check.  A successful check makes it the import's one
+        #: safety backup: ``_import_plan_write`` points ``self.backup`` at
+        #: it (and hands it to the wave sender) instead of taking another.
+        self._fresh_preflight_backup: Any = None
+        #: Set when a freshness refusal must return the worker to review.
+        self._import_freshness_refused: bool = False
+        #: The destination snapshot read before the single/multiple mapping
+        #: screen opens, and the target bank it was read for.  The plan
+        #: worker consumes it instead of reading the unit a second time.
+        self._import_destination: Any = None
+        self._import_destination_bank: str | None = None
+        #: Whole/append proposal to pre-fill the mapping screen with, or
+        #: ``None`` for an unfilled selective mapping.  Set by the target
+        #: chooser, consumed once by ``_import_single_read_done`` (the
+        #: proposal needs the destination snapshot just read), and
+        #: cleared on a failed read so a retry starts unfilled.
+        self._import_proposal_mode: str | None = None
+        #: Set while the pre-mapping destination read runs, so Esc (via the
+        #: usual import-cancel flag) stops the snapshot between slots.
+        self._import_read_cancel: Any = None
         #: The folder the last import file came from.  The picker opens
         #: here next time; the *file* is never remembered.
         self._import_folder: str | None = None
@@ -761,10 +856,40 @@ class Tg500edApp(App):
         #: True while the import source is the sysex library, so a cancelled
         #: mode chooser reopens the library source rather than the file picker.
         self._import_from_library: bool = False
+        #: Where the current import flow started: ``"file"``,
+        #: ``"sysex_library"`` (``I`` -> Sysex library) or
+        #: ``"library_screen"`` (``i`` in the library).  Esc on the
+        #: target-bank (and mode) chooser steps back by origin instead of
+        #: re-running the sysex-library source, which for a single kind
+        #: would auto-select and reopen Target bank in a loop.
+        self._import_origin: str | None = None
         #: Sysex-library import source grouped by Yamaha kind, and the kind
         #: order the chooser showed.
         self._library_source_rows: dict[str, list[Any]] = {}
         self._library_source_kinds: list[str] = []
+        #: The library screen's store, kept for dependency lookups while a
+        #: reviewed library import runs.
+        self._library_source_library: Any = None
+        #: Rows selected with ``i`` in the library screen, in id order, and
+        #: the wave-asset probe resolved for them on the UI thread (record
+        #: ids, linked sets, per-row set digests).  Empty outside the
+        #: reviewed library-import flow.
+        self._library_import_rows: list[Any] = []
+        self._library_wave_ids: list[int] | None = None
+        self._library_wave_sets: list[Any] = []
+        self._library_wave_row_set_digests: list[str] | None = None
+        #: Original library rows frozen at source construction, keyed by
+        #: ``(source_bank, source_number)`` -- the planner's step key.  Roots
+        #: built by ``_library_import_records`` carry ``source_bank=kind``
+        #: and ``source_number=index`` (their ``mn`` is ``None``);
+        #: dependencies keep the reference's bank/number.  Frozen here on
+        #: the UI thread so the write worker never re-resolves identities
+        #: (and never touches the library SQLite) by name.
+        self._library_wave_identity_by_key: dict[tuple[str, int], Any] = {}
+        #: Per-key ``(library record id, linked set digest)`` resolved by
+        #: the UI-thread wave probe for roots *and* pulled-in dependencies.
+        #: The write worker only reads this frozen metadata.
+        self._library_wave_asset_by_key: dict[tuple[str, int], tuple[Any, str]] = {}
         #: True if a sample phase partially wrote samples but then failed or
         #: was cancelled. Prevents retrying and appending duplicate samples.
         self._pending_sample_partial: bool = False
@@ -4226,9 +4351,26 @@ class Tg500edApp(App):
     def action_focus_search(self) -> None:
         self.query_one("#search", Input).focus()
 
+    def on_key(self, event: Any) -> None:
+        # The planning popup binds Esc to "please wait", so it never
+        # reaches ``action_clear_search``; while the pre-mapping
+        # destination read is the sweep running, Esc means cancel it.
+        if (
+            str(getattr(event, "key", "")) == "escape"
+            and getattr(self, "_import_read_cancel", None) is not None
+            and getattr(self, "_import_running", False)
+        ):
+            self._import_cancelled = True
+            self._import_read_cancel.set()
+            self._set_status("import: stopping after the current record ...")
+            event.stop()
+
     def action_clear_search(self) -> None:
         if self._import_running and not self._import_cancelled:
             self._import_cancelled = True
+            cancel = getattr(self, "_import_read_cancel", None)
+            if cancel is not None:
+                cancel.set()
             self._set_status("import: stopping after the current record ...")
             return
         inp = self.query_one("#search", Input)
@@ -4290,75 +4432,40 @@ class Tg500edApp(App):
         )
 
     def _library_import_source(self) -> list[Any] | None:
-        """``I`` in the library: pick a file, then stage its rows.
+        """``I`` in the library: pick a file, folder or archive to ingest.
 
-        Returns ``None`` because the picker is modal: the shared screen waits
-        and :meth:`stage_import` delivers the outcome. Provenance travels with
-        each row -- the container, the bank inside it and the file path -- so
-        the detail line can say where a duplicate came from.
+        Returns ``None`` because the picker is modal: the shared screen waits,
+        and the chosen path is handed to its ``start_ingest`` (which runs the
+        shared ingest service in a worker under a progress screen) rather
+        than being read here on the UI thread. Cancelling the picker keeps
+        the old spelling -- ``stage_import()`` reports the cancellation --
+        and the picker's folder/cursor are remembered either way a path is
+        chosen, directories (``ctrl+d``) included.
         """
-        from vinsynlib.ui.library import SourceRow
-
         def picked(path: str | None) -> None:
             if path:
                 self._remember_library_import_folder(
                     str(picker.folder), picker.last_row
                 )
             screen = getattr(self, "screen", None)
-            stage_import = getattr(screen, "stage_import", None)
-            if not callable(stage_import):
-                return
             if not path:
-                stage_import()
+                stage_import = getattr(screen, "stage_import", None)
+                if callable(stage_import):
+                    stage_import()
                 return
-            try:
-                from tg500 import importer
-
-                source = importer.read_import(path)
-            except (OSError, ValueError) as exc:
-                stage_import(error=str(exc))
+            start_ingest = getattr(screen, "start_ingest", None)
+            if callable(start_ingest):
+                start_ingest(path)
                 return
-            rows: list[SourceRow] = []
-            for rec in getattr(source, "records", ()) or ():
-                rows.append(
-                    SourceRow(
-                        name=getattr(rec, "name", str(rec)),
-                        record=bytes(getattr(rec, "raw", b"")),
-                        kind=getattr(rec, "kind", "voice"),
-                        slot=getattr(rec, "mn", None),
-                        source_kind=str(getattr(source, "container", "") or ""),
-                        source_label=str(getattr(rec, "source_bank", None) or ""),
-                        source_path=str(getattr(source, "path", path) or ""),
-                    )
-                )
-            # Best effort: capture the wave assets now when the live library
-            # is reachable, and let the screen's refill reconcile the rows
-            # this import is about to insert. A failure here never blocks
-            # the import itself.
-            source_path = str(getattr(source, "path", path) or path)
-            self._pending_library_assets = [source_path] if source_path else []
-            try:
-                from tg500ed import libraryassets
-
-                store = self.asset_store
-                live_library = getattr(screen, "library", None)
-                if store is not None and live_library is not None:
-                    libraryassets.capture_and_link(
-                        store,
-                        live_library,
-                        source_path,
-                        # Library capture uses SDS headers or the 44.1 kHz
-                        # base + stored pitch offset; a device-import period is not
-                        # a property of the library source.
-                        period_ns=None,
-                    )
-            except Exception:
-                pass
-            stage_import(rows)
+            stage_import = getattr(screen, "stage_import", None)
+            if callable(stage_import):
+                stage_import(error="library ingest is unavailable")
 
         picker = FilePickerScreen(
             start=self._library_import_folder or "",
+            title="Import into the sysex library",
             start_row=self._library_import_cursor,
+            allow_directories=True,
         )
         self.push_screen(picker, picked)
         return None
@@ -4404,6 +4511,7 @@ class Tg500edApp(App):
         target-bank → mapping flow.  The library choice groups its rows by
         the Yamaha record kind, so one import targets one bank kind.
         """
+        self._import_origin = None
         self._choose_import_source()
 
     def _choose_import_source(self) -> None:
@@ -4418,6 +4526,7 @@ class Tg500edApp(App):
         if index is None:
             return
         if index == 0:
+            self._import_origin = "file"
             self._open_import_picker()
             return
         self._open_sysex_import_source()
@@ -4477,6 +4586,8 @@ class Tg500edApp(App):
 
     def _sysex_library_kind_chosen(self, index: int | None) -> None:
         if index is None:
+            if getattr(self, "_import_origin", None) == "library_screen":
+                return
             self._choose_import_source()
             return
         try:
@@ -4485,6 +4596,9 @@ class Tg500edApp(App):
             return
         from tg500.importer import ImportSource
 
+        # Clear before building records: construction freezes the original
+        # row identities (roots and dependencies) for the wave write.
+        self._clear_library_wave_selection()
         roots, records = self._library_import_records(
             kind, self._library_source_rows.get(kind, [])
         )
@@ -4507,9 +4621,520 @@ class Tg500edApp(App):
         self._import_target_bank = None
         self._single_mapping_result = None
         self._import_from_library = True
-        self._choose_import_mode()
+        self._import_origin = "sysex_library"
+        # Library rows are records grouped by kind, not a coherent ordered
+        # bank image. Route directly to explicit mapping rather than
+        # offering whole-bank / append placement strategies.
+        self._import_mode = "single"
+        self._choose_import_target_bank()
 
-    def _library_import_records(  # noqa: C901, PLR0912 - one provenance walk
+    def _clear_library_wave_selection(self) -> None:
+        """Forget a reviewed library selection and its wave-asset probe."""
+        self._library_import_rows = []
+        self._library_wave_ids = None
+        self._library_wave_sets = []
+        self._library_wave_row_set_digests = None
+        self._library_wave_identity_by_key = {}
+        self._library_wave_asset_by_key = {}
+
+    def _library_screen_say(self, screen: Any, message: str) -> None:
+        """Say ``message`` on the library screen and the app status line."""
+        say = getattr(screen, "_say", None) or getattr(screen, "say", None)
+        if callable(say):
+            try:
+                say(message, refused=True)
+            except TypeError:
+                say(message)
+            except Exception:
+                pass
+        try:
+            self._set_status(message, refused=True)
+        except Exception:
+            pass
+
+    def request_library_import(  # noqa: C901, PLR0911, PLR0912, PLR0915 - refusal chain + freeze
+        self, screen: Any, rows: Any
+    ) -> None:
+        """``i`` in the library: route the selection through import review.
+
+        ``rows`` is the frozen visible selection (validated single-kind by
+        the library screen).  A busy app, a locked write gate, a demo /
+        no-port session or a read-only profile refuses on the library
+        screen before any screen opens.  Otherwise the rows become a
+        sysex-library import source (dependencies included, exactly as the
+        ``I`` library flow builds it), the wave-asset probe runs here on
+        the UI thread, and the target-bank choice opens the mapping
+        screen, which reads the destination first.
+        """
+        if hasattr(rows, "rows"):
+            rows = rows.rows
+        selected = list(rows or ())
+
+        def refuse(message: str) -> None:
+            self._library_screen_say(screen, message)
+
+        if screen is not getattr(self, "screen", None):
+            refuse("library send refused: the library screen is not active")
+            return
+        if self._import_running or self._panel_assignment_running:
+            refuse("import already running; press Esc to stop it")
+            return
+        if getattr(self, "_library_wave_running", False):
+            refuse("another operation is running; wait for it to finish")
+            return
+        if not selected:
+            refuse("no records to send")
+            return
+        kinds = {
+            _normalise_library_import_kind(str(getattr(row, "kind", "") or ""))
+            for row in selected
+        }
+        if len(kinds) != 1:
+            refuse("send needs a single record kind")
+            return
+        kind = next(iter(kinds))
+        if kind not in _LIBRARY_IMPORT_FORMATS:
+            refuse("send needs a single record kind")
+            return
+        if self._armed_gate_for_write("import") is None:
+            refuse(
+                getattr(self, "_status_text", "")
+                or "import refused: write gate is not armed (press w first)"
+            )
+            return
+        # Clear before building records: construction freezes the original
+        # row identities (roots and their pulled-in dependencies), and the
+        # probe below freezes their linked-asset metadata, all here on the
+        # UI thread.  The write worker must never re-probe the SQLite store.
+        self._clear_library_wave_selection()
+        self._populate_library_source_rows(screen, selected)
+        roots, records = self._library_import_records(kind, selected)
+        if not roots:
+            refuse(f"sysex library: no usable {kind} records")
+            return
+        from tg500.importer import ImportSource
+
+        self._import_source = ImportSource(
+            path=f"sysex library · {kind}",
+            container="library",
+            records=tuple(records),
+            device=None,
+        )
+        self._import_sample_period_ns = None
+        self._import_sample_verify = "full"
+        self._import_source_bank = kind
+        self._import_source_bank_options = []
+        self._import_mode = "single"
+        self._import_source_slot = None
+        self._import_plan = None
+        self._import_target_bank = None
+        self._import_cancelled = False
+        self._single_mapping_result = None
+        self._import_from_library = True
+        self._import_origin = "library_screen"
+        self._library_import_rows = list(selected)
+        # Probe every record the source carries -- selected roots *and*
+        # the dependencies pulled in for them -- not only the selection.
+        # The approved plan later filters this frozen superset down to the
+        # steps the user actually approved, so unassigned roots' assets are
+        # never sent.
+        identity = getattr(self, "_library_wave_identity_by_key", None) or {}
+        keyed_rows: list[tuple[tuple[str, int], Any]] = []
+        for record in records:
+            try:
+                record_number = (
+                    int(record.mn) if record.mn is not None else int(record.index)
+                )
+            except (TypeError, ValueError):
+                continue
+            record_key = (str(getattr(record, "source_bank", "") or ""), record_number)
+            original = identity.get(record_key)
+            if original is not None:
+                keyed_rows.append((record_key, original))
+        self._probe_and_freeze_library_wave_assets(keyed_rows, screen=screen)
+        # Keep the legacy selected-aligned lists for existing consumers:
+        # entry ``i`` is the root built from ``selected[i]`` (its key is
+        # ``(kind, i)`` because roots carry ``mn=None`` and ``index=i``).
+        asset_by_key = getattr(self, "_library_wave_asset_by_key", None) or {}
+        legacy_ids: list[Any] = []
+        legacy_digests: list[str] = []
+        for ordinal, row in enumerate(selected):
+            frozen_id, frozen_digest = asset_by_key.get((kind, ordinal), (None, ""))
+            if frozen_id is None and isinstance(getattr(row, "id", None), int):
+                frozen_id = row.id
+            legacy_ids.append(frozen_id)
+            legacy_digests.append(str(frozen_digest or ""))
+        self._library_wave_ids = (
+            list(legacy_ids)
+            if all(
+                isinstance(value, int) and not isinstance(value, bool)
+                for value in legacy_ids
+            )
+            else None
+        )
+        self._library_wave_row_set_digests = legacy_digests
+        self._choose_import_target_bank()
+        if not getattr(self, "_import_target_options", None):
+            refuse(
+                getattr(self, "_status_text", "")
+                or f"import: no writable bank for {kind} records"
+            )
+
+    def _populate_library_source_rows(  # noqa: C901 - one provenance grouping walk
+        self, screen: Any, selected: list[Any]
+    ) -> None:
+        """Group library rows by kind for the dependency provenance walk.
+
+        Rows already staged (the ``I`` library flow, or a test's setup) are
+        kept, the screen's whole library is read next so a performance can
+        pull in a voice that is not itself selected, and the selection is
+        added last.  Duplicates (same object, or same library id) collapse.
+        """
+        grouped: dict[str, list[Any]] = {}
+
+        def add(row: Any) -> None:
+            kind = _normalise_library_import_kind(
+                str(getattr(row, "kind", "") or "")
+            )
+            if kind not in _LIBRARY_IMPORT_FORMATS:
+                return
+            row_id = getattr(row, "id", None)
+            for candidate in grouped.get(kind, ()):
+                if candidate is row:
+                    return
+                if isinstance(row_id, int) and getattr(candidate, "id", None) == row_id:
+                    return
+            grouped.setdefault(kind, []).append(row)
+
+        for staged in (getattr(self, "_library_source_rows", None) or {}).values():
+            for row in staged or ():
+                add(row)
+        library_obj = getattr(screen, "_library", None) or getattr(
+            screen, "library", None
+        )
+        if library_obj is not None:
+            self._library_source_library = library_obj
+            try:
+                try:
+                    all_rows = library_obj.list_records(inactive=True)
+                except TypeError:
+                    all_rows = library_obj.list_records()
+            except Exception:
+                all_rows = []
+            for row in all_rows or ():
+                add(row)
+        for row in selected:
+            add(row)
+        self._library_source_rows = grouped
+        self._library_source_kinds = [
+            kind for kind in _LIBRARY_IMPORT_ORDER if kind in grouped
+        ]
+
+    def _probe_library_wave_sets(  # noqa: C901, PLR0912, PLR0915 - one store probe walk
+        self, rows: list[Any], *, screen: Any = None
+    ) -> tuple[list[int] | None, list[Any], list[str] | None]:
+        """Resolve record ids and linked wave sets for ``rows``.
+
+        Runs the SQLite reads on the calling (UI) thread, as
+        :meth:`start_library_wave_send` does, and returns ids, sets and the
+        per-row set digests.  Every failure degrades to "no sets" so a
+        missing sidecar never blocks the reviewed record flow.
+        """
+        from tg500ed import librarywavesend
+
+        rows = list(rows or ())
+        if not rows:
+            return None, [], None
+        library_obj = None
+        if screen is not None:
+            library_obj = getattr(screen, "_library", None) or getattr(
+                screen, "library", None
+            )
+        if library_obj is None:
+            library_obj = getattr(self, "_library_source_library", None)
+        ids: list[int] | None = None
+        try:
+            try:
+                ids = librarywavesend.resolve_record_ids(
+                    self, rows, library=library_obj
+                )
+            except TypeError:
+                ids = librarywavesend.resolve_record_ids(self, rows)
+        except Exception:
+            candidate_ids = [getattr(row, "id", None) for row in rows]
+            if all(
+                isinstance(value, int) and not isinstance(value, bool)
+                for value in candidate_ids
+            ):
+                ids = list(candidate_ids)
+        if ids is None:
+            return None, [], None
+        candidates: list[tuple[Any, bool]] = []
+        try:
+            opened = librarywavesend.asset_store_for(self)
+        except Exception:
+            opened = None
+        if opened is not None:
+            candidates.append((opened, True))
+        extras: list[Any] = []
+        if screen is not None:
+            extras.append(getattr(screen, "_asset_store", None))
+        staged_store = getattr(self, "_asset_store", None)
+        if staged_store is not _UNSET:
+            extras.append(staged_store)
+        for extra in extras:
+            if extra is None or not hasattr(extra, "sets_for_records"):
+                continue
+            if all(extra is not store for store, _owned in candidates):
+                candidates.append((extra, False))
+        for store, owned in candidates:
+            sets: list[Any] = []
+            digests: list[str] | None = None
+            try:
+                sets = list(store.sets_for_records(ids) or ())
+                if sets:
+                    resolver = getattr(store, "set_for_record", None)
+                    if callable(resolver):
+                        digests = []
+                        for record_id in ids:
+                            wave_set = resolver(record_id)
+                            digests.append(
+                                str(getattr(wave_set, "set_digest", "") or "")
+                                if wave_set
+                                else ""
+                            )
+            except Exception:
+                sets = []
+                digests = None
+            finally:
+                if owned:
+                    try:
+                        store.close()
+                    except Exception:
+                        pass
+            if sets:
+                return list(ids), sets, digests
+        return list(ids), [], None
+
+    def _probe_and_freeze_library_wave_assets(  # noqa: C901, PLR0912 - one merge walk
+        self,
+        keyed_rows: list[tuple[tuple[str, int], Any]],
+        *,
+        screen: Any = None,
+    ) -> tuple[list[int] | None, list[Any], list[str] | None]:
+        """Probe ``(step key, original row)`` pairs and freeze the results.
+
+        Runs the UI-thread probe (:meth:`_probe_library_wave_sets`) over the
+        rows and merges each row's record id / linked-set digest into
+        ``_library_wave_asset_by_key`` under its step key, plus the probed
+        sets into ``_library_wave_sets``.  Merging never downgrades an
+        already-frozen id or digest, so re-probing a subset plan cannot
+        erase metadata captured at source construction.
+        """
+        keys: list[tuple[str, int]] = []
+        rows: list[Any] = []
+        for key, row in keyed_rows or ():
+            if row is None:
+                continue
+            keys.append(key)
+            rows.append(row)
+        if not rows:
+            return None, [], None
+        ids, sets, digests = self._probe_library_wave_sets(rows, screen=screen)
+        asset_by_key = getattr(self, "_library_wave_asset_by_key", None)
+        if asset_by_key is None:
+            asset_by_key = {}
+            self._library_wave_asset_by_key = asset_by_key
+        for position, (key, row) in enumerate(zip(keys, rows, strict=True)):
+            probed_id: Any = None
+            if ids is not None and position < len(ids):
+                candidate = ids[position]
+                if isinstance(candidate, int) and not isinstance(candidate, bool):
+                    probed_id = candidate
+            if (
+                probed_id is None
+                and isinstance(getattr(row, "id", None), int)
+                and not isinstance(getattr(row, "id", None), bool)
+            ):
+                probed_id = row.id
+            probed_digest = ""
+            if digests is not None and position < len(digests):
+                probed_digest = str(digests[position] or "")
+            existing = asset_by_key.get(key)
+            if existing is None:
+                asset_by_key[key] = (probed_id, probed_digest)
+            else:
+                asset_by_key[key] = (
+                    probed_id if probed_id is not None else existing[0],
+                    probed_digest or existing[1],
+                )
+        merged = list(getattr(self, "_library_wave_sets", None) or ())
+        seen_objects = {id(wave_set) for wave_set in merged}
+        seen_digests = {
+            str(getattr(wave_set, "set_digest", "") or "")
+            for wave_set in merged
+            if str(getattr(wave_set, "set_digest", "") or "")
+        }
+        for wave_set in list(sets or ()):
+            digest = str(getattr(wave_set, "set_digest", "") or "")
+            if id(wave_set) in seen_objects or (digest and digest in seen_digests):
+                continue
+            merged.append(wave_set)
+            seen_objects.add(id(wave_set))
+            if digest:
+                seen_digests.add(digest)
+        self._library_wave_sets = merged
+        return ids, list(sets or ()), digests
+
+    def _library_wave_identity_for_step(  # noqa: C901 - one identity fallback chain
+        self, step: Any, *, provenance: Any = None
+    ) -> Any | None:
+        """The original library row a plan step was built from, or ``None``.
+
+        Resolution is by the planner's exact step key
+        ``(source_bank, source_number)`` only: first the identities frozen
+        at source construction, then (for roots, whose key is
+        ``(kind, index)``) the selected-rows list at that index, then the
+        provenance index for dependencies (exact bank/slot/kind, newest
+        row wins).  Names are never guessed.
+        """
+        try:
+            source_number = int(step.source_number)
+        except (TypeError, ValueError, AttributeError):
+            return None
+        source_bank = str(getattr(step, "source_bank", "") or "")
+        kind = str(getattr(step, "kind", "") or "")
+        key = (source_bank, source_number)
+        frozen = getattr(self, "_library_wave_identity_by_key", None) or {}
+        row = frozen.get(key)
+        if row is not None:
+            return row
+        selected = list(getattr(self, "_library_import_rows", None) or ())
+        if getattr(step, "root", False) and 0 <= source_number < len(selected):
+            candidate = selected[source_number]
+            candidate_kind = _normalise_library_import_kind(
+                str(getattr(candidate, "kind", "") or "")
+            )
+            if candidate_kind in (source_bank, kind) or str(
+                getattr(candidate, "kind", "") or ""
+            ) == source_bank:
+                return candidate
+        if provenance is None:
+            try:
+                provenance = self._library_provenance_index()
+            except Exception:
+                provenance = {}
+        candidates = provenance.get((source_bank, source_number, kind)) or []
+        if candidates:
+            def newest(candidate: Any) -> int:
+                value = getattr(candidate, "id", 0)
+                return (
+                    int(value)
+                    if isinstance(value, int) and not isinstance(value, bool)
+                    else 0
+                )
+
+            return max(candidates, key=newest)
+        for record, _slot in getattr(self, "_single_mapping_result", None) or ():
+            record_number = getattr(record, "mn", None)
+            if record_number is None:
+                record_number = getattr(record, "index", None)
+            try:
+                record_number = int(record_number)
+            except (TypeError, ValueError):
+                continue
+            if (str(getattr(record, "source_bank", "") or ""), record_number) == (
+                key
+            ) and 0 <= record_number < len(selected):
+                return selected[record_number]
+        return None
+
+    def _library_wave_asset_for_step(
+        self, step: Any, row: Any
+    ) -> tuple[Any, str]:
+        """Frozen ``(library id, set digest)`` for one plan step.
+
+        The per-key frozen probe wins; a root may still fall back to the
+        legacy selected-aligned id/digest lists, and any row to its own
+        integer ``id``.  An empty digest means "no linked set resolved".
+        """
+        try:
+            source_number = int(step.source_number)
+        except (TypeError, ValueError, AttributeError):
+            source_number = -1
+        source_bank = str(getattr(step, "source_bank", "") or "")
+        key = (source_bank, source_number)
+        record_id: Any = None
+        digest = ""
+        frozen = (getattr(self, "_library_wave_asset_by_key", None) or {}).get(key)
+        if frozen is not None:
+            record_id, digest = frozen[0], str(frozen[1] or "")
+        if getattr(step, "root", False) and source_number >= 0:
+            captured_ids = getattr(self, "_library_wave_ids", None) or []
+            captured_digests = (
+                getattr(self, "_library_wave_row_set_digests", None) or []
+            )
+            if source_number < len(captured_ids):
+                candidate = captured_ids[source_number]
+                if (
+                    isinstance(candidate, int)
+                    and not isinstance(candidate, bool)
+                    and (record_id is None or candidate == record_id)
+                ):
+                    record_id = candidate
+            if not digest and source_number < len(captured_digests):
+                digest = str(captured_digests[source_number] or "")
+        if (
+            record_id is None
+            and isinstance(getattr(row, "id", None), int)
+            and not isinstance(getattr(row, "id", None), bool)
+        ):
+            record_id = row.id
+        return record_id, digest
+
+    def _freeze_library_wave_plan_assets(self, plan: Any) -> None:
+        """Freeze identities/assets for exactly the steps of ``plan``.
+
+        Runs on the UI thread from :meth:`_planning_ready`: the plan is the
+        approved subset, so probing only its steps means assets of
+        unassigned roots are never captured for the send.  Dependencies
+        are included because every plan step is probed, not only roots.
+        """
+        source = getattr(self, "_import_source", None)
+        is_library = bool(getattr(self, "_import_from_library", False)) or (
+            str(getattr(source, "container", "") or "") == "library"
+        )
+        if not is_library:
+            return
+        steps = list(getattr(plan, "steps", ()) or ())
+        if not steps:
+            return
+        try:
+            provenance = self._library_provenance_index()
+        except Exception:
+            provenance = {}
+        keyed_rows: list[tuple[tuple[str, int], Any]] = []
+        for step in steps:
+            try:
+                key = (
+                    str(getattr(step, "source_bank", "") or ""),
+                    int(step.source_number),
+                )
+            except (TypeError, ValueError, AttributeError):
+                continue
+            row = self._library_wave_identity_for_step(step, provenance=provenance)
+            if row is None:
+                continue
+            frozen = getattr(self, "_library_wave_identity_by_key", None)
+            if frozen is None:
+                frozen = {}
+                self._library_wave_identity_by_key = frozen
+            frozen[key] = row
+            keyed_rows.append((key, row))
+        if keyed_rows:
+            self._probe_and_freeze_library_wave_assets(keyed_rows)
+
+    def _library_import_records(  # noqa: C901, PLR0912, PLR0915 - one provenance walk
         self, kind: str, rows: list[Any]
     ) -> tuple[list[Any], list[Any]]:
         """Build the roots and their library dependency rows for one kind."""
@@ -4519,6 +5144,11 @@ class Tg500edApp(App):
         width = dumps.FORMATS[fmt][1]
         roots: list[Any] = []
         root_rows: list[Any] = []
+        # Frozen original-row identities by planner step key.  A root's
+        # key is ``(kind, ordinal)`` (``source_bank=kind``, ``mn=None`` so
+        # the planner's number is the ordinal index); a dependency's key
+        # is the reference's bank/number, retained below.
+        identity_by_key: dict[tuple[str, int], Any] = {}
         for ordinal, row in enumerate(rows):
             raw = bytes(getattr(row, "record", b"") or b"")
             if width is not None and len(raw) != width:
@@ -4542,6 +5172,7 @@ class Tg500edApp(App):
                 )
             )
             root_rows.append(row)
+            identity_by_key[(kind, ordinal)] = row
         records = list(roots)
         provenance = self._library_provenance_index()
         seen = {
@@ -4597,8 +5228,14 @@ class Tg500edApp(App):
                 )
                 records.append(dependency)
                 seen.add(key)
+                identity_by_key[key] = chosen
                 if dependency.kind in (dumps.PERFORMANCE, dumps.MULTI):
                     queue.append((dependency, chosen))
+        # Freeze the identities for this source (and drop any asset
+        # metadata frozen for a previous source).  Callers probe assets
+        # for these rows afterwards, on the UI thread.
+        self._library_wave_identity_by_key = dict(identity_by_key)
+        self._library_wave_asset_by_key = {}
         return roots, records
 
     def _library_provenance_index(self) -> dict[tuple[str, int, str], list[Any]]:
@@ -4710,6 +5347,8 @@ class Tg500edApp(App):
         self._import_target_bank = None
         self._single_mapping_result = None
         self._import_from_library = False
+        self._import_origin = "file"
+        self._clear_library_wave_selection()
         records = list(getattr(source, "records", ()) or ())
         if not records:
             self._set_status(f"import: {path} holds no records")
@@ -4799,12 +5438,19 @@ class Tg500edApp(App):
 
     def _import_mode_chosen(self, index: int | None) -> None:
         if index is None:
-            # Back one step: the source-bank chooser was shown only for a
-            # multi-bank container; otherwise the file picker is behind us.
-            if self._import_source_bank_options:
+            # Back one step by origin: a library-screen send stays on the
+            # library, a sysex-library import returns to the source choice
+            # (never re-running the auto-selecting library source), and a
+            # file import goes to its source-bank chooser or file picker.
+            origin = getattr(self, "_import_origin", None)
+            if origin == "library_screen":
+                return
+            if origin == "sysex_library" or (
+                origin is None and self._import_from_library
+            ):
+                self._choose_import_source()
+            elif self._import_source_bank_options:
                 self._choose_import_source_bank()
-            elif self._import_from_library:
-                self._open_sysex_import_source()
             else:
                 self._open_import_picker()
             return
@@ -5129,15 +5775,69 @@ class Tg500edApp(App):
             )
             if is_library:
                 unresolved_library: list[tuple[str, int, int]] = []
+                seen_unresolved: set[tuple[str, int, int]] = set()
+
+                def _note_unresolved(bank: str, number: int, wave: int) -> None:
+                    key = (bank, number, wave)
+                    if key not in seen_unresolved:
+                        seen_unresolved.add(key)
+                        unresolved_library.append(key)
+
+                def _record_number(record: Any) -> int:
+                    # Library roots carry mn=None; their ordinal index is
+                    # the source number the planner used.  An explicit mn
+                    # (including 0) is retained.
+                    mn = getattr(record, "mn", None)
+                    if mn is not None:
+                        return int(mn)
+                    index = getattr(record, "index", 0)
+                    return int(index) if index is not None else 0
+
+                # Scan the records the resolved plan will write first, so
+                # dependencies pulled in for a performance/multi root are
+                # not missed merely because _import_records filters to the
+                # root bank.  Fall back to that filtered list when the plan
+                # carries no resolvable steps (direct callers/tests).
+                scan_records: list[Any] = []
+                seen_records: set[int] = set()
+                source_obj = self._import_source
+                if source_obj is not None:
+                    try:
+                        planned = self._resolve_planned_records(plan, source_obj)
+                    except (AttributeError, TypeError, ValueError):
+                        planned = []
+                    for planned_record in planned:
+                        if id(planned_record) not in seen_records:
+                            seen_records.add(id(planned_record))
+                            scan_records.append(planned_record)
                 for record in self._import_records():
+                    if id(record) not in seen_records:
+                        seen_records.add(id(record))
+                        scan_records.append(record)
+                for record in scan_records:
                     if sampleplan.record_needs_samples(record):
                         try:
                             vw = sampleplan.parse_voice_wave(bytes(record.raw))
                         except sampleplan.SamplePlanError:
                             continue
                         bank = str(getattr(record, "source_bank", "") or "")
-                        number = int(getattr(record, "mn", record.index))
-                        unresolved_library.append((bank, number, vw.number))
+                        _note_unresolved(bank, _record_number(record), vw.number)
+                # Safety net: a plan step whose record is absent from the
+                # source still names a user wave that must be refused.
+                for step in getattr(plan, "steps", ()) or ():
+                    if getattr(step, "kind", None) != dumps.VOICE:
+                        continue
+                    step_number = getattr(step, "source_number", None)
+                    if step_number is None:
+                        continue
+                    try:
+                        step_wave = sampleplan.parse_voice_wave(bytes(step.data))
+                    except (sampleplan.SamplePlanError, TypeError, ValueError):
+                        continue
+                    if step_wave.bank != sampleplan.VOICE_WAVE_USER_BANK:
+                        continue
+                    step_bank = str(getattr(step, "source_bank", "") or "")
+                    _note_unresolved(step_bank, int(step_number), step_wave.number)
                 if unresolved_library:
                     self._pending_unresolved_waves = tuple(unresolved_library)
                     described = ", ".join(
@@ -5381,18 +6081,36 @@ class Tg500edApp(App):
 
     def _import_target_bank_chosen(self, index: int | None) -> None:
         if index is None:
-            self._choose_import_mode()
+            # Back by origin: stay on the library screen for a direct
+            # library send, return to the import-source choice for a
+            # sysex-library import (re-running its source would reopen
+            # Target bank for a single kind), and to the mode chooser
+            # for a file import.
+            origin = getattr(self, "_import_origin", None)
+            if origin == "library_screen":
+                return
+            if origin == "sysex_library" or (
+                origin is None and self._import_from_library
+            ):
+                self._choose_import_source()
+            else:
+                self._choose_import_mode()
             return
         try:
             target = self._import_target_options[index]
         except (IndexError, TypeError):
             return
         self._import_target_bank = target.key
-        if self._import_mode == "single":
-            self._open_import_single(target)
-            return
-        # Whole bank / append: the existing planner and confirmation path.
-        self._start_g01_plan(target.key, target.first)
+        # Every mode opens the two-pane mapping.  Whole/append carry a
+        # proposal mode instead of assignments: the proposal is computed
+        # in ``_import_single_read_done`` once the destination snapshot
+        # exists (append needs its free slots), and accepting the map
+        # then plans through ``plan_single`` like a selective import.
+        if self._import_mode in ("whole", "append"):
+            self._import_proposal_mode = self._import_mode
+        else:
+            self._import_proposal_mode = None
+        self._open_import_single(target)
 
     def _open_import_single(
         self, target: Any, assignments: dict[int, int] | None = None
@@ -5401,17 +6119,280 @@ class Tg500edApp(App):
         if not records:
             self._set_status("import: no source records to map")
             return
+        if self._import_running:
+            self._set_status("import already running; press Esc to stop it")
+            return
+        # Explicit assignments (reopening a map) win over any proposal;
+        # a direct caller that named whole/append but set no proposal
+        # mode gets the pre-fill from its mode.  The chooser sets the
+        # attribute itself, so this only covers direct ``_open`` calls.
+        if assignments is not None:
+            self._import_proposal_mode = None
+        elif getattr(self, "_import_proposal_mode", None) not in (
+            "whole",
+            "append",
+        ) and getattr(self, "_import_mode", None) in ("whole", "append"):
+            self._import_proposal_mode = self._import_mode
+        # Read only the target bank before the mapping screen opens.
+        # Any dependency banks the confirmed selections need are read
+        # afterwards, in ``_build_single_plan``; unread banks stay
+        # refused by the planner rather than treated as empty.  The
+        # bank list, the demo shim and the cancel event are all
+        # resolved here on the main thread; only the read itself is a
+        # worker.  A failed or cancelled read never pushes the mapping
+        # screen over a partial snapshot.
+        bank_keys = [str(target.key)]
+        device = self.device
+        if isinstance(device, DemoDevice):
+            device = _DemoSnapshotDevice(self.profile_obj, self.banks, bank_keys)
+        cancel_event = threading.Event()
+        self._import_read_cancel = cancel_event
+        self._import_destination = None
+        self._import_destination_bank = None
+        self._import_cancelled = False
+        self._import_running = True
+
+        def cancelled() -> bool:
+            return cancel_event.is_set() or bool(self._import_cancelled)
+
+        def progress(_bank_key: str, done: int, total: int) -> None:
+            try:
+                self.call_from_thread(
+                    self._import_single_read_progress, _bank_key, done, total
+                )
+            except Exception:
+                pass
+
+        bank_label = str(
+            getattr(target, "label", "") or self._bank_label_for_key(str(target.key))
+        )
+        self._push_planning(f"Reading {bank_label} ...")
+        self._set_status("import: reading the destination ...")
+        self._import_single_read_worker(
+            target, records, assignments, bank_keys, device, progress, cancelled
+        )
+
+    @work(thread=True)
+    def _import_single_read_worker(  # noqa: PLR0913, PLR0917
+        self,
+        target: Any,
+        records: list[Any],
+        assignments: dict[int, int] | None,
+        bank_keys: list[str],
+        device: Any,
+        progress: Any,
+        cancel: Any,
+    ) -> None:
+        try:
+            destination = importplan.snapshot(
+                device,
+                self.profile_obj,
+                banks=bank_keys,
+                progress=progress,
+                cancel=cancel,
+            )
+        except Exception as exc:
+            self.call_from_thread(
+                self._import_single_read_failed,
+                str(exc) or exc.__class__.__name__,
+            )
+            return
+        if cancel():
+            self.call_from_thread(
+                self._import_single_read_failed, "snapshot cancelled"
+            )
+            return
+        self.call_from_thread(
+            self._import_single_read_done, destination, target, records, assignments
+        )
+
+    def _import_single_read_progress(
+        self, bank_key: str, done: int, total: int
+    ) -> None:
+        screen = getattr(self, "_import_planning", None)
+        if screen is None:
+            return
+        try:
+            label = self._bank_label_for_key(str(bank_key))
+            screen.set_message(f"Reading {label} · {done}/{total}")
+        except Exception:
+            pass
+
+    def _dependency_read_progress(
+        self, bank_key: str, done: int, total: int
+    ) -> None:
+        screen = getattr(self, "_import_planning", None)
+        if screen is None:
+            return
+        try:
+            label = self._bank_label_for_key(str(bank_key))
+            screen.set_message(
+                f"Reading {label} for dependencies ... {done}/{total}"
+            )
+        except Exception:
+            pass
+
+    def _update_planning_message(self, text: str) -> None:
+        """Update the planning popup from any thread, best effort."""
+        screen = getattr(self, "_import_planning", None)
+        if screen is None:
+            return
+
+        def apply() -> None:
+            try:
+                screen.set_message(text)
+            except Exception:
+                pass
+
+        try:
+            self.call_from_thread(apply)
+            return
+        except Exception:
+            pass
+        apply()
+
+    def _import_single_read_failed(self, reason: str) -> None:
+        self._import_running = False
+        self._import_cancelled = False
+        self._import_read_cancel = None
+        self._import_proposal_mode = None
+        self._import_destination = None
+        self._import_destination_bank = None
+        self._dismiss_planning()
+        self._set_status(f"import refused: {reason}", refused=True)
+        self._choose_import_target_bank()
+
+    def _import_proposal_assignments(
+        self, mode: str, target: Any, destination: Any, records: list[Any]
+    ) -> tuple[dict[int, int] | None, str | None]:
+        """Pre-fill assignments and status text for a whole/append import.
+
+        The proposal runs over the chosen source bank's records without
+        the name filter ``_import_records`` applies -- the same scan
+        ``plan_bank``/``plan_append`` make -- so its ``skipped_empty``
+        and ``unplaced`` counts match the old straight-to-plan outcome.
+        Each proposed pair is then translated by record identity to
+        that record's index in ``records`` (the exact list handed to
+        the mapping screen, in ``_import_records`` order), which is
+        the index space ``initial_assignments`` uses.  A proposal that
+        cannot be computed leaves the map unfilled rather than
+        blocking the mapping screen.
+        """
+        source = getattr(self, "_import_source", None)
+        source_records = (
+            list(getattr(source, "records", ()) or ())
+            if source is not None
+            else list(records)
+        )
+        bank_key = getattr(self, "_import_source_bank", "") or ""
+        if bank_key:
+            source_records = [
+                record
+                for record in source_records
+                if getattr(record, "source_bank", None) == bank_key
+            ]
+        if not source_records:
+            source_records = list(records)
+        try:
+            if mode == "whole":
+                proposal = importplan.propose_whole(source_records, target)
+            else:
+                proposal = importplan.propose_append(
+                    source_records, target, destination
+                )
+        except Exception:
+            return None, None
+        screen_index = {id(record): index for index, record in enumerate(records)}
+        assignments: dict[int, int] = {}
+        for position, slot in proposal.pairs:
+            if not 0 <= position < len(source_records):
+                continue
+            index = screen_index.get(id(source_records[position]))
+            if index is not None:
+                assignments[index] = int(slot)
+        status = (
+            f"proposed {len(proposal.pairs)} of {proposal.total}; "
+            f"{proposal.unplaced} did not fit; "
+            f"{proposal.skipped_empty} empty skipped"
+        )
+        return assignments, status
+
+    def _import_single_read_done(  # noqa: C901 - name and payload panes
+        self,
+        destination: Any,
+        target: Any,
+        records: list[Any],
+        assignments: dict[int, int] | None,
+    ) -> None:
+        cancel = getattr(self, "_import_read_cancel", None)
+        if self._import_cancelled or (cancel is not None and cancel.is_set()):
+            self._import_single_read_failed("snapshot cancelled")
+            return
+        self._import_running = False
+        self._import_cancelled = False
+        self._import_read_cancel = None
+        self._import_destination = destination
+        self._import_destination_bank = str(target.key)
+        self._dismiss_planning()
+        # Consume a whole/append proposal mode set by the target
+        # chooser: the destination snapshot now exists, so the free
+        # slots append needs are known.  Explicit assignments (a
+        # reopened map) always win and never get a proposal status.
+        proposal_mode = getattr(self, "_import_proposal_mode", None)
+        self._import_proposal_mode = None
+        proposal_status: str | None = None
+        if assignments is None and proposal_mode in ("whole", "append"):
+            assignments, proposal_status = self._import_proposal_assignments(
+                proposal_mode, target, destination, records
+            )
         from tg500ed.screens.import_single import ImportSingleScreen
 
-        tui_bank = next(
-            (bank for bank in self.banks if getattr(bank, "key", "") == target.key),
-            None,
-        )
-        slot_names = (
-            [getattr(slot, "name", "") for slot in getattr(tui_bank, "slots", ())]
-            if tui_bank is not None
-            else []
-        )
+        slot_names: list[str] = []
+        name_of = getattr(destination, "name", None)
+        for slot in range(int(target.first), int(target.first) + int(target.count)):
+            if callable(name_of):
+                try:
+                    slot_names.append(str(name_of(target.key, slot)))
+                    continue
+                except Exception:
+                    slot_names.append("")
+                    continue
+            payloads = getattr(destination, "records", None)
+            payload = (
+                payloads.get(target.key, {}).get(slot)
+                if isinstance(payloads, dict)
+                else None
+            )
+            slot_names.append(_snapshot_name(payload) if payload else "")
+        slot_payloads: list[bytes | None] | None = None
+        if destination is not None:
+            slot_payloads = [
+                self._snapshot_slot(destination, str(target.key), slot)[1]
+                for slot in range(
+                    int(target.first), int(target.first) + int(target.count)
+                )
+            ]
+        if isinstance(self.device, DemoDevice):
+            # Demo names are browser inventions longer than the eight-byte
+            # wire name field the snapshot carries, so the truncated
+            # snapshot names would mangle the demo display; keep the
+            # browser's demo names for the slots it has.
+            tui_bank = next(
+                (
+                    bank
+                    for bank in self.banks
+                    if getattr(bank, "key", "") == target.key
+                ),
+                None,
+            )
+            if tui_bank is not None:
+                for offset, view_slot in enumerate(
+                    getattr(tui_bank, "slots", ()) or ()
+                ):
+                    if offset < len(slot_names):
+                        slot_names[offset] = str(
+                            getattr(view_slot, "name", "") or ""
+                        )
         source = self._import_source
         label = str(getattr(source, "path", "")) if source is not None else ""
         if self._import_source_bank:
@@ -5422,7 +6403,9 @@ class Tg500edApp(App):
             bank_label=target.label,
             first=target.first,
             count=target.count,
+            bank_kind=str(getattr(target, "kind", "") or ""),
             slot_names=slot_names,
+            slot_payloads=slot_payloads,
             source_label=label,
             gate=self.gate,
             on_preview=self._preview_import_record,
@@ -5432,6 +6415,8 @@ class Tg500edApp(App):
             initial_assignments=assignments,
         )
         self.push_screen(screen, self._single_mapping_done)
+        if proposal_status is not None:
+            self._set_status(proposal_status)
 
     def _preview_import_record(self, record: Any, *, overwrite: bool = False) -> str:
         """Preview one source record; performances get a real pre-listen."""
@@ -5663,18 +6648,70 @@ class Tg500edApp(App):
             return
         self.call_from_thread(self._planning_ready, plan)
 
+    def _read_missing_destination_banks(
+        self, destination: Any, missing: list[str]
+    ) -> Any:
+        """Read *missing* dependency banks and merge them into *destination*.
+
+        Runs in the plan worker (or a direct caller's thread): the
+        planning popup is updated via ``call_from_thread``, the import
+        cancel flag/event is honoured between slots, and any failure
+        propagates to the caller's ``_g01_plan_failed`` path.
+        """
+        labels = ", ".join(self._bank_label_for_key(key) for key in missing)
+        self._update_planning_message(f"Reading {labels} for dependencies ...")
+        device = self.device
+        if isinstance(device, DemoDevice):
+            device = _DemoSnapshotDevice(
+                self.profile_obj,
+                self.banks,
+                list(missing),
+            )
+        cancel_event = threading.Event()
+        previous_cancel = getattr(self, "_import_read_cancel", None)
+        self._import_read_cancel = cancel_event
+
+        def cancelled() -> bool:
+            return bool(
+                cancel_event.is_set()
+                or getattr(self, "_import_cancelled", False)
+                or (
+                    previous_cancel is not None
+                    and getattr(previous_cancel, "is_set", None) is not None
+                    and previous_cancel.is_set()
+                )
+            )
+
+        def progress(bank_key: str, done: int, total: int) -> None:
+            try:
+                self.call_from_thread(
+                    self._dependency_read_progress, bank_key, done, total
+                )
+            except Exception:
+                try:
+                    self._dependency_read_progress(bank_key, done, total)
+                except Exception:
+                    pass
+
+        try:
+            extra = importplan.snapshot(
+                device,
+                self.profile_obj,
+                banks=list(missing),
+                progress=progress,
+                cancel=cancelled,
+            )
+        finally:
+            if getattr(self, "_import_read_cancel", None) is cancel_event:
+                self._import_read_cancel = previous_cancel
+        merge = getattr(destination, "merge", None)
+        return merge(extra) if callable(merge) else extra
+
     def _build_single_plan(self, result: list[tuple[Any, int]]) -> Any:
         source = self._import_source
         target_key = self._import_target_bank
         if source is None or target_key is None:
             raise ValueError("no source or target bank")
-        destination = importplan.snapshot(self.device, self.profile_obj)
-        self._plan_destination = destination
-        planner = importplan.Planner(
-            source,
-            destination,
-            target_profile=self.profile_obj,
-        )
         selections: list[tuple[str, int]] = []
         slots: list[int] = []
         for record, slot in result:
@@ -5685,6 +6722,34 @@ class Tg500edApp(App):
                 number = 0
             selections.append((getattr(record, "source_bank", None) or "", int(number)))
             slots.append(int(slot))
+        # Consume the snapshot taken before the mapping screen opened
+        # (the target bank only).  Banks the confirmed selections need
+        # beyond what that snapshot already read -- the target and any
+        # in-source dependency banks -- are read now, after the mapping,
+        # and merged in.  With no stash at all, every needed bank is
+        # read (the direct-call path the older tests use).
+        stash = getattr(self, "_import_destination", None)
+        if stash is not None:
+            destination = stash
+        else:
+            destination = importplan.Destination.from_profile(self.profile_obj, {})
+        needed = importplan.required_banks(
+            source, selections, str(target_key), self.profile_obj
+        )
+        read_records = getattr(destination, "records", None)
+        if not isinstance(read_records, dict):
+            read_records = {}
+        missing = [bank_key for bank_key in needed if bank_key not in read_records]
+        if missing:
+            destination = self._read_missing_destination_banks(destination, missing)
+        self._plan_destination = destination
+        self._import_destination = destination
+        self._import_destination_bank = str(target_key)
+        planner = importplan.Planner(
+            source,
+            destination,
+            target_profile=self.profile_obj,
+        )
         return planner.plan_single(selections, target_key, slots=slots)
 
     def _default_import_target(self) -> tuple[str, int]:
@@ -5998,10 +7063,21 @@ class Tg500edApp(App):
 
     def _planning_ready(self, plan: Any) -> None:
         self._dismiss_planning()
+        # A reviewed library plan: freeze the approved steps' original
+        # rows and linked assets here, on the UI thread, before any
+        # worker sees the plan.  Only this plan's steps are probed, so a
+        # subset import never captures assets for unassigned roots.
+        try:
+            self._freeze_library_wave_plan_assets(plan)
+        except Exception:
+            pass
         # The plan read the destination banks; make the browser use the same
         # names so its "Init Vce" and the plan's "holds ..." cannot disagree.
         self._apply_snapshot_names(getattr(self, "_plan_destination", None))
-        self._plan_destination = None
+        # Keep ``_plan_destination``: it is the snapshot this plan was
+        # built from, and the review, fence and write phases read the
+        # destination through it (falling back to the pre-mapping
+        # ``_import_destination`` snapshot for the single flow).
         missing = [
             warning
             for warning in getattr(plan, "warnings", ())
@@ -6078,6 +7154,192 @@ class Tg500edApp(App):
         self._dismiss_planning()
         self._set_status(f"import refused: {message}", refused=True)
 
+    def _plan_destination_snapshot(self) -> Any:
+        """The destination snapshot the current plan was built from.
+
+        ``_plan_destination`` is set by both plan builders; the
+        pre-mapping ``_import_destination`` is the same snapshot in the
+        single flow and the fallback for direct callers that only
+        stashed that one.
+        """
+        destination = getattr(self, "_plan_destination", None)
+        if destination is not None:
+            return destination
+        return getattr(self, "_import_destination", None)
+
+    @staticmethod
+    def _snapshot_entry(entry: Any) -> tuple[str, bytes | None]:
+        """``(name, payload)`` for one mapping/records destination entry."""
+        if entry is None:
+            return "", None
+        if isinstance(entry, (tuple, list)) and len(entry) == 2:
+            name, payload = entry
+            try:
+                data = bytes(payload) if payload is not None else None
+            except (TypeError, ValueError):
+                data = None
+            return str(name or ""), data
+        if isinstance(entry, (bytes, bytearray, memoryview)):
+            data = bytes(entry)
+            return (_snapshot_name(data) if data else ""), data
+        data_obj = getattr(entry, "data", None)
+        if data_obj is None:
+            data_obj = getattr(entry, "raw", None)
+        try:
+            data = bytes(data_obj) if data_obj is not None else None
+        except (TypeError, ValueError):
+            data = None
+        name = str(getattr(entry, "name", "") or "")
+        if not name and data:
+            name = _snapshot_name(data)
+        return name, data
+
+    @staticmethod
+    def _snapshot_slot(  # noqa: C901 - Destination, mapping and records shapes
+        destination: Any, bank_key: str, slot: int
+    ) -> tuple[str, bytes | None]:
+        """``(name, payload)`` a snapshot holds at ``bank_key``/``slot``."""
+        if destination is None:
+            return "", None
+        if isinstance(destination, Mapping):
+            slots = destination.get(bank_key)
+            entry = slots.get(slot) if isinstance(slots, Mapping) else None
+            if entry is None and isinstance(slots, Mapping):
+                entry = slots.get(str(slot))
+            return Tg500edApp._snapshot_entry(entry)
+        payload: bytes | None = None
+        payload_of = getattr(destination, "payload", None)
+        if callable(payload_of):
+            try:
+                raw_payload = payload_of(bank_key, slot)
+                payload = bytes(raw_payload) if raw_payload is not None else None
+            except Exception:
+                payload = None
+        name = ""
+        name_of = getattr(destination, "name", None)
+        if callable(name_of):
+            try:
+                name = str(name_of(bank_key, slot) or "")
+            except Exception:
+                name = ""
+        if payload is not None or name:
+            return name, payload
+        records = getattr(destination, "records", None)
+        if isinstance(records, Mapping):
+            slots = records.get(bank_key)
+            if isinstance(slots, Mapping):
+                entry = slots.get(slot)
+                if entry is not None:
+                    entry_name, entry_payload = Tg500edApp._snapshot_entry(entry)
+                    return entry_name or name, entry_payload
+        return name, payload
+
+    def _bank_label_for_key(self, bank_key: str) -> str:
+        if not bank_key:
+            return "?"
+        try:
+            return str(banks.bank(self.profile_obj, bank_key).label)
+        except Exception:
+            return str(bank_key)
+
+    @staticmethod
+    def _plan_bank_keys(plan: Any) -> list[str]:
+        keys: list[str] = []
+        for step in getattr(plan, "steps", ()) or ():
+            bank = str(getattr(getattr(step, "target", None), "bank", "") or "")
+            if bank and bank not in keys:
+                keys.append(bank)
+        return keys
+
+    def _import_plan_title(self, plan: Any) -> str:
+        bank_keys = self._plan_bank_keys(plan)
+        if not bank_keys:
+            return "Import plan"
+        target_key = str(getattr(self, "_import_target_bank", "") or "")
+        if len(bank_keys) == 1:
+            label = self._bank_label_for_key(bank_keys[0])
+        elif target_key in bank_keys:
+            label = self._bank_label_for_key(target_key)
+        else:
+            label = ", ".join(self._bank_label_for_key(key) for key in bank_keys)
+        return f"Import plan — {label}" if label else "Import plan"
+
+    def _sample_plan_is_pending(self) -> bool:  # noqa: PLR0911 - pending shapes
+        sample_plan = getattr(self, "_pending_sample_plan", None)
+        prepared = bool(getattr(self, "_pending_sample_prepared", False))
+        if sample_plan is not None:
+            samples = getattr(sample_plan, "samples", None)
+            keymaps = getattr(sample_plan, "keymaps", None)
+            if samples is None and keymaps is None:
+                return True
+            if samples or keymaps:
+                return True
+            # An empty prepared plan has no sample work; an unprepared
+            # plan object stashed by a caller still counts as pending.
+            return not prepared
+        if prepared:
+            return False
+        # The unprepared fallback ``_confirm_import_plan`` uses.
+        try:
+            fallback, _image, _warnings = self._sample_plan_for_import()
+        except Exception:
+            return False
+        if fallback is None:
+            return False
+        samples = getattr(fallback, "samples", None)
+        keymaps = getattr(fallback, "keymaps", None)
+        if samples is None and keymaps is None:
+            return True
+        return bool(samples or keymaps)
+
+    def _build_import_fence(self, plan: Any) -> Any:
+        """The named arm-then-fire fence for one resolved plan."""
+        from tg500ed.screens.import_fence import ImportFenceScreen
+
+        destination = self._plan_destination_snapshot()
+        steps = list(getattr(plan, "steps", ()) or ())
+        lines: list[str] = []
+        named: list[bool] = []
+        for step in steps:
+            target = getattr(step, "target", None)
+            bank_key = str(getattr(target, "bank", "") or "")
+            try:
+                slot = int(getattr(target, "slot", 0) or 0)
+            except (TypeError, ValueError):
+                slot = 0
+            bank_label = self._bank_label_for_key(bank_key)
+            old_name, _payload = self._snapshot_slot(destination, bank_key, slot)
+            old = str(old_name or "").strip() or "unknown"
+            new = str(
+                getattr(step, "source_name", "") or getattr(step, "kind", "") or ""
+            )
+            lines.append(f'{bank_label} {slot:02d}: "{old}" -> "{new}"')
+            # Named-ness follows the raw snapshot name, so an empty slot
+            # shown as ``unknown`` is not counted as a named program.
+            named.append(importreview.holds_named_program(str(old_name or "")))
+        named_count = sum(1 for flag in named if flag)
+        summary = (
+            f"{len(steps)} record(s) will change. "
+            f"{named_count} destination(s) hold a named program "
+            "that will be replaced."
+        )
+        if self._sample_plan_is_pending():
+            summary += " Samples and keymaps will be sent before these records."
+        bank_keys = self._plan_bank_keys(plan)
+        title = (
+            f"Write to {self._bank_label_for_key(bank_keys[0])}"
+            if len(bank_keys) == 1
+            else "Write to the unit"
+        )
+        return ImportFenceScreen(lines, title=title, summary=summary, named=named)
+
+    def _import_fence_done(self, answer: bool | None, plan: Any) -> None:
+        if answer:
+            self._start_import_plan(True, plan)
+            return
+        # Cancelled at the fence: back to the review of the same plan.
+        self._confirm_import_plan(plan)
+
     def _confirm_import_plan(self, plan: Any) -> None:
         self._dismiss_planning()
         self._import_running = False
@@ -6096,6 +7358,8 @@ class Tg500edApp(App):
             ImportPlanScreen(
                 plan,
                 gate=self.gate,
+                title=self._import_plan_title(plan),
+                destination=self._plan_destination_snapshot(),
                 protect_check=self._bulk_protect_on,
                 on_protect_off=self._bulk_protect_off,
                 sample_plan=sample_plan,
@@ -6108,7 +7372,11 @@ class Tg500edApp(App):
 
     def _import_plan_selected(self, plan: Any) -> None:
         if plan is not None:
-            self._start_import_plan(True, plan)
+            fence = self._build_import_fence(plan)
+            self.push_screen(
+                fence,
+                lambda answer: self._import_fence_done(answer, plan),
+            )
             return
         # Esc/q on the plan goes back one step, keeping the map or target
         # the user already chose.
@@ -6168,6 +7436,9 @@ class Tg500edApp(App):
     def _cancel_import(self) -> None:
         """Cooperative cancel: the worker stops after the record in flight."""
         self._import_cancelled = True
+        cancel = getattr(self, "_import_read_cancel", None)
+        if cancel is not None:
+            cancel.set()
 
     def _dismiss_import_progress(self, progress: Any) -> None:
         if self._import_progress is progress:
@@ -6183,8 +7454,13 @@ class Tg500edApp(App):
         ok = False
         try:
             ok = self._import_plan_write(plan, progress=progress)
-            if not ok and self._bulk_protect_on():
-                # Keep the plan reachable: BulkPr can be turned off in place.
+            if not ok and (
+                self._bulk_protect_on()
+                or getattr(self, "_import_freshness_refused", False)
+            ):
+                # Keep the plan reachable: BulkPr can be turned off in
+                # place, and a freshness refusal returns to the review
+                # to re-plan against the changed destination.
                 self.call_from_thread(self._confirm_import_plan, plan)
         finally:
             self._import_running = False
@@ -6210,6 +7486,13 @@ class Tg500edApp(App):
             self.call_from_thread(
                 progress.set_progress, done, total, slot, name, failures
             )
+        except RuntimeError:
+            # ``call_from_thread`` refuses the app's own thread; a direct
+            # synchronous write on that thread is already on the UI loop.
+            try:
+                progress.set_progress(done, total, slot, name, failures)
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -6218,6 +7501,11 @@ class Tg500edApp(App):
             return
         try:
             self.call_from_thread(progress.set_status, text)
+        except RuntimeError:
+            try:
+                progress.set_status(text)
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -6651,7 +7939,476 @@ class Tg500edApp(App):
             )
         return ok
 
-    def _import_plan_write(self, plan: Any, *, progress: Any = None) -> bool:  # noqa: C901, PLR0911
+    def _library_wave_plan_rows(
+        self, plan: Any
+    ) -> tuple[list[Any], list[Any], list[str], list[Any], list[Any]]:
+        """Rows, ids and digests for *every* step of a reviewed library plan.
+
+        Each step -- roots and pulled-in dependencies alike, in plan
+        order -- becomes one explicit row carrying its planned
+        ``target.bank``/``target.slot`` and its planned payload
+        (dependency pointers already rewritten by the planner; voice
+        wave references are remapped later, per row, by the wave
+        sender).  The original library row for a step is the one frozen
+        under its ``(source_bank, source_number)`` key; no SQLite is
+        touched here, so this is safe on the write worker.  Returns the
+        rows plus a row-aligned id/digest list (``None`` ids and empty
+        digests where unresolved) and the step keys whose identity or
+        required linked assets could not be resolved.
+        """
+        from types import SimpleNamespace
+
+        steps = list(getattr(plan, "steps", ()) or ())
+        try:
+            provenance = self._library_provenance_index()
+        except Exception:
+            provenance = {}
+        rows: list[Any] = []
+        ids: list[Any] = []
+        digests: list[str] = []
+        missing_identity: list[Any] = []
+        missing_assets: list[Any] = []
+        for step in steps:
+            try:
+                source_number = int(step.source_number)
+            except (TypeError, ValueError, AttributeError):
+                source_number = -1
+            source_bank = str(getattr(step, "source_bank", "") or "")
+            key = (source_bank, source_number)
+            base = self._library_wave_identity_for_step(step, provenance=provenance)
+            if base is None:
+                missing_identity.append(key)
+            record_id, digest = self._library_wave_asset_for_step(step, base)
+            ids.append(record_id)
+            digests.append(str(digest or ""))
+            target = getattr(step, "target", None)
+            try:
+                slot = int(target.slot)
+            except (TypeError, ValueError, AttributeError):
+                slot = 0
+            payload = (
+                bytes(step.data) if getattr(step, "data", None) is not None else b""
+            )
+            kind = str(getattr(step, "kind", "") or "")
+            rows.append(
+                SimpleNamespace(
+                    id=record_id,
+                    kind=kind,
+                    record=payload,
+                    name=str(
+                        getattr(step, "source_name", "")
+                        or getattr(base, "name", "")
+                        or ""
+                    ),
+                    slot=slot,
+                    target_bank=str(getattr(target, "bank", "") or ""),
+                    source_kind=str(getattr(base, "source_kind", "") or ""),
+                    source_label=str(getattr(base, "source_label", "") or ""),
+                    source_path=str(getattr(base, "source_path", "") or ""),
+                    favourite=bool(getattr(base, "favourite", False)),
+                    source_bank=source_bank,
+                    source_number=source_number,
+                    root=bool(getattr(step, "root", False)),
+                )
+            )
+            if kind == dumps.VOICE and payload:
+                try:
+                    wave = sampleplan.parse_voice_wave(payload)
+                except Exception:
+                    wave = None
+                if (
+                    wave is not None
+                    and wave.bank == sampleplan.VOICE_WAVE_USER_BANK
+                    and not digest
+                ):
+                    missing_assets.append(key)
+        return rows, ids, digests, missing_identity, missing_assets
+
+    def _library_wave_mapped_rows(
+        self, plan: Any
+    ) -> tuple[list[Any], list[int] | None, list[str] | None]:
+        """Explicit wave-send rows for a reviewed library plan.
+
+        One row per plan step (roots and dependencies, mixed kinds in
+        plan order), each with its planned ``target_bank``/``slot``,
+        planned payload and frozen library id/provenance; the id and
+        set-digest lists stay parallel to the rows when every step
+        resolved to a library id.  The wave sender's explicit-target
+        write accepts the mixed kinds and remaps voice payloads per
+        row, so no step is dropped.
+        """
+        rows, ids, digests, missing_identity, _missing_assets = (
+            self._library_wave_plan_rows(plan)
+        )
+        if not rows:
+            return [], None, None
+        if missing_identity or any(
+            not isinstance(value, int) or isinstance(value, bool) for value in ids
+        ):
+            return rows, None, None
+        return rows, list(ids), list(digests)
+
+    def _library_wave_write(  # noqa: C901, PLR0911, PLR0912, PLR0915 - one wave-write branch
+        self, plan: Any, progress: Any = None, *, safety_backup: Any = None
+    ) -> bool | None:
+        """Write a reviewed library plan through the wave sender, if linked.
+
+        The whole approved plan is handed to the wave sender: one
+        explicit row per step (roots and dependencies) with its planned
+        bank/slot and payload.  Returns ``None`` when this plan has no
+        linked wave assets (the caller writes it as a plain import
+        plan), else the wave write's verdict.  Runs on the import
+        worker thread; ids, sets and digests are the metadata frozen
+        on the UI thread at source construction / planning time --
+        this worker never opens the library SQLite.  A wave-linked
+        plan whose step identities or required linked assets did not
+        resolve is refused here, before any mutation, rather than
+        silently omitting a step.
+        """
+        from types import SimpleNamespace
+
+        source = self._import_source
+        is_library = bool(getattr(self, "_import_from_library", False)) or (
+            str(getattr(source, "container", "") or "") == "library"
+        )
+        if not is_library:
+            return None
+        if not list(getattr(plan, "steps", ()) or ()):
+            return None
+        rows, wave_ids, wave_digests, missing_identity, missing_assets = (
+            self._library_wave_plan_rows(plan)
+        )
+        if not rows:
+            return None
+        # Only the sets linked to *this plan's* steps are sent: assets
+        # captured for roots the user did not approve in this plan stay
+        # behind.
+        wanted = {digest for digest in wave_digests if digest}
+        wave_sets: list[Any] = []
+        seen_digests: set[str] = set()
+        for wave_set in list(getattr(self, "_library_wave_sets", None) or ()):
+            digest = str(getattr(wave_set, "set_digest", "") or "")
+            if digest and digest in wanted and digest not in seen_digests:
+                wave_sets.append(wave_set)
+                seen_digests.add(digest)
+        if not wave_sets:
+            return None
+        unresolved_digests = [
+            digest
+            for digest in wave_digests
+            if digest and digest not in seen_digests
+        ]
+        incomplete_ids = any(
+            not isinstance(value, int) or isinstance(value, bool)
+            for value in wave_ids
+        )
+        if missing_identity or missing_assets or unresolved_digests or incomplete_ids:
+            reasons: list[str] = []
+            if missing_identity:
+                reasons.append(
+                    "a planned record has no resolved library identity"
+                )
+            if missing_assets or unresolved_digests:
+                reasons.append(
+                    "a planned voice needs linked sample assets that "
+                    "were not resolved"
+                )
+            if incomplete_ids:
+                reasons.append("a planned record has no library id")
+            self._set_status(
+                "library wave send refused: "
+                + "; ".join(reasons)
+                + "; nothing sent",
+                refused=True,
+            )
+            self._import_progress_status(progress, "library wave send refused")
+            return False
+        from tg500ed.screens.library_send import Tg500LibrarySender
+
+        self._import_progress_status(
+            progress, "sending samples and writing records (library wave send) ..."
+        )
+        # The fresh preflight backup supplied by ``_import_plan_write`` is
+        # the one record safety backup of this import: the wave sender must
+        # not take a second targeted backup of the same slots.  Only forward
+        # the keyword when one was supplied, so narrower sender doubles keep
+        # their exact call shape.
+        wave_kwargs: dict[str, Any] = {}
+        if safety_backup is not None:
+            wave_kwargs["safety_backup"] = safety_backup
+        try:
+            self._changed_record_error = ""
+        except Exception:
+            pass
+        try:
+            result = Tg500LibrarySender(self).send_planned(
+                SimpleNamespace(rows=rows),
+                ids=wave_ids,
+                sets=wave_sets,
+                row_set_digests=wave_digests,
+                prefer_async_wave=False,
+                **wave_kwargs,
+            )
+        except Exception as exc:
+            message = str(exc) or exc.__class__.__name__
+            changed_error = str(getattr(self, "_changed_record_error", "") or "")
+            suffix = f"; {changed_error}" if changed_error else ""
+            self._set_status(
+                f"library wave send failed: {message}{suffix}", refused=True
+            )
+            self._import_progress_status(progress, "library wave send failed")
+            return False
+        panel = tuple(getattr(result, "panel", ()) or ()) if result is not None else ()
+        try:
+            panel_base = int(getattr(getattr(result, "plan", None), "base", 0) or 0)
+        except (TypeError, ValueError):
+            panel_base = 0
+        panel_waves: list[int] = []
+        for panel_row in panel:
+            try:
+                panel_waves.append(int(panel_row[0]))
+            except (TypeError, ValueError, IndexError):
+                continue
+        self._pending_panel_ranges = panel
+        self._pending_panel_base = panel_base
+        self._pending_panel_waves = tuple(panel_waves)
+        self._pending_panel_image = None
+        self._pending_panel_source = ""
+        self._panel_assignment_pending = bool(panel)
+        self._import_plan = plan
+        sent_samples = getattr(result, "sent_samples", None)
+        if not isinstance(sent_samples, int):
+            changed_error = str(
+                getattr(result, "changed_error", "")
+                or getattr(self, "_changed_record_error", "")
+                or ""
+            )
+            suffix = f"; {changed_error}" if changed_error else ""
+            self._set_status(
+                f"imported {len(rows)} record(s) via library wave send; "
+                f"samples and keymaps sent; undo available{suffix}"
+            )
+        self._import_progress_status(
+            progress, f"imported {len(rows)} record(s) via library wave send"
+        )
+        return True
+
+    def _fresh_destination_preflight(  # noqa: C901, PLR0911, PLR0912, PLR0915
+        self, plan: Any, device: Any, progress: Any = None
+    ) -> dict[tuple[str, int], bytes] | None:
+        """Fresh targeted read of every reviewed target, before any mutation.
+
+        Takes a complete targeted backup (``backup_complete_targets``) of
+        exactly the plan's ``(bank, slot)`` targets, parses every entry
+        back from the backup directory, and compares the fresh payloads
+        with the reviewed snapshot the plan was built from.  Any reviewed
+        payload for a planned ``(bank, slot)`` must equal the fresh bytes,
+        regardless of whether other slots of that bank are present in the
+        reviewed snapshot: any byte drift -- including a same-name body
+        change -- refuses the whole import before samples, the wave sender
+        or records are touched.  A target with no reviewed payload has no
+        baseline to drift from; the fresh read is its baseline and supplies
+        the identical-skip payload, never a stale reviewed payload.
+        Returns ``{(bank, slot): fresh payload}``, or ``None`` on refusal
+        (status and progress already carry the named reason, and the
+        fresh backup is retained on disk).
+        """
+        self._import_freshness_refused = False
+        self._fresh_preflight_backup = None
+        steps = list(getattr(plan, "steps", ()) or ())
+        if not steps:
+            return {}
+
+        def refuse(reason: str, *, backup_dir: str = "") -> None:
+            self._import_freshness_refused = True
+            suffix = f"; fresh safety backup at {backup_dir}" if backup_dir else ""
+            self._set_status(
+                f"import refused: {reason}; nothing written{suffix}; "
+                "re-plan and review again",
+                refused=True,
+            )
+            self._import_progress_status(progress, reason)
+
+        if self._import_cancelled:
+            return refuse("import cancelled while checking the destination")
+        targets: list[backup.BackupTarget] = []
+        seen: set[tuple[str, int]] = set()
+        for step in steps:
+            try:
+                bank_key = str(step.target.bank)
+                slot_raw = step.target.slot
+            except Exception:
+                return refuse("a planned step has no readable target")
+            if isinstance(slot_raw, bool):
+                return refuse(f"{bank_key}: slot {slot_raw!r} is not a slot number")
+            try:
+                slot = int(slot_raw)
+            except (TypeError, ValueError):
+                return refuse(f"{bank_key}: slot {slot_raw!r} is not a slot number")
+            try:
+                bank = banks.bank(self.profile_obj, bank_key)
+            except Exception:
+                return refuse(f"unknown destination bank {bank_key!r}")
+            safe, why = _target_is_safe(bank)
+            if not safe:
+                return refuse(f"{bank_key} {slot:02d}: {why}")
+            if not bank.first <= slot < bank.first + bank.count:
+                return refuse(
+                    f"{bank.label} {slot:02d} is outside the bank "
+                    f"(slots {bank.first:02d}..{bank.first + bank.count - 1:02d})"
+                )
+            try:
+                step_data = bytes(step.data) if step.data is not None else b""
+            except (TypeError, ValueError):
+                return refuse(f"{bank.label} {slot:02d}: planned record is malformed")
+            expected = dumps.FORMATS.get(bank.format, (None, None))[1]
+            if expected is not None and len(step_data) != expected:
+                return refuse(
+                    f"{bank.label} {slot:02d}: planned record is "
+                    f"{len(step_data)} byte(s), expected {expected}"
+                )
+            try:
+                dumps.parse_dump(
+                    messages.bulk_dump(
+                        0, bank.format, bank.memory_type, slot, step_data
+                    )
+                )
+            except Exception as exc:
+                return refuse(
+                    f"{bank.label} {slot:02d}: planned record is malformed: {exc}"
+                )
+            key = (bank_key, slot)
+            if key not in seen:
+                seen.add(key)
+                targets.append(
+                    backup.BackupTarget(
+                        bank=bank_key,
+                        index=slot - bank.first,
+                        fmt=bank.format,
+                        mt=int(bank.memory_type),  # type: ignore[arg-type]
+                        mn=slot,
+                        label=f"{bank.label} {slot:03d}",
+                    )
+                )
+
+        app = self
+
+        class _Reader:
+            """Cancel-aware reader handed to ``backup_complete_targets``."""
+
+            profile = getattr(device, "profile", app.profile_obj)
+
+            def read_record(self, fmt: str, mt: int, mn: int) -> dumps.Record:
+                if app._import_cancelled:
+                    raise RuntimeError(
+                        "import cancelled while reading the destination"
+                    )
+                return device.read_record(fmt, mt, mn)  # type: ignore[attr-defined]
+
+        destination_dir = new_safety_dir("pre-import-fresh-")
+        self._import_progress_status(
+            progress, "checking the destination is unchanged ..."
+        )
+        try:
+            fresh_backup = backup.backup_complete_targets(
+                _Reader(), destination_dir, targets  # type: ignore[arg-type]
+            )
+        except backup.BackupChecksumError as exc:
+            retained = getattr(getattr(exc, "backup", None), "directory", None)
+            self._fresh_preflight_backup = getattr(exc, "backup", None)
+            return refuse(
+                f"fresh destination read failed its checksum: {exc}",
+                backup_dir=str(retained or destination_dir),
+            )
+        except Exception as exc:
+            detail = str(exc) or exc.__class__.__name__
+            if self._import_cancelled or "cancelled" in detail:
+                return refuse(
+                    "import cancelled while checking the destination",
+                    backup_dir=str(destination_dir),
+                )
+            return refuse(
+                f"fresh destination read failed: {detail}",
+                backup_dir=str(destination_dir),
+            )
+        self._fresh_preflight_backup = fresh_backup
+        if self._import_cancelled:
+            return refuse(
+                "import cancelled while checking the destination",
+                backup_dir=str(fresh_backup.directory),
+            )
+        base = Path(fresh_backup.directory)
+        expected_by_key = {(t.bank, t.mn): t for t in targets}
+        if len(fresh_backup.entries) != len(targets) or fresh_backup.skipped:
+            return refuse(
+                "fresh destination read was incomplete",
+                backup_dir=str(base),
+            )
+        fresh: dict[tuple[str, int], bytes] = {}
+        for entry in fresh_backup.entries:
+            key = (str(entry.bank), int(entry.mn))
+            target = expected_by_key.get(key)
+            if (
+                target is None
+                or entry.index != target.index
+                or entry.fmt != target.fmt
+                or entry.mt != target.mt
+            ):
+                return refuse(
+                    f"fresh destination read disagrees with the reviewed "
+                    f"target {entry.label}",
+                    backup_dir=str(base),
+                )
+            try:
+                record = dumps.parse_dump((base / entry.file).read_bytes())
+            except Exception as exc:
+                return refuse(
+                    f"fresh destination read for {entry.label} is "
+                    f"unreadable: {exc}",
+                    backup_dir=str(base),
+                )
+            if (record.fmt, record.mt, record.mn) != (
+                entry.fmt,
+                entry.mt,
+                entry.mn,
+            ) or not record.checksum_ok:
+                return refuse(
+                    f"fresh destination read for {entry.label} disagrees "
+                    "with its backup entry",
+                    backup_dir=str(base),
+                )
+            fresh[key] = bytes(record.data)
+        if set(fresh) != set(expected_by_key):
+            return refuse(
+                "fresh destination read was incomplete",
+                backup_dir=str(base),
+            )
+        reviewed = self._plan_destination_snapshot()
+        if reviewed is not None:
+            drifts: list[str] = []
+            for target in targets:
+                _old_name, reviewed_payload = self._snapshot_slot(
+                    reviewed, target.bank, target.mn
+                )
+                if reviewed_payload is None:
+                    continue
+                if bytes(reviewed_payload) != fresh[(target.bank, target.mn)]:
+                    bank = banks.bank(self.profile_obj, target.bank)
+                    drifts.append(
+                        f"{bank.label} {target.mn:02d} changed since review "
+                        f"('{_snapshot_name(reviewed_payload)}' -> "
+                        f"'{_snapshot_name(fresh[(target.bank, target.mn)])}')"
+                    )
+            if drifts:
+                return refuse(
+                    "destination changed since review: " + "; ".join(drifts),
+                    backup_dir=str(base),
+                )
+        return fresh
+
+    def _import_plan_write(  # noqa: C901, PLR0911, PLR0912, PLR0915
+        self, plan: Any, *, progress: Any = None
+    ) -> bool:
         """Write one resolved plan through the shared gate and session."""
         device = self.device
         demo = self.demo or not self.port
@@ -6673,13 +8430,8 @@ class Tg500edApp(App):
             )
             self._import_progress_status(progress, "BulkPr is on")
             return False
-        self._import_progress_status(progress, "checking the safety backup ...")
-        safety = self._fresh_safety(device, gate, "pre-import-", "import")
-        if safety is None:
-            self._import_progress_status(progress, "safety backup failed")
-            return False
-        # Refuse if any voices reference user waveforms not in the sample plan.
-        if self._pending_unresolved_waves:
+
+        def refuse_unresolved() -> bool:
             described = ", ".join(
                 f"{bank or 'source'} {number:03d} -> wave {wave:02d}"
                 for bank, number, wave in self._pending_unresolved_waves
@@ -6691,6 +8443,53 @@ class Tg500edApp(App):
                 refused=True,
             )
             self._import_progress_status(progress, "unresolved user-wave voices")
+            return True
+
+        # A wave-linked library plan resolves its user waves in the wave
+        # sender, so the unresolved refusal only pre-empts the freshness
+        # read when no wave send can handle this plan (preserving the
+        # direct-caller refusal exactly as before).
+        _source = self._import_source
+        _is_library = bool(getattr(self, "_import_from_library", False)) or (
+            str(getattr(_source, "container", "") or "") == "library"
+        )
+        _wave_may_handle = _is_library and bool(
+            list(getattr(self, "_library_wave_sets", None) or ())
+        )
+        if self._pending_unresolved_waves and not _wave_may_handle:
+            refuse_unresolved()
+            return False
+        # Fresh, complete read of every reviewed target BEFORE the wave
+        # sender, the sample phase or any record write.  That targeted
+        # backup IS the safety backup of this import: the plain path below
+        # uses it directly and the wave sender is handed it, so neither
+        # takes a second backup of the same slots.
+        fresh_payloads = self._fresh_destination_preflight(plan, device, progress)
+        if fresh_payloads is None:
+            return False
+        safety = self._fresh_preflight_backup
+        if safety is not None:
+            self.backup = safety
+        # A wave-linked library selection writes through the library wave
+        # sender (samples/keymaps/remap/manifest) instead of the plain
+        # record loop; the mapping, review and fence above have already
+        # passed, and the sender writes through the fresh backup above.
+        wave_result = self._library_wave_write(
+            plan, progress, safety_backup=safety
+        )
+        if wave_result is not None:
+            return wave_result
+        self._import_progress_status(progress, "checking the safety backup ...")
+        if safety is None:
+            # Only an empty plan reaches here with no fresh backup (the
+            # preflight takes none when there are no steps); keep the old
+            # behaviour for that degenerate case.
+            safety = self._fresh_safety(device, gate, "pre-import-", "import")
+        if safety is None:
+            self._import_progress_status(progress, "safety backup failed")
+            return False
+        # Refuse if any voices reference user waveforms not in the sample plan.
+        if self._pending_unresolved_waves and refuse_unresolved():
             return False
         if not self._pending_sample_done and not self._run_sample_phase(
             device, progress
@@ -6700,66 +8499,158 @@ class Tg500edApp(App):
         self._import_progress_status(progress, "writing records ...")
         self._import_progress_step(progress, 0, total)
         wrote = 0
+        identical = 0
+        failed = 0
         #: ``(bank key, slot, name read back from the unit)`` for every write.
         verified: list[tuple[str, int, str]] = []
+        #: ``(bank key, slot)`` for every write that was started, in write
+        #: order (verified or failed in flight); identical skips never
+        #: enter it.  Recorded beside the safety backup when the loop ends.
+        started: list[tuple[str, int]] = []
+
+        def record_started() -> str:
+            """Write ``changed.json``; return its error message, or ``""``."""
+            try:
+                return backup.record_changed(safety.directory, started)
+            except Exception as exc:  # record_changed itself never raises
+                return str(exc)
         for position, step in enumerate(plan.steps, start=1):
+            bank_key = str(step.target.bank)
+            slot = int(step.target.slot)
+            source_name = str(step.source_name or step.kind)
             if self._import_cancelled:
+                unattempted = total - wrote - identical - failed
+                counts = (
+                    f"written {wrote}, identical {identical}, "
+                    f"failed {failed}, unattempted {unattempted}"
+                )
+                changed_error = record_started()
+                suffix = f"; {changed_error}" if changed_error else ""
                 self._set_status(
-                    f"import cancelled after {wrote} of {total} record(s); "
-                    "undo available for the writes already sent"
+                    f"import cancelled after {wrote} of {total} record(s) "
+                    f"({counts}); undo available for the writes already sent; "
+                    f"safety backup at {safety.directory}{suffix}"
                 )
                 self._import_progress_status(
-                    progress, f"cancelled after {wrote} of {total} record(s)"
+                    progress,
+                    f"cancelled after {wrote} of {total} record(s); {counts}",
                 )
                 return False
-            bank = banks.bank(self.profile_obj, step.target.bank)
+            # Identical skipping is decided only from the fresh payload
+            # read in the preflight (already checked against any reviewed
+            # payload above), never from stale reviewed bytes.
+            current_payload = fresh_payloads.get((bank_key, slot))
+            try:
+                step_data = bytes(step.data) if step.data is not None else b""
+            except (TypeError, ValueError):
+                step_data = b""
+            if current_payload is not None and step_data == current_payload:
+                identical += 1
+                self._import_progress_step(
+                    progress, wrote + identical, total, slot, source_name
+                )
+                continue
+            bank = banks.bank(self.profile_obj, bank_key)
             if bank.memory_type is None:
-                self._set_status(f"import: {bank.label} has no memory type")
+                failed += 1
+                unattempted = total - wrote - identical - failed
+                counts = (
+                    f"written {wrote}, identical {identical}, "
+                    f"failed {failed}, unattempted {unattempted}"
+                )
+                changed_error = record_started()
+                suffix = f"; {changed_error}" if changed_error else ""
+                self._set_status(
+                    f"import: {bank.label} has no memory type; {counts}; "
+                    f"{wrote} record(s) written before the failure; "
+                    f"safety backup at {safety.directory}{suffix}"
+                )
+                self._import_progress_step(
+                    progress, wrote + identical, total, slot, source_name, failed
+                )
                 self._import_progress_status(
-                    progress, f"{bank.label} has no memory type"
+                    progress,
+                    f"{bank.label} has no memory type; {counts}; "
+                    f"{wrote} record(s) written before the failure; "
+                    f"safety backup at {safety.directory}",
                 )
                 return False
             if total > 1:
-                self._set_status(
-                    f"importing {position}/{total}: {step.source_name or step.kind}"
-                )
+                self._set_status(f"importing {position}/{total}: {source_name}")
             record = dumps.parse_dump(
                 messages.bulk_dump(
                     0,
                     bank.format,
                     bank.memory_type,
-                    step.target.slot,
+                    slot,
                     step.data,
                 )
             )
+            # The write is started from here on: a failure in flight counts
+            # as changed even though it never verified.
+            started.append((bank_key, slot))
             try:
                 back = session.write(
                     record,
-                    action=f"import {bank.label} {step.target.slot:02d}",
+                    action=f"import {bank.label} {slot:02d}",
                 )
             except Exception as exc:
-                self._set_status(f"import: write failed: {self._write_failure(exc)}")
+                failed += 1
+                failure = self._write_failure(exc)
+                unattempted = total - wrote - identical - failed
+                counts = (
+                    f"written {wrote}, identical {identical}, "
+                    f"failed {failed}, unattempted {unattempted}"
+                )
+                changed_error = record_started()
+                suffix = f"; {changed_error}" if changed_error else ""
+                self._set_status(
+                    f"import: write failed: {failure}; {counts}; "
+                    f"{wrote} record(s) written before the failure; "
+                    f"safety backup at {safety.directory}{suffix}"
+                )
+                self._import_progress_step(
+                    progress, wrote + identical, total, slot, source_name, failed
+                )
                 self._import_progress_status(
-                    progress, f"write failed: {self._write_failure(exc)}"
+                    progress,
+                    f"write failed: {failure}; {counts}; "
+                    f"{wrote} record(s) written before the failure; "
+                    f"safety backup at {safety.directory}",
                 )
                 return False
-            verified.append(
-                (str(step.target.bank), int(step.target.slot), str(back.name))
-            )
+            verified.append((bank_key, slot, str(back.name)))
             wrote += 1
             self._import_progress_step(
                 progress,
-                wrote,
+                wrote + identical,
                 total,
-                step.target.slot,
-                step.source_name or step.kind,
+                slot,
+                source_name,
             )
         self._import_plan = plan
+        changed_error = record_started()
+        suffix = f"; {changed_error}" if changed_error else ""
         # The session's read-back is the verification; push the names it
         # actually saw into the browser so the main window shows the unit's
         # new content without a full reload.
         self._refresh_imported_banks(verified, str(safety.directory), total)
-        self._import_progress_status(progress, f"imported {wrote} record(s)")
+        counts = (
+            f"written {wrote}, identical {identical}, "
+            f"failed {failed}, unattempted {total - wrote - identical - failed}"
+        )
+        verification = (
+            "read back and verified"
+            if wrote
+            else "destination already held identical record(s)"
+        )
+        self._set_status(
+            f"imported {wrote} record(s); {counts}; {verification}; "
+            f"browser refreshed · safety backup at {safety.directory}{suffix}"
+        )
+        self._import_progress_status(
+            progress, f"imported {wrote} record(s); {counts}"
+        )
         return True
 
     def _refresh_imported_banks(
