@@ -45,9 +45,12 @@ __all__ = [
     "asset_summary",
     "backup_library",
     "capture_and_link",
+    "needs_assets",
     "open_asset_store",
     "reconcile",
     "record_has_assets",
+    "unlinked_rows",
+    "wave_in_set",
     "wave_source_paths",
 ]
 
@@ -414,12 +417,65 @@ def _write_root_link(store: Any, record: Any, stored_id: int) -> bool:
 
 
 def _matching_records(library: Any, target: str) -> list[Any]:
-    """Library rows whose normalised source path is exactly ``target``."""
-    return [
-        record
-        for record in _library_records(library)
-        if _normalised_path(_field(record, "source_path")) == target
-    ]
+    """Library rows whose normalised source path is exactly ``target``.
+
+    Rows share few distinct source paths, so each distinct spelling is
+    normalised (a filesystem ``resolve``) once rather than once per row.
+    """
+    cache: dict[str, str] = {}
+    matching: list[Any] = []
+    for record in _library_records(library):
+        raw = _field(record, "source_path")
+        key = "" if raw is None else str(raw)
+        normalised = cache.get(key)
+        if normalised is None:
+            normalised = cache[key] = _normalised_path(raw)
+        if normalised == target:
+            matching.append(record)
+    return matching
+
+
+def _record_wave_number(record: Any) -> int | None:
+    """The user-RAM wave number a row's voice references, or ``None``."""
+    payload = _record_payload(record)
+    if payload is None:
+        return None
+    try:
+        wave = sampleplan.parse_voice_wave(payload)
+    except sampleplan.SamplePlanError:
+        return None
+    return wave.number
+
+
+def wave_in_set(record: Any, stored: Any) -> bool:
+    """Whether the wave a sample-needing row references is in ``stored``.
+
+    A disk's voices may point at waves that live on another disk; such a
+    row cannot be written from this set (it has no waveform for it) and is
+    therefore never linked to it.  A row whose wave cannot be read is
+    treated as absent.
+    """
+    number = _record_wave_number(record)
+    if number is None or stored is None:
+        return False
+    return any(waveform.number == number for waveform in stored.waveforms)
+
+
+def _links_to(record: Any, stored: Any) -> bool:
+    """Whether ``record`` belongs linked to ``stored``."""
+    return _record_needs_samples(record) and wave_in_set(record, stored)
+
+
+def _unlink_non_linkable(store: Any, records: Iterable[Any], stored: Any) -> None:
+    """Remove stale root links from rows that do not belong on ``stored``.
+
+    That is rows that need no samples and sample-needing rows whose wave
+    is absent from the captured set (it lives on another disk).  A row
+    ``stored`` itself is linked to is kept only when it is linkable.
+    """
+    for record in records:
+        if not _links_to(record, stored):
+            _unlink_root_link(store, record)
 
 
 def _unlink_non_needing(store: Any, records: Iterable[Any]) -> None:
@@ -429,13 +485,11 @@ def _unlink_non_needing(store: Any, records: Iterable[Any]) -> None:
             _unlink_root_link(store, record)
 
 
-def _link_needing(store: Any, records: Iterable[Any], stored_id: int) -> int:
-    """Link every sample-needing row to ``stored_id``; return links written."""
+def _link_needing(store: Any, records: Iterable[Any], stored: Any) -> int:
+    """Link every row whose wave is in ``stored``; return links written."""
     links = 0
     for record in records:
-        if _record_needs_samples(record) and _write_root_link(
-            store, record, stored_id
-        ):
+        if _links_to(record, stored) and _write_root_link(store, record, stored.id):
             links += 1
     return links
 
@@ -518,8 +572,8 @@ def capture_and_link(  # noqa: PLR0913 - the capture options are the call contra
         _unlink_non_needing(store, matching)
         return 0
 
-    _unlink_non_needing(store, matching)
-    return _link_needing(store, matching, stored.id)
+    _unlink_non_linkable(store, matching, stored)
+    return _link_needing(store, matching, stored)
 
 
 def reconcile(
@@ -631,8 +685,60 @@ def backup_library(
     return copied
 
 
+def needs_assets(record: Any) -> bool:
+    """Whether a library row references user-RAM waves, so it can be linked.
+
+    Public spelling of the link rule: only such rows are ever linked to a
+    wave set, so only they can be "unlinked" in a meaningful sense.
+    """
+    return _record_needs_samples(record)
+
+
+def unlinked_rows(
+    store: Any, linked_ids: set[int] | None, records: Iterable[Any]
+) -> int:
+    """How many sample-needing rows of one source file still need a link.
+
+    Like counting ``needs_assets`` rows without a link, except that rows
+    whose wave is absent from the set their siblings are linked to (the
+    wave lives on another disk) are not counted: they are deliberately
+    unlinked, and counting them would re-capture the file on every open.
+    ``linked_ids`` is the optional set of linked row ids, as the library
+    screen builds it; without it the store is asked per row.
+    """
+    needing = [record for record in records if _record_needs_samples(record)]
+
+    def linked(record: Any) -> bool:
+        if linked_ids is not None:
+            rid = _record_id(record)
+            return rid is not None and rid in linked_ids
+        return record_has_assets(store, record)
+
+    missing = [record for record in needing if not linked(record)]
+    if not missing or len(missing) == len(needing):
+        return len(missing)
+    sibling = next(record for record in needing if linked(record))
+    stored = _linked_set(store, sibling)
+    if stored is None:
+        return len(missing)
+    return sum(1 for record in missing if wave_in_set(record, stored))
+
+
 def record_has_assets(store: waveassets.WaveAssetStore | None, record: Any) -> bool:
-    """Whether a library row is linked to any stored wave set."""
+    """Whether a library row is linked to any stored wave set.
+
+    Uses the store's cheap link query when it has one; loading the whole
+    set (with its PCM) per row made the library's ``S`` column cost seconds.
+    """
+    has_link = getattr(store, "has_link", None)
+    if callable(has_link):
+        record_id = _record_id(record)
+        if record_id is None:
+            return False
+        try:
+            return bool(has_link(record_id))
+        except Exception:
+            return False
     return _linked_set(store, record) is not None
 
 

@@ -94,8 +94,10 @@ def _voice_payload(number: int) -> bytes:
     payload = bytearray(length)
     payload[dumps.NAME_SLICE] = dumps.encode_name(f"Link{number}")
     payload[119] = 3  # user wave bank, so the voice references wave samples
-    payload[120] = (number >> 7) & 0x7F
-    payload[121] = number & 0x7F
+    # Every voice plays wave 0, the one waveform the fixture image holds;
+    # ``number`` only distinguishes the names.
+    payload[120] = 0
+    payload[121] = 0
     return bytes(payload)
 
 
@@ -316,3 +318,107 @@ async def test_report_import_run_runs_the_final_reconcile(tmp_path: Path) -> Non
         for record_id in ids:
             assert _marker(screen, record_id) == "(s)"
         assert len(screen._rows) == len(ids)
+
+
+def _performance_payload() -> bytes:
+    length = dumps.FORMATS[dumps.FMT_PERF][1]
+    assert length is not None
+    payload = bytearray(length)
+    payload[dumps.NAME_SLICE] = dumps.encode_name("LinkPerf")
+    return bytes(payload)
+
+
+@pytest.mark.asyncio
+async def test_file_with_unlinkable_rows_is_not_recaptured_on_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A performance beside a linked voice must not make the file look unlinked.
+
+    Performances and preset voices are never linked, so counting them as
+    "unlinked" re-captured the whole file every time the library opened.
+    """
+    source = _capturable_source(tmp_path)
+    db = tmp_path / "library.db"
+    with syxdb.SyxLibrary(str(db)) as library:
+        library.insert_record(
+            _voice_payload(0), kind=dumps.VOICE, source_path=str(source)
+        )
+        library.insert_record(
+            _performance_payload(), kind=dumps.PERFORMANCE, source_path=str(source)
+        )
+
+    first = _make_app(tmp_path)
+    async with first.run_test() as pilot:
+        await pilot.pause()
+        first._open_library()
+        await pilot.pause()
+        screen = first.screen
+        assert isinstance(screen, LibraryScreen)
+        assert screen._asset_store is not None
+        with waveassets.WaveAssetStore(libraryassets.asset_path_for(str(db))) as store:
+            assert store.stats()["links"] == 1
+
+    attempts = _counting_capture(monkeypatch)
+    second = _make_app(tmp_path)
+    async with second.run_test() as pilot:
+        await pilot.pause()
+        second._open_library()
+        await pilot.pause()
+        assert isinstance(second.screen, LibraryScreen)
+        assert attempts == []
+
+
+def test_marker_uses_the_cheap_link_query(tmp_path: Path) -> None:
+    """The S column must not load every row's whole wave set (and its PCM)."""
+    source = _capturable_source(tmp_path)
+    db = tmp_path / "library.db"
+    with syxdb.SyxLibrary(str(db)) as library:
+        linked = library.insert_record(
+            _voice_payload(0), kind=dumps.VOICE, source_path=str(source)
+        )
+        unlinked = library.insert_record(
+            _voice_payload(1), kind=dumps.VOICE, source_path=str(tmp_path / "x.syx")
+        )
+        with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:
+            assert libraryassets.capture_and_link(store, library, str(source)) >= 1
+
+            def boom(_record_id: int) -> Any:
+                raise AssertionError("set_for_record must not be used for markers")
+
+            store.set_for_record = boom  # type: ignore[method-assign]
+            assert store.has_link(linked) is True
+            assert store.has_link(unlinked) is False
+            row = library.get(linked)
+            other = library.get(unlinked)
+            assert row is not None and other is not None
+            assert libraryassets.asset_marker(store, row) == "(s)"
+            assert libraryassets.asset_marker(store, other) == ""
+
+
+def test_source_paths_are_normalised_once_per_distinct_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Many rows share a source file; resolving each row's path was the cost."""
+    plain = tmp_path / "plain.syx"
+    plain.write_bytes(b"not a wave source")
+    db = tmp_path / "library.db"
+    with syxdb.SyxLibrary(str(db)) as library:
+        for number in range(40):
+            library.insert_record(
+                _voice_payload(number % 100),
+                kind=dumps.VOICE,
+                source_path=str(plain),
+            )
+        calls: list[Any] = []
+        original = libraryassets._normalised_path
+
+        def counting(value: Any) -> str:
+            calls.append(value)
+            return original(value)
+
+        monkeypatch.setattr(libraryassets, "_normalised_path", counting)
+        with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:
+            libraryassets.capture_and_link(store, library, str(plain))
+        # One for the target and one for the single distinct row path, not
+        # one per row.
+        assert len(calls) <= 3

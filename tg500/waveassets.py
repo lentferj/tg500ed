@@ -39,6 +39,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from tg500 import dumps, importer, sampleconvert, sampleexec, sampleplan, sds, wvall
 
@@ -275,6 +276,35 @@ CREATE INDEX IF NOT EXISTS wave_set_sample_digest
 CREATE INDEX IF NOT EXISTS record_wave_set_set
     ON record_wave_set(set_id);
 """
+
+
+#: The wave image's own tag, and how far into a file to look for it.
+_WVALL_TAG = b"SY85WVALL"
+_WVALL_SCAN_BYTES = 256 * 1024
+
+
+def _capturable_voices(source: Any, image: Any) -> list[Any]:
+    """The source's voices whose user-RAM wave this image actually holds.
+
+    Only voices that reference the user-RAM bank are planned.  A file may
+    also carry voices with a malformed or out-of-range bank (the ProPiano
+    Disk1 has one with bank 4), and those must not abort the capture of the
+    rest.  A disk's voices may also point at waves that live on another disk
+    (a shared wave memory): those are left out here rather than refusing the
+    whole file, and stay unlinked.
+    """
+    present = {waveform.index for waveform in image.waveforms}
+    voices = []
+    for record in source.records:
+        if getattr(record, "kind", None) != dumps.VOICE:
+            continue
+        try:
+            wave = sampleplan.parse_voice_wave(record.raw)
+        except sampleplan.SamplePlanError:
+            continue
+        if wave.bank == sampleplan.VOICE_WAVE_USER_BANK and wave.number in present:
+            voices.append(record)
+    return voices
 
 
 def _read_source(path: Path) -> bytes | None:
@@ -562,7 +592,10 @@ class WaveAssetStore:
         Returns the stored set, reusing an existing one with the same content
         (with its originally stored ``source_path`` unchanged), or ``None``
         when there is nothing capturable: no readable file, no wave image,
-        or no user-RAM sample dependency.
+        or no user-RAM sample dependency.  Voices that name a wave this image
+        does not hold are left out of the capture (their wave lives on
+        another disk); a file whose wave image is present but unreadable
+        raises :class:`WaveAssetError` with the reason.
         """
         path = Path(source_path)
         data = _read_source(path)
@@ -570,7 +603,14 @@ class WaveAssetStore:
             return None
         try:
             image = wvall.parse(data)
-        except wvall.WvallError:
+        except wvall.WvallError as exc:
+            if _WVALL_TAG in data[:_WVALL_SCAN_BYTES]:
+                # The file does carry a wave image, but it cannot be read
+                # (for example samples sharing an original key): say so
+                # instead of looking like a file with no samples at all.
+                raise WaveAssetError(
+                    f"the wave image in {path} cannot be read: {exc}"
+                ) from exc
             return None
 
         companion = _wave_disk_companion(path)
@@ -592,20 +632,7 @@ class WaveAssetStore:
             # A wave-only image or a file with no readable bulk record has
             # nothing to link; the image alone is not a library row.
             return None
-        # Plan only voices that actually reference the user-RAM bank.  A file
-        # may also carry voices with a malformed or out-of-range bank (the
-        # ProPiano Disk1 has one with bank 4), and those must not abort the
-        # capture of the rest.
-        user_voices = []
-        for record in source.records:
-            if getattr(record, "kind", None) != dumps.VOICE:
-                continue
-            try:
-                wave = sampleplan.parse_voice_wave(record.raw)
-            except sampleplan.SamplePlanError:
-                continue
-            if wave.bank == sampleplan.VOICE_WAVE_USER_BANK:
-                user_voices.append(record)
+        user_voices = _capturable_voices(source, image)
         if not user_voices:
             return None
         try:
@@ -898,6 +925,14 @@ class WaveAssetStore:
                     (record_id, role),
                 )
         return int(cursor.rowcount)
+
+    def has_link(self, record_id: int) -> bool:
+        """Whether a record is linked to any set, without loading the set."""
+        row = self._connection.execute(
+            "SELECT 1 FROM record_wave_set WHERE record_id = ? LIMIT 1",
+            (record_id,),
+        ).fetchone()
+        return row is not None
 
     def set_for_record(self, record_id: int) -> StoredWaveSet | None:
         """The first linked set for a record (a root link wins), or ``None``."""
