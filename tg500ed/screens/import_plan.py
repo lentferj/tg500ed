@@ -605,13 +605,16 @@ class ImportPlanScreen(ModalScreen[Any | None]):
             pass
 
     def action_arm_write(self) -> None:
-        action = getattr(self.app, "action_arm_write", None)
-        if callable(action):
+        arm = getattr(self.app, "arm_write_with_popup", None)
+        if callable(arm):
             try:
-                action()
+                arm(self._after_arm)
             except Exception as exc:
                 self._say(f"write gate: {exc}", refused=True)
-                return
+            return
+        self._after_arm()
+
+    def _after_arm(self) -> None:
         self._refresh_gate()
         armed = bool(getattr(self.gate, "armed", False))
         self._say(

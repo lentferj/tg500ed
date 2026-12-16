@@ -314,12 +314,12 @@ async def test_import_from_the_sysex_library_goes_straight_to_mapping(
         assert app._import_from_library is True
         table = app.screen.query_one("#source-table", DataTable)
         assert table.row_count == 2
-        assert table.get_row_at(0)[1] == "LibVoice"
+        assert table.get_row_at(0)[1] == "LibVoice ♥"
         # F uses the library row's favourite flag, like the main browser.
         await pilot.press("F")
         await pilot.pause()
         assert table.row_count == 1
-        assert table.get_row_at(0)[1] == "LibVoice"
+        assert table.get_row_at(0)[1] == "LibVoice ♥"
         await pilot.press("F")
         await pilot.pause()
         assert table.row_count == 1

@@ -87,6 +87,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         Binding("A", "assign_all", "All", show=True),
         Binding("U", "clear_all", "Clear", show=True),
         Binding("F", "cycle_source_view", "Favourites", show=True),
+        Binding("s", "cycle_sort", "Sort", show=True),
         Binding("/", "begin_search", "Search", show=True),
         Binding("l", "preview", "Preview", show=True),
         Binding("L", "prelisten_overwrite", "Pre-listen (overwrite)", show=True),
@@ -117,6 +118,11 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
     ImportSingleScreen #source-table:focus { border: solid $accent; }
     ImportSingleScreen #slot-table:focus { border: solid $accent; }
     #single-import-status { height: auto; color: $warning; padding-top: 1; }
+    #single-import-search {
+        height: auto; padding: 0 1; color: $text;
+        background: $boost; text-style: bold;
+    }
+    #single-import-search.hidden { display: none; }
     #single-import-status.attention {
         background: $warning; color: #101010; text-style: bold;
     }
@@ -165,6 +171,11 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         self._source_view = "all"
         self._search_query = ""
         self._search_active = False
+        self._sort_mode = "source"
+        #: ``#n`` suffixes for names that repeat among the source records,
+        #: ranked in source order like the library window's display names.
+        #: Display only: searching, sorting and plans use the real name.
+        self._display_names = self._numbered_names(self._records)
         self._visible_indices: list[int] = list(range(len(self._records)))
         self._assignments: dict[int, int] = {}
         for key, value in (initial_assignments or {}).items():
@@ -383,6 +394,11 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
                 )
                 yield DataTable(id="slot-table", cursor_type="row", zebra_stripes=True)
             yield Static("", id="single-import-status", markup=False)
+            # Its own line: cursor notices overwrite the status line on every
+            # row change, which used to wipe the search text being typed.
+            yield Static(
+                "", id="single-import-search", classes="hidden", markup=False
+            )
             yield Legend(
                 (
                     "tab switch pane",
@@ -394,6 +410,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
                     "U clear",
                     "F favs",
                     "/ search",
+                    "s sort",
                     "w gate",
                     "ctrl+s review",
                     "l preview",
@@ -587,7 +604,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
     # --- rows -----------------------------------------------------------
 
     def _compute_visible_indices(self) -> list[int]:
-        return [
+        indices = [
             index
             for index, record in enumerate(self._records)
             if (
@@ -603,14 +620,44 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             )
             and self._search_query.casefold() in _record_name(record).casefold()
         ]
+        if self._sort_mode == "name":
+            indices.sort(
+                key=lambda i: (_record_name(self._records[i]).casefold(), i)
+            )
+        elif self._sort_mode == "target":
+            far = self._first + self._count
+            indices.sort(key=lambda i: (self._assignments.get(i, far), i))
+        return indices
+
+    @staticmethod
+    def _numbered_names(records: list[Any]) -> dict[int, str]:
+        """``Name #n`` for every record whose name occurs more than once."""
+        groups: dict[str, list[int]] = {}
+        for index, record in enumerate(records):
+            groups.setdefault(_record_name(record).strip().casefold(), []).append(
+                index
+            )
+        names: dict[int, str] = {}
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            for rank, index in enumerate(members, start=1):
+                names[index] = f"{_record_name(records[index])} #{rank}"
+        return names
+
+    def action_cycle_sort(self) -> None:
+        """``s``: cycle the source order: file order, name, assigned target."""
+        modes = ("source", "name", "target")
+        self._sort_mode = modes[(modes.index(self._sort_mode) + 1) % len(modes)]
+        self._fill_source()
+        self._refresh()
+        label = {"source": "file order", "name": "name", "target": "target slot"}
+        self._say(f"sort: {label[self._sort_mode]}")
 
     def action_begin_search(self) -> None:
         """Start filtering source records by their displayed name."""
         self._search_active = True
-        self._say(
-            f"search: {self._search_query} "
-            "(type to filter; enter accepts, esc clears)"
-        )
+        self._update_search_line()
 
     def _end_search(self, *, clear: bool = False) -> None:
         """End slash-search input, keeping or clearing its filter.
@@ -623,11 +670,31 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             self._search_query = ""
             self._fill_source()
             self._refresh()
-        self._say(
-            f"search: {self._search_query}"
-            if self._search_query
-            else "search cleared"
-        )
+        self._update_search_line()
+
+    def _update_search_line(self) -> None:
+        """Show the search query on its own line while typing or filtering.
+
+        Visible while a search is being typed, and afterwards for as long as
+        a query still filters the source pane, so an active filter is never
+        invisible; hidden when there is neither.
+        """
+        try:
+            line = self.query_one("#single-import-search", Static)
+        except Exception:
+            return
+        if not self._search_active and not self._search_query:
+            line.add_class("hidden")
+            line.update("")
+            return
+        query = self._search_query
+        miss = "" if self._visible_indices else "  (no match)"
+        if self._search_active:
+            text = f"/ search: {query}▏{miss}  ·  enter accept · esc clear"
+        else:
+            text = f"/ filter: {query}{miss}  ·  / edit"
+        line.update(text)
+        line.remove_class("hidden")
 
     def _target_text(self, index: int) -> str:
         slot = self._assignments.get(index)
@@ -650,6 +717,8 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         except Exception:
             payload = b""
         name = _record_name(record)
+        if index is not None:
+            name = self._display_names.get(index, name)
         if slot is None:
             return classify(
                 index=index,
@@ -766,6 +835,15 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             return
         self._say(text, refused=refused)
 
+    def _decorated_name(self, index: int, record: Any) -> str:
+        """The source-list name: ``#n`` suffix, ``(s)`` for samples, ``♥``."""
+        name = self._display_names.get(index, _record_name(record))
+        if sampleplan.record_needs_samples(record):
+            name += " (s)"
+        if bool(getattr(record, "favourite", False)):
+            name += " ♥"
+        return name
+
     def _fill_source(self) -> None:
         """(Re)build the source rows for the current filter, once per fill.
 
@@ -793,9 +871,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             target = self._target_text(index)
             step = self._state_for(index, record)
             self._source_cache[index] = (target, step.state)
-            name = _record_name(record)
-            if sampleplan.record_needs_samples(record):
-                name += " (s)"
+            name = self._decorated_name(index, record)
             table.add_row(
                 str(index + 1),
                 markup_escape(name),
@@ -1097,13 +1173,16 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
 
     def action_toggle_gate(self) -> None:
         self._check_protect()
-        action = getattr(self.app, "action_arm_write", None)
-        if callable(action):
+        arm = getattr(self.app, "arm_write_with_popup", None)
+        if callable(arm):
             try:
-                action()
+                arm(self._after_gate_toggle)
             except Exception as exc:
                 self._say(f"write gate: {exc}")
-                return
+            return
+        self._after_gate_toggle()
+
+    def _after_gate_toggle(self) -> None:
         armed = bool(getattr(self.gate, "armed", False))
         self._refresh()
         self._say(
@@ -1236,7 +1315,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
     #: Single printable keys bound on this screen; any other such key is
     #: a stray character (see :meth:`on_key`).  Digits and ``backspace``
     #: are bound too and handled before this set is consulted.
-    _BOUND_KEYS = frozenset({"q", "u", "A", "U", "F", "l", "L", "w", "p", " "})
+    _BOUND_KEYS = frozenset({"q", "u", "A", "U", "F", "l", "L", "w", "p", "s", " "})
 
     def _handle_search_key(self, event: Any, key: str) -> bool:
         """Handle a key while search owns input; return whether consumed."""
@@ -1252,11 +1331,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             self._search_query += char
         self._fill_source()
         self._refresh()
-        self._say(
-            f"search: {self._search_query}"
-            if self._visible_indices
-            else f"no match: {self._search_query}"
-        )
+        self._update_search_line()
         return True
 
     def on_key(self, event: Any) -> None:

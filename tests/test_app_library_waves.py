@@ -1107,6 +1107,84 @@ def test_library_import_with_mixed_voices_only_bank3_unresolved(
     assert "voice 001 -> wave 01" in warning
 
 
+def test_plan_only_reports_the_voices_it_writes_not_the_whole_library(
+    tmp_path: Path,
+) -> None:
+    """Two plain voices out of many sample voices must not be flagged.
+
+    The library source holds every voice of the kind; scanning all of them
+    listed each user-wave voice as unresolved and refused the import of two
+    voices that need no samples.
+    """
+    app = _make_library_app(tmp_path)
+    app._import_from_library = True
+    sample_voices = [
+        _make_source_record(bank=3, number=n, source_bank="voice", mn=n, index=n)
+        for n in range(10, 20)
+    ]
+    plain_a = _make_source_record(
+        bank=0, number=1, source_bank="voice", mn=1, index=1, name="PlainA"
+    )
+    plain_b = _make_source_record(
+        bank=2, number=2, source_bank="voice", mn=2, index=2, name="PlainB"
+    )
+    app._import_source = SimpleNamespace(
+        path="sysex library · voice",
+        container="library",
+        records=(plain_a, plain_b, *sample_voices),
+        device=None,
+    )
+    steps = tuple(
+        SimpleNamespace(
+            target=SimpleNamespace(bank="int1-voices", slot=slot),
+            data=record.raw,
+            source_name=record.name,
+            kind="voice",
+            source_bank="voice",
+            source_number=record.mn,
+        )
+        for slot, record in enumerate((plain_a, plain_b))
+    )
+
+    app._prepare_sample_phase(SimpleNamespace(steps=steps))
+
+    assert app._pending_unresolved_waves == ()
+    warning = " ".join(app._pending_sample_warnings)
+    assert "cannot resolve sample assets" not in warning
+
+
+def test_plan_with_a_sample_voice_still_reports_only_that_voice(
+    tmp_path: Path,
+) -> None:
+    app = _make_library_app(tmp_path)
+    app._import_from_library = True
+    sample = _make_source_record(
+        bank=3, number=5, source_bank="voice", mn=5, index=5, name="Sampled"
+    )
+    others = [
+        _make_source_record(bank=3, number=n, source_bank="voice", mn=n, index=n)
+        for n in (20, 21, 22)
+    ]
+    app._import_source = SimpleNamespace(
+        path="sysex library · voice",
+        container="library",
+        records=(sample, *others),
+        device=None,
+    )
+    step = SimpleNamespace(
+        target=SimpleNamespace(bank="int1-voices", slot=0),
+        data=sample.raw,
+        source_name=sample.name,
+        kind="voice",
+        source_bank="voice",
+        source_number=5,
+    )
+
+    app._prepare_sample_phase(SimpleNamespace(steps=(step,)))
+
+    assert app._pending_unresolved_waves == (("voice", 5, 5),)
+
+
 @pytest.mark.asyncio
 async def test_import_plan_write_refuses_unresolved_waves(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1130,6 +1208,9 @@ async def test_import_plan_write_refuses_unresolved_waves(
         data=_voice_payload(bank=3, number=7),
         source_name="TestVoice",
         kind="voice",
+        # Real planner steps always carry the source identity.
+        source_bank="voice",
+        source_number=7,
     )
     plan = importplan.ImportPlan(steps=(step,))  # type: ignore[arg-type]
 

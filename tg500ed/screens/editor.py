@@ -370,10 +370,16 @@ class EditorScreen(ModalScreen[None]):
 
     def action_arm_write(self) -> None:
         """``w``: arm the app's shared gate (fresh full backup) in place."""
-        action = getattr(self.app, "action_arm_write", None)
-        if callable(action):
-            action()
-        self._status("write gate armed" if self.armed else "write gate is still locked")
+        def report() -> None:
+            self._status(
+                "write gate armed" if self.armed else "write gate is still locked"
+            )
+
+        arm = getattr(self.app, "arm_write_with_popup", None)
+        if callable(arm):
+            arm(report)
+            return
+        report()
 
     @property
     def current_name(self) -> str:
@@ -726,10 +732,14 @@ class ImportPreviewScreen(EditorScreen):
 
     def action_arm_write(self) -> None:
         """``w``: arm the app's shared gate without leaving the preview."""
-        action = getattr(self.app, "action_arm_write", None)
-        if callable(action):
-            action()
-        self._say("write gate armed" if self.armed else "write gate locked")
+        def report() -> None:
+            self._say("write gate armed" if self.armed else "write gate locked")
+
+        arm = getattr(self.app, "arm_write_with_popup", None)
+        if callable(arm):
+            arm(report)
+            return
+        report()
 
     def action_write_import(self) -> None:
         if self._on_write is None:

@@ -457,7 +457,7 @@ async def test_favourites_filter_rebuilds_only_the_source_rows() -> None:
         await pilot.press("F")
         await pilot.pause()
         assert source.row_count == 2
-        assert _cell(source, 1, 1) == "Gamma"
+        assert _cell(source, 1, 1) == "Gamma ♥"
         await pilot.press("F")
         await pilot.pause()
         assert source.row_count == 1
@@ -974,7 +974,7 @@ async def test_stray_keys_are_captured_and_refused_on_enter(
         assert screen.query_one("#single-import-status", Static).has_class("refused")
         assert screen._entry == ""
         # The app's own keys fire nothing while this modal is open.
-        for key in ("R", "N", "b", "s", "o"):
+        for key in ("R", "N", "b", "k", "o"):
             await pilot.press(key)
             await pilot.pause()
             assert app.screen is screen
@@ -982,10 +982,10 @@ async def test_stray_keys_are_captured_and_refused_on_enter(
         assert pushed == []
         assert len(app.screen_stack) == depth
         assert screen.assignments == [(record, 3)]
-        assert screen._entry == "RNbso"
+        assert screen._entry == "RNbko"
         await pilot.press("enter")
         await pilot.pause()
-        assert _status(screen) == "'RNbso' is not a number"
+        assert _status(screen) == "'RNbko' is not a number"
         assert app.screen is screen
 
 
@@ -1095,6 +1095,119 @@ async def test_search_escape_still_clears_query_and_filter() -> None:
         assert not screen._search_active
         assert screen._search_query == ""
         assert _source(screen).row_count == 3
+
+
+def _search_line(screen: ImportSingleScreen) -> Static:
+    return screen.query_one("#single-import-search", Static)
+
+
+@pytest.mark.asyncio
+async def test_search_text_lives_on_its_own_line_not_the_status_line() -> None:
+    records = [_record("Alpha", 0), _record("Gamma", 1), _record("Gamut", 2)]
+    screen = _screen(records)
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app.push_screen(screen)
+        await pilot.pause()
+        assert _search_line(screen).has_class("hidden")
+        await pilot.press("/", "g", "a", "m")
+        await pilot.pause()
+        line = _search_line(screen)
+        assert not line.has_class("hidden")
+        assert "gam" in str(line.content)
+        # A cursor move rewrites the status line ("... is unassigned"); it
+        # must not touch the search line the user is typing into.
+        await pilot.press("down")
+        await pilot.pause()
+        assert "unassigned" in _status(screen)
+        assert "gam" in str(_search_line(screen).content)
+        assert "gam" not in _status(screen)
+        await pilot.press("enter")
+        await pilot.pause()
+        # The accepted filter stays visible for as long as it applies.
+        assert not _search_line(screen).has_class("hidden")
+        assert "filter: gam" in str(_search_line(screen).content)
+        await pilot.press("/", "escape")
+        await pilot.pause()
+        assert _search_line(screen).has_class("hidden")
+        assert _source(screen).row_count == 3
+
+
+@pytest.mark.asyncio
+async def test_s_cycles_the_sort_and_is_not_a_target_digit() -> None:
+    records = [_record("Charlie", 0), _record("Alpha", 1), _record("Bravo", 2)]
+    screen = _screen(records)
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app.push_screen(screen)
+        await pilot.pause()
+
+        def names() -> list[str]:
+            return [_cell(_source(screen), row, 1) for row in range(3)]
+
+        assert names() == ["Charlie", "Alpha", "Bravo"]
+        await pilot.press("s")
+        await pilot.pause()
+        assert names() == ["Alpha", "Bravo", "Charlie"]
+        assert "is not a number" not in _status(screen)
+        assert screen._entry == ""
+        await pilot.press("s")
+        await pilot.pause()
+        assert screen._sort_mode == "target"
+        await pilot.press("s")
+        await pilot.pause()
+        assert names() == ["Charlie", "Alpha", "Bravo"]
+
+
+@pytest.mark.asyncio
+async def test_repeated_names_get_numbered_like_the_library() -> None:
+    records = [
+        _record("SP Big", 0),
+        _record("Solo", 1),
+        _record("SP Big", 2),
+        _record("sp big", 3),
+    ]
+    screen = _screen(records)
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app.push_screen(screen)
+        await pilot.pause()
+        names = [_cell(_source(screen), row, 1) for row in range(4)]
+        assert names == ["SP Big #1", "Solo", "SP Big #2", "sp big #3"]
+        # Searching still uses the real name, and the plan keeps it too.
+        await pilot.press("/", "s", "o", "l")
+        await pilot.pause()
+        assert [_cell(_source(screen), 0, 1)] == ["Solo"]
+        assert records[0].name == "SP Big"
+
+
+@pytest.mark.asyncio
+async def test_library_favourites_show_a_heart_in_the_source_list() -> None:
+    records = [_record("Plain", 0), _record("Loved", 1, favourite=True)]
+    screen = _screen(records)
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app.push_screen(screen)
+        await pilot.pause()
+        assert _cell(_source(screen), 0, 1) == "Plain"
+        assert _cell(_source(screen), 1, 1) == "Loved ♥"
+
+
+@pytest.mark.asyncio
+async def test_search_line_reports_no_match() -> None:
+    screen = _screen([_record("Alpha", 0)])
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app.push_screen(screen)
+        await pilot.pause()
+        await pilot.press("/", "z", "z")
+        await pilot.pause()
+        assert "no match" in str(_search_line(screen).content)
 
 
 @pytest.mark.asyncio

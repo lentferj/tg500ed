@@ -23,7 +23,7 @@ import json
 import re
 import sys
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -66,6 +66,7 @@ from tg500.bridge import (
     WriteRefused,
 )
 from tg500.undo import SessionGate, UndoError, WriteSession
+from tg500ed import recorddetail
 from tg500ed.demo import DemoDevice
 from tg500ed.safety import new_safety_dir
 from tg500ed.screens.backup import BackupModal, BackupScreen
@@ -75,6 +76,7 @@ from tg500ed.screens.help import help_table
 from tg500ed.screens.remote import RemoteScreen
 from tg500ed.screens.undo import UndoScreen
 from tg500ed.terms import plural_for_kind
+from tg500ed.ui.busy import run_busy
 from tg500ed.ui.legend import BrowserLegend, Legend
 from tg500ed.ui.status import status_class
 from vinsynlib.favorites import Favorites
@@ -246,6 +248,35 @@ class _Slot:
     #: live name read from the unit (or the cached live name). Search
     #: matches either.
     printed: str = ""
+    #: The user-RAM wave number a voice here plays, or ``None`` for a voice
+    #: on a built-in wave (and for every other kind).  Learned from the
+    #: payload when it is read; drives the ``(s)`` marker and the sample sort.
+    wave: int | None = None
+
+
+def _user_wave(data: object) -> int | None:
+    """The user-RAM wave a voice payload references, else ``None``."""
+    try:
+        wave = sampleplan.parse_voice_wave(bytes(data))  # type: ignore[call-overload]
+    except Exception:
+        return None
+    if wave.bank != sampleplan.VOICE_WAVE_USER_BANK:
+        return None
+    return int(wave.number)
+
+
+#: Browser marker for a voice that depends on samples in the sample RAM.
+SAMPLE_MARKER = "(s)"
+
+SORT_SLOT = "slot"
+SORT_NAME = "name"
+SORT_SAMPLES = "samples"
+SORT_CYCLE: tuple[str, ...] = (SORT_SLOT, SORT_NAME, SORT_SAMPLES)
+SORT_LABELS: dict[str, str] = {
+    SORT_SLOT: "slot order",
+    SORT_NAME: "name",
+    SORT_SAMPLES: "sample voices first",
+}
 
 
 @dataclass
@@ -424,7 +455,10 @@ def load_banks(profile: banks.Profile, device: object) -> list[_Bank]:
                 record = device.read_record(  # type: ignore[attr-defined]
                     bank.format, bank.memory_type, bank.first + index
                 )
-                slots.append(_Slot(name=record.name))
+                slot = _Slot(name=record.name)
+                if bank.kind == banks.Kind.VOICE:
+                    slot.wave = _user_wave(getattr(record, "data", b""))
+                slots.append(slot)
         else:
             # ROM/card banks need a bank select before the edit-buffer dump.
             # Show their slots immediately with placeholder names; the app
@@ -611,6 +645,14 @@ class Tg500edApp(App):
         background: $warning; color: #101010; text-style: bold;
     }
     #status.refused { background: $error; color: $text; text-style: bold; }
+    PromptScreen { align: center middle; }
+    PromptScreen > Label {
+        width: 70%; max-width: 80; height: auto;
+        background: $panel; color: $text; padding: 1 1 0 1;
+    }
+    PromptScreen > Input {
+        width: 70%; max-width: 80; background: $surface;
+    }
     """
 
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
@@ -635,6 +677,8 @@ class Tg500edApp(App):
         Binding("t", "edit_tags", "Tags"),
         Binding("n", "edit_note", "Note"),
         Binding("v", "cycle_favourites", "View"),
+        Binding("O", "cycle_sort", "Sort"),
+        Binding("d", "detail", "Detail"),
         Binding("F", "cycle_favourites", "View"),
         Binding("V", "rating_filter", "Rating filter"),
         Binding("C", "pick_categories", "Categories"),
@@ -645,7 +689,7 @@ class Tg500edApp(App):
         Binding("u", "undo", "Undo", show=False),
         Binding("Z", "undo_all", "Undo all"),
         Binding("U", "undo_all", "Undo all", show=False),
-        Binding("w", "arm_write", "Arm write"),
+        Binding("w", "arm_write_wait", "Arm write"),
         Binding("W", "wave_ram", "Wave RAM"),
         Binding("A", "assign_waves", "Assign waves"),
         Binding("N", "init", "Init record"),
@@ -752,6 +796,8 @@ class Tg500edApp(App):
             self._catalog = catalog.empty()
         # A21: persistent favourites / ratings / tags / notes.
         self.view_mode: str = VIEW_ALL
+        self.sort_mode: str = SORT_SLOT
+        self._slot_wave_updates: dict[tuple[str, int], int | None] = {}
         self.rating_filter: RatingFilter | None = None
         #: Opt-in select-on-cursor (``a``); persisted with the other UI state.
         self.auto_load: bool = False
@@ -958,8 +1004,33 @@ class Tg500edApp(App):
             self._set_status(f"connecting to {self.port} ...", attention=True)
             self._load_device()
 
-    @work(thread=True)
     def _load_device(self) -> None:
+        """Start reading the unit's banks behind the wait popup."""
+        from tg500ed.ui.busy import BusyScreen
+
+        self._dismiss_load_busy()
+        screen = BusyScreen(
+            f"Reading the banks from {self.port} ...", title="Connecting to the unit"
+        )
+        self._load_busy = screen
+        self.push_screen(screen)
+        self._load_device_worker()
+
+    def _dismiss_load_busy(self) -> None:
+        screen = getattr(self, "_load_busy", None)
+        self._load_busy = None
+        if screen is not None:
+            try:
+                screen.dismiss(None)
+            except Exception:
+                pass
+
+    def _load_failed(self, text: str) -> None:
+        self._dismiss_load_busy()
+        self._set_status(text)
+
+    @work(thread=True)
+    def _load_device_worker(self) -> None:
         """Read the unit's banks off the worker thread, then keep the bridge.
 
         The same live :class:`~tg500.bridge.Bridge` is retained as
@@ -987,9 +1058,10 @@ class Tg500edApp(App):
         except Exception as exc:
             if bridge is not None and bridge is not self.device:
                 _close_device(bridge)
-            self.call_from_thread(self._set_status, f"offline: {exc}")
+            self.call_from_thread(self._load_failed, f"offline: {exc}")
 
     def _show_loaded_banks(self, loaded: list[_Bank], status: str) -> None:
+        self._dismiss_load_busy()
         # A successful bridge load is the truth: the app is online even if it
         # was constructed in demo/no-port mode before a scan found the unit.
         self.demo = False
@@ -1094,6 +1166,7 @@ class Tg500edApp(App):
             )
         except Exception:
             return
+        self._last_sample_slots = tuple(slots)
         text = self._sample_memory_from_slots(slots)
         self.call_from_thread(self._set_sample_memory_text, text)
 
@@ -1240,6 +1313,14 @@ class Tg500edApp(App):
         return [slot for slot in slots if rating(slot) == flt.stars]
 
     def _filtered_slots(self) -> list[_Slot]:
+        slots = self._unsorted_slots()
+        if self.sort_mode == SORT_NAME:
+            return sorted(slots, key=lambda slot: slot.name.casefold())
+        if self.sort_mode == SORT_SAMPLES:
+            return sorted(slots, key=lambda slot: slot.wave is None)
+        return slots
+
+    def _unsorted_slots(self) -> list[_Slot]:
         if not self.banks:
             return []
         self._clamp_bank_index()
@@ -1274,7 +1355,11 @@ class Tg500edApp(App):
         """
 
         def normalise(text: str) -> str:
-            return "".join(str(text).split()).casefold()
+            # The manual's sans-serif type draws capital I and lowercase l
+            # (and the digit 1) the same, so "Fl Lip" and the unit's "FI Lip"
+            # are the same name.
+            folded = "".join(str(text).split()).casefold()
+            return folded.translate(str.maketrans("l1", "ii"))
 
         left, right = normalise(printed), normalise(live)
         return bool(left and right and left != right)
@@ -1330,6 +1415,8 @@ class Tg500edApp(App):
                     # nanosyned marks a slot whose printed and live names
                     # disagree; search already matches both.
                     markers.append("≠")
+            if slot.wave is not None:
+                markers.append(SAMPLE_MARKER)
             marker = "".join(markers) or slot.marker
             program = lsb = msb = "-"
             if row_bank is not None:
@@ -2004,9 +2091,14 @@ class Tg500edApp(App):
         self._load_device()
 
     def _stored_record_data(  # noqa: PLR0911
-        self, bank: Any, index: int
+        self, bank: Any, index: int, *, exact: bool = False
     ) -> bytes | None:
         """The focused slot's record payload, from a live unit or demo device.
+
+        ``exact=True`` returns only the slot's own record: banks that cannot
+        be read per slot (ROM/preset, ``memory_type`` None) give ``None``
+        instead of the edit buffer, which holds whichever program was
+        selected last.
 
         The browser cache holds names only, so an editor page must read the
         selected record before rendering its values.  Demo devices expose
@@ -2032,7 +2124,7 @@ class Tg500edApp(App):
         if profile_bank.memory_type is None:
             # ROM/card banks answer only through the edit buffer after their
             # program was selected (`enter`), so show that buffer read-only.
-            if profile_bank.rom:
+            if profile_bank.rom and not exact:
                 try:
                     return device.read_record(profile_bank.format, 127, 0).data
                 except Exception:
@@ -2623,10 +2715,56 @@ class Tg500edApp(App):
         now_fav = self.favourites.toggle(bank_id, number, name=slot.name)
         slot.favourite = now_fav
         self._repopulate_slots_keeping_cursor()
+        marked = self._mirror_favourite_to_library(target) if now_fav else 0
+        suffix = f"; also marked {marked} in the sysex library" if marked else ""
         self._set_status(
             f"{'favourited' if now_fav else 'unfavourited'} "
-            f"{_literal(slot.name)} ({bank_id}:{number:03d})"
+            f"{_literal(slot.name)} ({bank_id}:{number:03d}){suffix}"
         )
+
+    def _mirror_favourite_to_library(self, target: tuple[Any, _Slot, str, int]) -> int:
+        """Mark the sysex-library rows that are this slot's exact record.
+
+        Only a new favourite is copied, and only onto rows whose sound *and*
+        effects match (tier ``full``); an effects-only variant is a different
+        patch and keeps its own mark.  Un-favouriting here never clears a
+        library mark, which may have been set there on purpose.  Nothing is
+        done in demo mode, without a readable record, or when no library
+        file exists yet (it is never created from here).  Returns the number
+        of rows newly marked.
+        """
+        if self.demo:
+            return 0
+        bank, _slot, _bank_id, number = target
+        kind = _normalised_init_kind(str(getattr(bank, "kind", "") or ""))
+        if kind not in ("voice", "performance"):
+            return 0
+        try:
+            from pathlib import Path
+
+            from tg500 import syxdb
+
+            path = str(self.library_path or syxdb.default_path())
+            if path != ":memory:" and not Path(path).exists():
+                return 0
+            data = self._stored_record_data(bank, number, exact=True)
+            if data is None:
+                return 0
+            library = syxdb.SyxLibrary(path)
+            try:
+                marked = 0
+                for match in library.find_matches(data, kind):
+                    if match.tier != "full" or match.row.favourite:
+                        continue
+                    library.set_favourite(match.row.id, True)
+                    marked += 1
+                return marked
+            finally:
+                close = getattr(library, "close", None)
+                if callable(close):
+                    close()
+        except Exception:
+            return 0
 
     # US-spelling alias, matching the shared library's naming.
     action_toggle_favorite = action_toggle_favourite
@@ -2704,6 +2842,117 @@ class Tg500edApp(App):
             self._set_status(f"note for {_literal(slot.name)} saved")
 
         self.push_screen(PromptScreen(f"Note for {slot.name}:", current), apply)  # type: ignore[arg-type]
+
+    def action_cycle_sort(self) -> None:
+        """``O``: slot order, name, or sample-dependent voices first."""
+        index = SORT_CYCLE.index(self.sort_mode) if self.sort_mode in SORT_CYCLE else 0
+        self.sort_mode = SORT_CYCLE[(index + 1) % len(SORT_CYCLE)]
+        self._populate_slots()
+        self._update_detail()
+        self._set_status(f"sort: {SORT_LABELS[self.sort_mode]}")
+
+    def action_detail(self) -> None:
+        """``d``: the focused slot's full detail, with its referenced samples."""
+        table = self.query_one("#slot-table", DataTable)
+        row = table.cursor_row if isinstance(table.cursor_row, int) else 0
+        target = self._row_target(row)
+        if target is None:
+            self._set_status("nothing selected")
+            return
+        bank, slot, number = target
+        if self._slot_unreadable_without_select(bank):
+            self._set_status(
+                "preset (ROM) slots can't be read without selecting them; "
+                "press enter on the slot first"
+            )
+            return
+
+        def build() -> list[str] | None:
+            # Reads the record and, for a performance, its layer voices.
+            data = self._stored_record_data(bank, number, exact=True)
+            if data is None:
+                return None
+            return recorddetail.build_detail(
+                _normalised_init_kind(str(getattr(bank, "kind", "") or "")),
+                data,
+                name=slot.name,
+                profile=str(getattr(self.profile_obj, "name", "tg500")),
+                describe_wave=self._device_wave_describer(),
+                resolve_voice=self._device_voice_resolver(),
+                note=f"{bank.name}, slot {number}",
+            )
+
+        def show(lines: list[str] | None, error: BaseException | None) -> None:
+            if lines is None:
+                reason = f": {error}" if error else ""
+                self._set_status(
+                    f"cannot read {slot.name} for the detail view{reason}"
+                )
+                return
+            self.push_screen(
+                recorddetail.RecordDetailScreen(lines, title=f"{bank.name} {number}")
+            )
+
+        if isinstance(self.device, DemoDevice) or self.device is None:
+            show(build(), None)
+            return
+        run_busy(
+            self,
+            build,
+            show,
+            title="Detail",
+            message=f"Reading {slot.name} from the unit ...",
+        )
+
+    def _slot_unreadable_without_select(self, bank: Any) -> bool:
+        """True for live banks whose slots can't be read one by one (ROM)."""
+        device = getattr(self, "device", None)
+        if device is None or isinstance(device, DemoDevice):
+            return False
+        if not hasattr(device, "read_record"):
+            return False
+        profile_bank = _profile_bank_for(self.profile_obj, bank)
+        return profile_bank is not None and profile_bank.memory_type is None
+
+    def _device_wave_describer(self) -> Any:
+        """Describe a user-RAM wave from the sample RAM contents last scanned."""
+
+        def describe(wave: Any, data: bytes) -> list[str]:
+            number = int(wave.number)
+            slots = getattr(self, "_last_sample_slots", ()) or ()
+            if not slots:
+                return [
+                    f"wave {number:02d}: the sample RAM has not been read yet "
+                    "(it is scanned shortly after connecting; W shows it)"
+                ]
+            slot = next((item for item in slots if item.number == number), None)
+            if slot is None or not slot.occupied:
+                return [f"wave {number:02d}: EMPTY in the sample RAM (voice is silent)"]
+            detail = f"wave {number:02d} '{slot.name.strip()}' in the sample RAM"
+            if slot.rate:
+                detail += f", {slot.rate:g} Hz, {slot.seconds:.2f} s"
+            return [detail]
+
+        return describe
+
+    def _device_voice_resolver(self) -> Any:
+        """Resolve a performance layer's voice from the browser's banks."""
+
+        def resolve(reference: Any) -> Any:
+            view = next(
+                (b for b in self.banks if b.key == str(reference.bank)), None
+            )
+            if view is None:
+                return None
+            index = self._bank_slot_index(view.key, int(reference.number))
+            if not 0 <= index < len(view.slots):
+                return None
+            data = self._stored_record_data(view, index, exact=True)
+            if data is None:
+                return None
+            return view.slots[index].name, data
+
+        return resolve
 
     def action_cycle_favourites(self) -> None:
         """``v``/``F``: all → this bank's favourites → this kind's favourites."""
@@ -2923,6 +3172,48 @@ class Tg500edApp(App):
         one.  A demo or no-port app cannot arm.
         """
         self._arm_write_gate()
+
+    def action_arm_write_wait(self) -> None:
+        """``w``: arm the gate, behind a wait popup when it must dump the unit."""
+        self.arm_write_with_popup()
+
+    def arm_write_with_popup(self, on_done: Callable[[], None] | None = None) -> None:
+        """Arm the gate; ``on_done`` runs on the UI thread once it has finished.
+
+        The full safety backup reads the whole unit, so it runs off the UI
+        thread under the animated popup.  Every quick case (refusal, already
+        armed, re-arm from an existing backup) is answered at once and
+        ``on_done`` follows immediately.  :meth:`action_arm_write` is the same
+        operation without the popup.  Screens call this and read the gate in
+        ``on_done``, never right after the call.
+        """
+        if not self._arm_will_dump_the_unit():
+            try:
+                self.action_arm_write()
+            finally:
+                if on_done is not None:
+                    on_done()
+            return
+        run_busy(
+            self,
+            self.action_arm_write,
+            (lambda _result, _error: on_done()) if on_done is not None else None,
+            title="Write gate",
+            message="Taking the full safety backup of the unit ...",
+        )
+
+    def _arm_will_dump_the_unit(self) -> bool:
+        """Whether arming now would read the whole unit (the slow case)."""
+        device = self.device
+        return not (
+            self.demo
+            or not self.port
+            or device is None
+            or isinstance(device, DemoDevice)
+            or getattr(self, "_import_running", False)
+            or (self.gate is not None and getattr(self.gate, "armed", False))
+            or (self.gate is not None and getattr(self.gate, "backup", None))
+        )
 
     def _arm_write_gate(self) -> bool:  # noqa: C901, PLR0911 - one branch per refusal
         def say(text: str) -> None:
@@ -3939,6 +4230,11 @@ class Tg500edApp(App):
                 )
                 return False
             verified.append((str(profile_bank.key), index, str(written.name)))
+            # An initial record references no wave: drop any (s) marker an
+            # earlier sample-voice write left on this slot.
+            self._slot_wave_updates[(str(profile_bank.key), index)] = _user_wave(
+                getattr(written, "data", b"")
+            )
             self._import_progress_step(
                 progress,
                 index + 1,
@@ -5810,10 +6106,16 @@ class Tg500edApp(App):
                         if id(planned_record) not in seen_records:
                             seen_records.add(id(planned_record))
                             scan_records.append(planned_record)
-                for record in self._import_records():
-                    if id(record) not in seen_records:
-                        seen_records.add(id(record))
-                        scan_records.append(record)
+                # Only a plan with no steps at all falls back to every source
+                # record.  A real plan reports just the records it writes:
+                # scanning the whole source listed every user-wave voice in
+                # the library as "unresolved" and refused an import of voices
+                # that need no samples.
+                if not (getattr(plan, "steps", ()) or ()):
+                    for record in self._import_records():
+                        if id(record) not in seen_records:
+                            seen_records.add(id(record))
+                            scan_records.append(record)
                 for record in scan_records:
                     if sampleplan.record_needs_samples(record):
                         try:
@@ -5838,6 +6140,15 @@ class Tg500edApp(App):
                         continue
                     step_bank = str(getattr(step, "source_bank", "") or "")
                     _note_unresolved(step_bank, int(step_number), step_wave.number)
+                # A voice whose row is already linked to a wave set is
+                # resolved by the library wave sender; only voices with no
+                # linked set are really unresolved.
+                asset_by_key = getattr(self, "_library_wave_asset_by_key", None) or {}
+                unresolved_library = [
+                    item
+                    for item in unresolved_library
+                    if not str((asset_by_key.get((item[0], item[1])) or (None, ""))[1])
+                ]
                 if unresolved_library:
                     self._pending_unresolved_waves = tuple(unresolved_library)
                     described = ", ".join(
@@ -7448,24 +7759,57 @@ class Tg500edApp(App):
         except Exception:
             pass
 
+    def _after_freshness_refusal(self, plan: Any) -> None:
+        """Back to the mapping after a refused stale review.
+
+        Re-showing the same review would keep the stale destination
+        snapshot and be refused forever, so the destination is re-read
+        (the mapping screen does that) and the plan rebuilt from there.
+        """
+        self._plan_destination = None
+        self._import_destination = None
+        self._import_freshness_refused = False
+        message = (
+            "import refused: the unit changed since the review; the "
+            "destination was re-read - review the mapping again"
+        )
+        # Whole/append/single all confirm their plan from the mapping screen,
+        # which re-reads the target bank when reopened.
+        if self._single_mapping_result:
+            self._reopen_single_mapping()
+        else:
+            self._choose_import_target_bank()
+        self._set_status(message, refused=True)
+
     @work(thread=True)
     def _import_plan_worker(self, plan: Any) -> None:
         progress = self._import_progress
         ok = False
+        dismissed = False
         try:
             ok = self._import_plan_write(plan, progress=progress)
-            if not ok and (
-                self._bulk_protect_on()
-                or getattr(self, "_import_freshness_refused", False)
-            ):
-                # Keep the plan reachable: BulkPr can be turned off in
-                # place, and a freshness refusal returns to the review
-                # to re-plan against the changed destination.
-                self.call_from_thread(self._confirm_import_plan, plan)
+            fresh_refused = bool(getattr(self, "_import_freshness_refused", False))
+            if not ok and (self._bulk_protect_on() or fresh_refused):
+                # Keep the plan reachable.  The progress screen must go
+                # first: ``Screen.dismiss`` pops the TOP screen, so
+                # dismissing it after the review was pushed would pop the
+                # review instead.
+                self._import_running = False
+                self._import_cancelled = False
+                if progress is not None:
+                    self.call_from_thread(self._dismiss_import_progress, progress)
+                    dismissed = True
+                if fresh_refused:
+                    # The unit changed since review; re-read the
+                    # destination and re-plan from the mapping screen.
+                    self.call_from_thread(self._after_freshness_refusal, plan)
+                else:
+                    # BulkPr can be turned off in place on the review.
+                    self.call_from_thread(self._confirm_import_plan, plan)
         finally:
             self._import_running = False
             self._import_cancelled = False
-            if progress is not None:
+            if progress is not None and not dismissed:
                 self.call_from_thread(self._dismiss_import_progress, progress)
             if ok:
                 self.call_from_thread(self._sample_memory_scan, True)
@@ -8478,6 +8822,8 @@ class Tg500edApp(App):
             plan, progress, safety_backup=safety
         )
         if wave_result is not None:
+            if wave_result:
+                self._refresh_browser_after_wave_write(plan, safety)
             return wave_result
         self._import_progress_status(progress, "checking the safety backup ...")
         if safety is None:
@@ -8620,6 +8966,9 @@ class Tg500edApp(App):
                 )
                 return False
             verified.append((bank_key, slot, str(back.name)))
+            self._slot_wave_updates[(bank_key, slot)] = _user_wave(
+                getattr(back, "data", b"")
+            )
             wrote += 1
             self._import_progress_step(
                 progress,
@@ -8652,6 +9001,37 @@ class Tg500edApp(App):
             progress, f"imported {wrote} record(s); {counts}"
         )
         return True
+
+    def _refresh_browser_after_wave_write(self, plan: Any, safety: Any) -> None:
+        """Show a wave-aware library write in the main browser at once.
+
+        The wave sender writes and verifies the records itself and hands
+        back no names, so the names are taken from the records that were
+        written (the sender changes only the wave reference, never the
+        name).  Identical skips are included: they hold that name already.
+        """
+        verified: list[tuple[str, int, str]] = []
+        for step in getattr(plan, "steps", ()) or ():
+            try:
+                name = dumps.decode_name(bytes(step.data)[dumps.NAME_SLICE]).strip()
+                verified.append((str(step.target.bank), int(step.target.slot), name))
+                self._slot_wave_updates[
+                    (str(step.target.bank), int(step.target.slot))
+                ] = _user_wave(bytes(step.data))
+            except Exception:
+                continue
+        if not verified:
+            return
+        directory = str(getattr(safety, "directory", "") or "")
+        # Keep the wave send's own status (samples sent, undo, changed-slot
+        # note); the refresh would replace it with a generic line.
+        previous = str(getattr(self, "_status_text", "") or "")
+        try:
+            self._refresh_imported_banks(verified, directory, len(verified))
+        except Exception:
+            pass
+        if previous:
+            self._set_status(previous)
 
     def _refresh_imported_banks(
         self,
@@ -8706,6 +9086,12 @@ class Tg500edApp(App):
             if not (0 <= index < len(view.slots)):
                 continue
             view.slots[index].name = name
+            if (bank_key, number) in self._slot_wave_updates:
+                # Consume: a later refresh of this slot from a path that
+                # sets no update must not replay an old wave.
+                view.slots[index].wave = self._slot_wave_updates.pop(
+                    (bank_key, number)
+                )
             names_to_save[livenames.key(bank_key, index)] = name
             updated += 1
             if view not in imported_views:
@@ -8898,6 +9284,9 @@ class Tg500edApp(App):
             verified.append(
                 (str(getattr(target, "key", "")), int(new_slot), str(back.name))
             )
+            self._slot_wave_updates[
+                (str(getattr(target, "key", "")), int(new_slot))
+            ] = _user_wave(getattr(back, "data", b""))
             mapping.append(f"{old_name} -> {source_name}")
             wrote += 1
         self._import_source = source

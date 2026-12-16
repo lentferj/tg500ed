@@ -32,6 +32,8 @@ this file mirrors the application shell, not every modal.
 | t | edit_tags | Tags |
 | n | edit_note | Note |
 | v | cycle_favourites | View |
+| O | cycle_sort | Sort (slot order, name, sample voices first) |
+| d | detail | Detail (parameters and referenced samples) |
 | F | cycle_favourites | View |
 | V | rating_filter | Rating filter |
 | C | pick_categories | Categories |
@@ -42,7 +44,7 @@ this file mirrors the application shell, not every modal.
 | a | toggle_auto_load | Auto-load (select on cursor; persisted) |
 | z | undo | Undo (family key; `u` also works) |
 | Z | undo_all | Undo all (family key; `U` also works) |
-| w | arm_write | Arm write |
+| w | arm_write_wait | Arm write |
 | W | wave_ram | Wave RAM / sample map (read-only; source manifest, free slots) |
 | A | assign_waves | Drive the pending waveform Enable/From/To sequence |
 | N | init | Init record |
