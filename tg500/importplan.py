@@ -695,7 +695,13 @@ class Planner:
         capacity = bank.first + bank.count
 
         def _check_targets(targets: list[Target]) -> None:
+            seen: set[int] = set()
             for target in targets:
+                if target.slot in seen:
+                    raise PlanError(
+                        f"{bank.label} slot {target.slot} is targeted more than once"
+                    )
+                seen.add(target.slot)
                 if not (first <= target.slot < capacity):
                     raise PlanError(
                         f"{bank.label} has capacity {capacity - first}, "
@@ -789,6 +795,7 @@ def propose_whole(records: Sequence[SourceRecord], bank: banks.Bank) -> Proposal
     unplaced = 0
     cursor = bank.first
     end = bank.first + bank.count
+    used: set[int] = set()
     for position, record in enumerate(records):
         if record.kind != bank.kind:
             unplaced += 1
@@ -797,12 +804,15 @@ def propose_whole(records: Sequence[SourceRecord], bank: banks.Bank) -> Proposal
             skipped_empty += 1
             continue
         slot = bank.first + _record_number(record)
-        if not bank.first <= slot < end:
+        if not bank.first <= slot < end or slot in used:
             slot = cursor
+            while slot in used:
+                slot += 1
         if slot >= end:
             unplaced += 1
             continue
         pairs.append((position, slot))
+        used.add(slot)
         cursor = slot + 1
     return Proposal(tuple(pairs), skipped_empty, unplaced, len(records))
 
