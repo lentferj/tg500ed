@@ -197,10 +197,29 @@ def test_wave_source_paths_finds_an_embedded_image(tmp_path: Path) -> None:
 
 def test_capture_and_link_marks_its_rows(tmp_path: Path) -> None:
     source = _capturable_source(tmp_path)
+    user_payload = _voice_payload(bank=3)
     rows = [
-        SimpleNamespace(id=1, source_path=str(source)),
-        SimpleNamespace(id=2, source_path=str(source)),
-        SimpleNamespace(id=3, source_path=str(tmp_path / "other.G01")),
+        SimpleNamespace(
+            id=1,
+            source_path=str(source),
+            kind=dumps.VOICE,
+            record=user_payload,
+            raw=user_payload,
+        ),
+        SimpleNamespace(
+            id=2,
+            source_path=str(source),
+            kind=dumps.VOICE,
+            record=user_payload,
+            raw=user_payload,
+        ),
+        SimpleNamespace(
+            id=3,
+            source_path=str(tmp_path / "other.G01"),
+            kind=dumps.VOICE,
+            record=user_payload,
+            raw=user_payload,
+        ),
     ]
     library = _Library(rows)
     with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:

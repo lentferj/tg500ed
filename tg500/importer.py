@@ -472,7 +472,9 @@ def _read_g01(path: str) -> ImportSource:
         raise ImportFormatError(f"{path}: {exc}") from exc
     if image.is_wave_container:
         raise ImportFormatError(
-            f"{path}: wave/sample .G01 containers are not importable records"
+            f"{path}: wave/sample data only, no records to import; its samples "
+            "are taken from here automatically when the record disk next to it "
+            "(same file name in a sibling folder) is imported"
         )
     if image.is_sequence_container:
         raise ImportFormatError(

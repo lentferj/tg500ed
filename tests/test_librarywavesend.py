@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tg500 import sds, wavedevice
+from tg500 import banks, dumps, messages, sds, wavedevice
+from tg500.bridge import DeviceTimeout
 from tg500ed import librarywavesend
 from tg500ed.screens.library_send import Tg500LibrarySender
 
@@ -143,7 +144,7 @@ def test_capacity_error_before_executor(
     assert called["exec"] is False
 
 
-def test_send_uses_wave_path_when_assets_present(
+def test_send_planned_uses_wave_path_when_assets_present(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = make_app(tmp_path)
@@ -174,13 +175,13 @@ def test_send_uses_wave_path_when_assets_present(
     monkeypatch.setattr("tg500ed.screens.library_send._write_rows", fake_old)
 
     sender = Tg500LibrarySender(app)
-    sender.send(SimpleNamespace(rows=[row]))
+    sender.send_planned(SimpleNamespace(rows=[row]))
     assert called["wave"] is True
     assert called["old"] is False
     assert store.closed is True
 
 
-def test_send_uses_old_path_when_no_assets(
+def test_send_planned_uses_write_rows_when_no_assets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = make_app(tmp_path)
@@ -203,10 +204,36 @@ def test_send_uses_old_path_when_no_assets(
     monkeypatch.setattr("tg500ed.screens.library_send._write_rows", fake_write_rows)
 
     sender = Tg500LibrarySender(app)
-    sender.send(SimpleNamespace(rows=[row]))
+    sender.send_planned(SimpleNamespace(rows=[row]))
     assert called["wave"] is False
     assert called["old"] is True
     assert store.closed is True
+
+
+def test_send_refuses_direct_send_and_emits_no_bulk_dump(tmp_path: Path) -> None:
+    """Direct send() refuses via the reviewed import flow; nothing is sent."""
+
+    class SpyDevice:
+        def __init__(self) -> None:
+            self.transport = object()
+            self.channel = 0
+            self.sent: list[bytes] = []
+
+        def send(self, frame: bytes) -> None:
+            self.sent.append(bytes(frame))
+
+    device = SpyDevice()
+    app = make_app(tmp_path)
+    app.device = device
+    row = Row(1, "voice", b"x")
+    sender = Tg500LibrarySender(app)
+    before = list(device.sent)
+
+    with pytest.raises(ValueError, match="reviewed import flow") as excinfo:
+        sender.send(SimpleNamespace(rows=[row]))
+
+    assert "mapping" in str(excinfo.value)
+    assert device.sent == before
 
 
 def _shared_pcm_wave_set() -> SimpleNamespace:
@@ -602,6 +629,19 @@ def test_send_selection_contiguous_allocation_remaps_and_panel(
     """A contiguous allocation still sends both keymaps and one panel row."""
     app = make_app(tmp_path)
     wave_set = make_set()
+    extra_sample = FakeSample("digest-extra", 6, (70, 80, 90))
+    wave_set.samples = (*wave_set.samples, extra_sample)
+    wave_set.waveforms = (
+        *wave_set.waveforms,
+        SimpleNamespace(
+            number=7,
+            name="Unselected",
+            samples=(6,),
+            from_sample=6,
+            to_sample=6,
+        ),
+    )
+    wave_set.keymaps[6] = SimpleNamespace(payload=b"X" * 24)
     store = FakeStore([wave_set])
     row = Row(7, "voice", voice_payload(3, 2))
     slots = [
@@ -650,6 +690,10 @@ def test_send_selection_contiguous_allocation_remaps_and_panel(
     keymaps = captured["keymaps"]
     assert isinstance(keymaps, dict)
     assert sorted(keymaps) == [0, 1]
+    assert result.plan.set_assignments[0][2] == 1
+    assert all(
+        entry.source_waves == (2,) for entry in result.plan.samples
+    )
     payloads = written["payloads"]
     assert isinstance(payloads, dict)
     assert payloads[0][121] == 0
@@ -958,3 +1002,267 @@ def test_panel_rows_refues_reused_true_plan() -> None:
         match=r"references a reused device slot.*assign the panel manually",
     ):
         librarywavesend.panel_rows([wave_set], plan)
+
+
+# --- record preflight before any sample mutation ----------------------------
+
+
+class PreflightDevice:
+    """Fake bridge/device for preflight tests.
+
+    ``send`` records frames; ``read_record`` answers with a valid voice
+    record, or times out on one chosen memory number.  Nothing opens a
+    MIDI port.
+    """
+
+    def __init__(self, timeout_mn: int | None = None) -> None:
+        self.transport = object()
+        self.channel = 0
+        self.profile = banks.TG500
+        self.sent: list[bytes] = []
+        self.timeout_mn = timeout_mn
+
+    def send(self, frame: bytes) -> None:
+        self.sent.append(bytes(frame))
+
+    def read_record(self, fmt: str, mt: int, mn: int) -> dumps.Record:
+        if mn == self.timeout_mn:
+            raise DeviceTimeout(f"timed out reading {mn}")
+        data = bytearray(206)
+        data[dumps.NAME_SLICE] = dumps.encode_name(f"r{mn:03d}")
+        return dumps.parse_dump(messages.bulk_dump(0, fmt, mt, mn, bytes(data)))
+
+
+def _patch_safety_dirs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> list[str]:
+    prefixes: list[str] = []
+    counter = [0]
+
+    def fake_new_safety_dir(prefix: str) -> Path:
+        prefixes.append(prefix)
+        counter[0] += 1
+        path = tmp_path / f"safety-{counter[0]}-{prefix}"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    monkeypatch.setattr("tg500ed.safety.new_safety_dir", fake_new_safety_dir)
+    return prefixes
+
+
+def _spy_backups(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    from tg500 import backup as backup_module
+
+    counts = {"complete": 0, "targets": 0}
+    real_complete = backup_module.backup_complete_targets
+    real_targets = backup_module.backup_targets
+
+    def spy_complete(*args: object, **kwargs: object) -> object:
+        counts["complete"] += 1
+        return real_complete(*args, **kwargs)
+
+    def spy_targets(*args: object, **kwargs: object) -> object:
+        counts["targets"] += 1
+        return real_targets(*args, **kwargs)
+
+    monkeypatch.setattr("tg500.backup.backup_complete_targets", spy_complete)
+    monkeypatch.setattr("tg500.backup.backup_targets", spy_targets)
+    return counts
+
+
+def _install_recording_session(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    instances: list[object] = []
+
+    class RecordingSession:
+        def __init__(self, device: object) -> None:
+            self.device = device
+            self.writes: list[tuple[int, str]] = []
+            instances.append(self)
+
+        def write(self, record: dumps.Record, action: str = "") -> dumps.Record:
+            self.writes.append((record.mn, action))
+            return record
+
+    monkeypatch.setattr("tg500.undo.WriteSession", RecordingSession)
+    return instances
+
+
+def _prepare_preflight(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, timeout_mn: int | None = None
+) -> tuple[SimpleNamespace, PreflightDevice, dict[str, int], list[str], list, dict]:
+    device = PreflightDevice(timeout_mn=timeout_mn)
+    app = SimpleNamespace(
+        device=device,
+        channel=0,
+        library_path=str(tmp_path / "library.sqlite"),
+        _import_timeout=2.0,
+        port="x",
+        demo=False,
+    )
+    monkeypatch.setattr(
+        "tg500ed.screens.library_send._gate_refusal", lambda _app: None
+    )
+    prefixes = _patch_safety_dirs(monkeypatch, tmp_path)
+    counts = _spy_backups(monkeypatch)
+    sessions = _install_recording_session(monkeypatch)
+    slots = [
+        SimpleNamespace(number=number, occupied=False, frames=0)
+        for number in range(4)
+    ]
+    monkeypatch.setattr("tg500.sampleplan.inventory", lambda *a, **k: slots)
+    monkeypatch.setattr("tg500.wavedevice.target_sample_digests", lambda *a, **k: {})
+    executed: dict[str, bool] = {"called": False}
+    fake_device = device
+
+    def fake_execute(  # noqa: PLR0913
+        _plan,
+        *,
+        device: object,
+        backup_dir,
+        samples,
+        keymaps,
+        record_plan,
+        record_writer,
+        panel_assignment_confirmed,
+    ):
+        executed["called"] = True
+        fake_device.sent.append(b"sample-frame")
+        record_writer(None)
+        return SimpleNamespace(failed=False, record_written=True, summary="ok")
+
+    monkeypatch.setattr("tg500.sampleexec.execute_sample_import", fake_execute)
+    monkeypatch.setattr("tg500.sampleexec.sample_ram_error", lambda *a, **k: None)
+    return app, device, counts, prefixes, sessions, executed
+
+
+def test_preflight_bad_record_width_refuses_before_any_sample_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wrong-width record refuses in preflight; nothing is sent."""
+    app, device, counts, _prefixes, sessions, executed = _prepare_preflight(
+        monkeypatch, tmp_path
+    )
+    row = Row(7, "voice", b"short", slot=0)
+
+    with pytest.raises(wavedevice.WaveDeviceError, match="bad record for voice"):
+        librarywavesend.send_selection(app, FakeStore([make_set()]), [row])
+
+    assert executed["called"] is False
+    assert device.sent == []
+    assert counts == {"complete": 0, "targets": 0}
+    assert sessions == []
+
+
+def test_preflight_slot_outside_bank_refuses_before_any_sample_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A planned slot past the end of the bank refuses in preflight."""
+    app, device, counts, _prefixes, sessions, executed = _prepare_preflight(
+        monkeypatch, tmp_path
+    )
+    # First row takes the last bank slot (62 of 63); the duplicate second
+    # row would plan slot 63, outside the bank.
+    rows = [
+        Row(1, "voice", voice_payload(3, 2), slot=62),
+        Row(2, "voice", voice_payload(3, 2), slot=62),
+    ]
+
+    with pytest.raises(
+        wavedevice.WaveDeviceError, match=r"refusing to write 063"
+    ):
+        librarywavesend.send_selection(app, FakeStore([make_set()]), rows)
+
+    assert executed["called"] is False
+    assert device.sent == []
+    assert counts == {"complete": 0, "targets": 0}
+    assert sessions == []
+
+
+def test_preflight_backup_timeout_refuses_and_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A destination slot that times out blocks the whole send."""
+    app, device, counts, _prefixes, sessions, executed = _prepare_preflight(
+        monkeypatch, tmp_path, timeout_mn=1
+    )
+    rows = [
+        Row(1, "voice", voice_payload(3, 2), slot=0),
+        Row(2, "voice", voice_payload(3, 2), slot=1),
+    ]
+
+    with pytest.raises(
+        wavedevice.WaveDeviceError, match="could not be read"
+    ):
+        librarywavesend.send_selection(app, FakeStore([make_set()]), rows)
+
+    assert executed["called"] is False
+    assert device.sent == []
+    assert counts == {"complete": 1, "targets": 0}
+    assert sessions == []
+
+
+def test_normal_wave_selection_takes_exactly_one_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Preflight backup is reused by the record write; no second backup."""
+    app, _device, counts, prefixes, sessions, executed = _prepare_preflight(
+        monkeypatch, tmp_path
+    )
+    row = Row(7, "voice", voice_payload(3, 2), slot=0)
+
+    result = librarywavesend.send_selection(app, FakeStore([make_set()]), [row])
+
+    assert executed["called"] is True
+    assert counts == {"complete": 1, "targets": 0}
+    assert prefixes.count("pre-library-send-") == 1
+    assert len(sessions) == 1
+    assert [mn for mn, _action in sessions[0].writes] == [0]
+    assert result.sent_samples == 2
+
+
+def test_wave_free_selection_writes_records_once_with_one_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No sample sends still writes the records exactly once, one backup."""
+    app, _device, counts, prefixes, sessions, executed = _prepare_preflight(
+        monkeypatch, tmp_path
+    )
+    # Every sample is already on the device: nothing to send, records only.
+    monkeypatch.setattr(
+        "tg500ed.librarywavesend.synthetic_plan",
+        lambda *a, **k: (SimpleNamespace(), {}, {}, 2),
+    )
+    row = Row(7, "voice", voice_payload(3, 2), slot=0)
+
+    result = librarywavesend.send_selection(app, FakeStore([make_set()]), [row])
+
+    assert executed["called"] is False
+    assert counts == {"complete": 1, "targets": 0}
+    assert prefixes.count("pre-library-send-") == 1
+    assert len(sessions) == 1
+    assert [mn for mn, _action in sessions[0].writes] == [0]
+    assert result.sent_samples == 0
+
+
+def test_cancellation_before_preflight_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancel between phases still aborts before backup, samples or records."""
+    app, device, counts, _prefixes, sessions, executed = _prepare_preflight(
+        monkeypatch, tmp_path
+    )
+    sequence = iter([False, False, True])
+    row = Row(7, "voice", voice_payload(3, 2), slot=0)
+
+    with pytest.raises(wavedevice.WaveDeviceError, match="cancelled"):
+        librarywavesend.send_selection(
+            app,
+            FakeStore([make_set()]),
+            [row],
+            cancel=lambda: next(sequence, True),
+        )
+
+    assert executed["called"] is False
+    assert device.sent == []
+    assert counts == {"complete": 0, "targets": 0}
+    assert sessions == []

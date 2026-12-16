@@ -18,7 +18,8 @@
 The library stores records; a wave-bearing import also carries sample data
 that belongs in the :mod:`tg500.waveassets` sidecar beside it.  These helpers
 keep that sidecar out of the library's way: they open it best-effort, capture a
-source file once, link the stored set to the rows that came from that file, and
+source file once, link the stored set to the user-wave voice rows that came
+from that file (performances and preset/card voices need no samples), and
 answer the small questions the library window asks per row.
 
 Every helper tolerates a missing store (``None``) and duck-typed row objects,
@@ -27,13 +28,14 @@ so a library without a sidecar behaves exactly as it did before.
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from tg500 import syxdb, waveassets
+from tg500 import archiveimport, sampleplan, syxdb, waveassets, wvall
 
 __all__ = [
     "asset_counts",
@@ -51,7 +53,14 @@ __all__ = [
 
 _ASSET_DB_NAME = "wave_assets.sqlite"
 _WAVE_SUFFIXES = (".g01", ".g02")
+#: Archive members worth an automatic capture attempt during a scan: only
+#: the disk images.  A ``.syx`` member is not auto-discovered here;
+#: :func:`capture_and_link` still captures it when handed the provenance
+#: directly (the ingest capture handles an embedded-wave ``.syx`` before
+#: reconcile ever scans for wave sources).
+_ARCHIVE_MEMBER_SUFFIXES = (".g01", ".g02")
 _SDS_DIR_NAMES = ("Samples", "samples")
+_ARCHIVE_PREFIX = "archive-v1:"
 
 
 def asset_path_for(library_path: str | None) -> str:
@@ -107,16 +116,45 @@ def _looks_like_wave_source(value: str) -> bool:
     plain record file qualifies when a sibling ``Samples`` directory supplies
     SDS headers, or when the file itself embeds an ``SY85WVALL`` image.  Only
     the last test reads the file, and only its bytes -- never a device.
+
+    Archive provenance (``archive-v1:``) is recognised by decoding it and
+    looking at its innermost member: only a ``.g01``/``.g02`` member counts
+    as a wave source without touching the filesystem, exactly like a plain
+    ``.G01`` path that may not exist yet.  A ``.syx`` (or any other) archive
+    member is not auto-discovered here, so a scan never materialises an
+    archive just to decide; :func:`capture_and_link` still captures any
+    archive provenance it is handed directly, so such a member is captured
+    when a caller names it.  A malformed ``archive-v1:`` string is not a
+    wave source here; :func:`capture_and_link` reports it as a failure
+    instead.  A plain (non-archive) ``.syx`` path is unaffected: it still
+    qualifies via a sibling ``Samples`` directory or an embedded image.
     """
+    decoded = archiveimport.decode_archive_provenance(value)
+    if decoded is not None:
+        _archive, members = decoded
+        innermost = members[-1] if members else ""
+        return Path(innermost).suffix.lower() in _ARCHIVE_MEMBER_SUFFIXES
+    if value.startswith(_ARCHIVE_PREFIX):
+        return False
     path = Path(value)
     if path.suffix.lower() in _WAVE_SUFFIXES:
         return True
+    return _has_sibling_sds_directory(path) or _embeds_wave_image(path)
+
+
+def _has_sibling_sds_directory(path: Path) -> bool:
+    """Whether a ``Samples``/``samples`` directory sits beside ``path``."""
     for name in _SDS_DIR_NAMES:
         try:
             if (path.parent / name).is_dir():
                 return True
         except OSError:
             continue
+    return False
+
+
+def _embeds_wave_image(path: Path) -> bool:
+    """Whether the file's scanned prefix carries an ``SY85WVALL`` image."""
     try:
         if not path.is_file():
             return False
@@ -149,12 +187,23 @@ def wave_source_paths(records: Iterable[Any]) -> list[str]:
 
 
 def _normalised_path(value: Any) -> str:
-    """A comparable absolute spelling of a path, or ``""`` when empty."""
+    """A comparable absolute spelling of a path, or ``""`` when empty.
+
+    Archive provenance is not a filesystem path -- resolving it would
+    mangle the JSON member chain -- so it compares by its exact text.
+    The same applies to a malformed ``archive-v1:`` string, which
+    :func:`capture_and_link` then reports as a failure for that text.
+    """
     if value is None:
         return ""
     text = str(value).strip()
     if not text:
         return ""
+    if (
+        archiveimport.decode_archive_provenance(text) is not None
+        or text.startswith(_ARCHIVE_PREFIX)
+    ):
+        return text
     path = Path(text).expanduser()
     try:
         return str(path.resolve())
@@ -200,49 +249,277 @@ def _linked_set(store: Any, record: Any) -> Any:
         return None
 
 
-def capture_and_link(
+def _record_payload(record: Any) -> bytes | None:
+    """The record payload bytes carried by a row, whichever field holds them.
+
+    Import records carry ``raw``; library (``SyxRecord``) rows -- the rows
+    this module links -- carry the same bytes in ``record`` instead, which
+    is why :func:`tg500.sampleplan.record_needs_samples` (it reads ``raw``
+    only) cannot be applied to them directly.  Dict rows use the same keys.
+    """
+    for name in ("raw", "record", "data", "payload"):
+        value = _field(record, name)
+        if value is None:
+            continue
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            return bytes(value)
+    return None
+
+
+def _record_needs_samples(record: Any) -> bool:
+    """Whether a row references user-RAM wave bank 3 and so needs samples.
+
+    This is the :mod:`tg500.sampleplan` rule (``payload_needs_samples``,
+    the rule behind ``record_needs_samples``): only a ``voice`` whose
+    payload byte 119 names bank ``VOICE_WAVE_USER_BANK`` (3) needs sample
+    assets.  Performances and every other kind, preset/card voices, and
+    rows with no recognisable kind/payload never need them.
+    """
+    kind = _field(record, "kind")
+    kind = getattr(kind, "value", kind)
+    if isinstance(kind, (bytes, bytearray)):
+        kind = bytes(kind).decode("ascii", errors="ignore")
+    if isinstance(kind, str):
+        kind = kind.strip().lower()
+    payload = _record_payload(record)
+    if payload is None:
+        return False
+    return sampleplan.payload_needs_samples(kind, payload)
+
+
+def _note_failure(failures: list[str] | None, path: object) -> None:
+    """Append ``path`` to a caller's failure list, when one was given."""
+    if failures is not None:
+        failures.append(str(path))
+
+
+def _path_may_exist(value: str) -> bool:
+    """Whether a source may still be there to capture from.
+
+    Archive provenance exists when its outermost archive does; the member
+    itself is only known once materialised.  A malformed ``archive-v1:``
+    string counts as present so :func:`capture_and_link` records it as a
+    failure rather than :func:`reconcile` silently skipping it.
+    """
+    text = str(value)
+    decoded = archiveimport.decode_archive_provenance(text)
+    if decoded is not None:
+        archive, _members = decoded
+        try:
+            return archive.expanduser().exists()
+        except OSError:
+            return False
+    if text.startswith(_ARCHIVE_PREFIX):
+        return True
+    try:
+        return Path(text).expanduser().exists()
+    except OSError:
+        return False
+
+
+def _is_readable_file(path: Path) -> bool:
+    """Whether ``path`` is an existing readable regular file."""
+    try:
+        return path.is_file() and os.access(path, os.R_OK)
+    except OSError:
+        return False
+
+
+def _capture_for_link(
+    store: Any,
+    text: str,
+    *,
+    period_ns: int | None,
+    sds_dir: str | Path | None,
+    local_path: str | Path | None = None,
+) -> Any:
+    """Capture ``text`` into ``store``, materialising archive provenance.
+
+    A malformed ``archive-v1:`` string also takes the archive branch:
+    materialisation raises :class:`ArchiveError` for it, which the caller
+    records as a failure.  Plain paths keep the original call shape.
+
+    When ``local_path`` names an existing readable file and ``text`` is
+    archive provenance (decodable or malformed), that staged file is
+    captured directly with ``text`` passed through as the provenance, so
+    the archive is not decoded again; sibling ``Disk2``/``Samples``
+    members already sit beside it in the staged tree.  An unusable
+    ``local_path`` falls back to materialising as before.
+    """
+    decoded = archiveimport.decode_archive_provenance(text)
+    if decoded is not None or text.startswith(_ARCHIVE_PREFIX):
+        if local_path is not None:
+            staged_path = Path(local_path)
+            if _is_readable_file(staged_path):
+                return store.capture_source(
+                    staged_path,
+                    period_ns=period_ns,
+                    sds_dir=sds_dir,
+                    provenance=text,
+                )
+        with archiveimport.materialize_source(text) as staged_path:
+            return store.capture_source(
+                staged_path,
+                period_ns=period_ns,
+                sds_dir=sds_dir,
+                provenance=text,
+            )
+    return store.capture_source(text, period_ns=period_ns, sds_dir=sds_dir)
+
+
+def _unlink_root_link(store: Any, record: Any) -> bool:
+    """Remove ``record``'s root link, when it has one and the store allows it.
+
+    Returns whether a link was removed.  Used for matching rows that do
+    not need samples, so a stale root link left by an earlier broad link
+    does not keep marking a performance or preset voice as carrying wave
+    assets.  Stores without ``unlink_record`` are left as they are.
+    """
+    record_id = _record_id(record)
+    if record_id is None or _linked_set(store, record) is None:
+        return False
+    unlink = getattr(store, "unlink_record", None)
+    if not callable(unlink):
+        return False
+    try:
+        unlink(record_id, role="root")
+    except (sqlite3.Error, waveassets.WaveAssetError, TypeError):
+        return False
+    return True
+
+
+def _write_root_link(store: Any, record: Any, stored_id: int) -> bool:
+    """Link ``record`` to ``stored_id`` as root, replacing a stale root.
+
+    Returns whether a link was written.  A row already linked to this set
+    is left alone; a row linked to a different set first loses its root
+    link (when the store can unlink), so it never keeps preferring an old
+    set.  Stores without ``unlink_record`` keep the plain link behaviour.
+    """
+    record_id = _record_id(record)
+    if record_id is None:
+        return False
+    existing = _linked_set(store, record)
+    if existing is not None and existing.id == stored_id:
+        return False
+    try:
+        if existing is not None:
+            unlink = getattr(store, "unlink_record", None)
+            if callable(unlink):
+                unlink(record_id, role="root")
+        store.link_record(record_id, stored_id, "root")
+    except (sqlite3.Error, waveassets.WaveAssetError):
+        return False
+    return True
+
+
+def _matching_records(library: Any, target: str) -> list[Any]:
+    """Library rows whose normalised source path is exactly ``target``."""
+    return [
+        record
+        for record in _library_records(library)
+        if _normalised_path(_field(record, "source_path")) == target
+    ]
+
+
+def _unlink_non_needing(store: Any, records: Iterable[Any]) -> None:
+    """Remove stale root links from rows that do not need samples."""
+    for record in records:
+        if not _record_needs_samples(record):
+            _unlink_root_link(store, record)
+
+
+def _link_needing(store: Any, records: Iterable[Any], stored_id: int) -> int:
+    """Link every sample-needing row to ``stored_id``; return links written."""
+    links = 0
+    for record in records:
+        if _record_needs_samples(record) and _write_root_link(
+            store, record, stored_id
+        ):
+            links += 1
+    return links
+
+
+def capture_and_link(  # noqa: PLR0913 - the capture options are the call contract
     store: waveassets.WaveAssetStore | None,
     library: Any,
     source_path: str,
     *,
     period_ns: int | None = None,
     sds_dir: str | Path | None = None,
+    failures: list[str] | None = None,
+    local_path: str | Path | None = None,
 ) -> int:
     """Capture one source file's wave assets and link its library rows.
 
-    Returns how many record links were written.  A repeated capture writes
-    none: the content-addressed set is the same, and a row already linked to
-    it is left alone.  A missing store, an uncapturable file or a broken
-    library is a quiet zero, never an exception into the UI.
+    Only rows that need samples are linked: by the
+    :mod:`tg500.sampleplan` rule, a ``voice`` whose payload byte 119 names
+    user-RAM wave bank 3 (``VOICE_WAVE_USER_BANK``).  Performances, every
+    other kind and preset/card voices from the same source are not linked,
+    and a stale root link on such a matching row is removed where the
+    store supports unlinking, so it does not keep showing wave assets.
+
+    Returns how many record links were written (unlinks are not links).  A
+    repeated capture writes none: the content-addressed set is the same,
+    and a row already linked to it is left alone.  A missing store, an
+    uncapturable file or a broken library is a quiet zero, never an
+    exception into the UI.  When ``failures`` is given, a path whose
+    capture raised (including a WVALL failure a store let escape) is
+    appended to it, so its length is the failure count for the caller.
+
+    An ``archive-v1:`` provenance string is materialised first -- sibling
+    ``Disk2`` and ``Samples`` members inside the archive resolve against
+    the staged layout -- and the bare staged path is captured with the
+    provenance passed through, so the stored set carries the durable
+    archive provenance rather than a temporary staging path.  Rows are
+    matched against the provenance text itself.  This direct capture
+    works for any archive member handed to it, including a ``.syx``
+    member that :func:`wave_source_paths` does not auto-discover.  A
+    needing row whose existing root link points at a different set has
+    that stale root link removed before the new set is linked, so a
+    record never keeps preferring an old set; the replaced row still
+    counts as one written link.
+
+    ``local_path``, when given for archive provenance, is an
+    already-staged copy of the member (for example during ingest, while
+    the staging tree holding its sibling ``Disk2``/``Samples`` members
+    is still open): an existing readable file there is captured
+    directly, with the durable provenance passed through as above,
+    instead of decoding the archive again.  Without a usable
+    ``local_path`` -- and for plain paths, whose handling is unchanged --
+    the archive is materialised as before.
     """
     if store is None or library is None:
         return 0
     target = _normalised_path(source_path)
     if not target:
         return 0
+    text = str(source_path).strip()
+    matching = _matching_records(library, target)
     try:
-        stored = store.capture_source(source_path, period_ns=period_ns, sds_dir=sds_dir)
-    except (OSError, sqlite3.Error, waveassets.WaveAssetError):
+        stored = _capture_for_link(
+            store,
+            text,
+            period_ns=period_ns,
+            sds_dir=sds_dir,
+            local_path=local_path,
+        )
+    except (
+        archiveimport.ArchiveError,
+        OSError,
+        sqlite3.Error,
+        waveassets.WaveAssetError,
+        wvall.WvallError,
+    ):
+        _note_failure(failures, source_path)
+        _unlink_non_needing(store, matching)
         return 0
     if stored is None:
+        _unlink_non_needing(store, matching)
         return 0
 
-    links = 0
-    for record in _library_records(library):
-        if _normalised_path(_field(record, "source_path")) != target:
-            continue
-        record_id = _record_id(record)
-        if record_id is None:
-            continue
-        existing = _linked_set(store, record)
-        if existing is not None and existing.id == stored.id:
-            continue
-        try:
-            store.link_record(record_id, stored.id, "root")
-        except (sqlite3.Error, waveassets.WaveAssetError):
-            continue
-        links += 1
-    return links
+    _unlink_non_needing(store, matching)
+    return _link_needing(store, matching, stored.id)
 
 
 def reconcile(
@@ -251,12 +528,19 @@ def reconcile(
     paths: Iterable[str] | None = None,
     *,
     period_ns: int | None = None,
+    failures: list[str] | None = None,
 ) -> int:
     """Capture every wave-bearing path and link its rows; return link count.
 
     ``paths`` defaults to :func:`wave_source_paths` over the whole library.
     Paths that no longer exist are skipped, so a library whose source disk is
-    gone still opens.
+    gone still opens; an archive provenance exists when its outermost
+    archive does.  A path whose capture fails -- including a
+    :class:`tg500.wvall.WvallError` or :class:`tg500.archiveimport.ArchiveError`
+    a store or helper lets escape -- is counted and skipped, never raised
+    into the UI: when ``failures`` is given, each such path is appended to
+    it, so ``len(failures)`` is the failure count while the return value
+    stays the link count.
     """
     if store is None:
         return 0
@@ -266,12 +550,30 @@ def reconcile(
     for path in paths:
         if not path:
             continue
-        try:
-            if not Path(str(path)).expanduser().exists():
-                continue
-        except OSError:
+        if not _path_may_exist(str(path)):
             continue
-        total += capture_and_link(store, library, str(path), period_ns=period_ns)
+        try:
+            if failures is None:
+                total += capture_and_link(
+                    store, library, str(path), period_ns=period_ns
+                )
+            else:
+                total += capture_and_link(
+                    store,
+                    library,
+                    str(path),
+                    period_ns=period_ns,
+                    failures=failures,
+                )
+        except (
+            archiveimport.ArchiveError,
+            wvall.WvallError,
+            waveassets.WaveAssetError,
+            OSError,
+            sqlite3.Error,
+        ):
+            _note_failure(failures, path)
+            continue
     return total
 
 

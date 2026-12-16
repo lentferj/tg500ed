@@ -37,7 +37,7 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from tg500 import dumps, importer, sampleconvert, sampleexec, sampleplan, sds, wvall
@@ -540,6 +540,7 @@ class WaveAssetStore:
         *,
         period_ns: int | None = None,
         sds_dir: str | Path | None = None,
+        provenance: str | None = None,
     ) -> StoredWaveSet | None:
         """Capture a source file's sample assets into the store.
 
@@ -551,9 +552,17 @@ class WaveAssetStore:
         own pitch offset is preserved in the keymap; ``period_ns`` overrides
         that base for a caller who knows the source rate.
 
-        Returns the stored set, reusing an existing one with the same content,
-        or ``None`` when there is nothing capturable: no readable file, no wave
-        image, or no user-RAM sample dependency.
+        ``provenance``, when supplied, is stored verbatim as the set's
+        ``source_path`` instead of the path derived from ``source_path``.
+        Callers that materialise an archive member pass the durable
+        ``archive-v1:`` provenance string this way, so a temporary staging
+        path is never persisted.  When it is omitted the importer's path
+        for ``source_path`` is stored, exactly as before.
+
+        Returns the stored set, reusing an existing one with the same content
+        (with its originally stored ``source_path`` unchanged), or ``None``
+        when there is nothing capturable: no readable file, no wave image,
+        or no user-RAM sample dependency.
         """
         path = Path(source_path)
         data = _read_source(path)
@@ -609,6 +618,10 @@ class WaveAssetStore:
             )
         except sampleplan.SamplePlanError:
             return None
+        except wvall.WvallError as exc:
+            raise WaveAssetError(
+                f"cannot plan samples from {path}: {exc}"
+            ) from exc
         if not plan.samples:
             # No voice in the file references user-RAM samples.
             return None
@@ -618,13 +631,21 @@ class WaveAssetStore:
             for waveform in image.waveforms
             for sample in waveform.samples
         }
-        samples, keymap_pitch = _stored_samples_and_pitches(
-            directory, data, plan, by_number, period_ns
-        )
+        try:
+            samples, keymap_pitch = _stored_samples_and_pitches(
+                directory, data, plan, by_number, period_ns
+            )
 
-        keymap_payloads = sampleexec.keymaps_for_plan(
-            image, plan, volume=0, pitch_by_number=keymap_pitch
-        )
+            keymap_payloads = sampleexec.keymaps_for_plan(
+                image, plan, volume=0, pitch_by_number=keymap_pitch
+            )
+        except wvall.WvallError as exc:
+            # Conversion/keymap helpers may still surface a WVALL failure
+            # (for example a pitch code the record cannot encode); capture
+            # reports it as an asset error, never as a raw WvallError.
+            raise WaveAssetError(
+                f"cannot capture samples from {path}: {exc}"
+            ) from exc
         keymaps: dict[int, StoredKeymap] = {}
         for number, payload in keymap_payloads.items():
             keymaps[number] = StoredKeymap(
@@ -637,6 +658,10 @@ class WaveAssetStore:
             [sample.digest for sample in samples],
             [keymaps[number].digest for number in sorted(keymaps)],
         )
+        if provenance is not None:
+            # Store the caller's durable provenance, not the staged path
+            # the importer derived from the materialised member.
+            source = replace(source, path=provenance)
         return self._store_set(digest, source, samples, keymaps, waveforms)
 
     def _store_set(
@@ -852,6 +877,28 @@ class WaveAssetStore:
                 (record_id, set_id, role),
             )
 
+    def unlink_record(self, record_id: int, *, role: str | None = None) -> int:
+        """Delete a record's links to wave sets and return how many went.
+
+        With ``role`` only links carrying that role are removed; without
+        it every link for the record goes. The sets, samples and keymaps
+        themselves are untouched, and unlinking a record with no matching
+        link is a no-op returning zero.
+        """
+        with self._connection:
+            if role is None:
+                cursor = self._connection.execute(
+                    "DELETE FROM record_wave_set WHERE record_id = ?",
+                    (record_id,),
+                )
+            else:
+                cursor = self._connection.execute(
+                    "DELETE FROM record_wave_set "
+                    "WHERE record_id = ? AND role = ?",
+                    (record_id, role),
+                )
+        return int(cursor.rowcount)
+
     def set_for_record(self, record_id: int) -> StoredWaveSet | None:
         """The first linked set for a record (a root link wins), or ``None``."""
         row = self._connection.execute(
@@ -895,6 +942,27 @@ class WaveAssetStore:
         ]
 
     # --- summary ----------------------------------------------------------
+
+    def clear_assets(self) -> dict[str, int]:
+        """Delete every stored asset row and return the pre-clear counts.
+
+        All six sidecar tables are emptied in one transaction, children
+        before the rows they reference: links, set waveforms, set samples,
+        sets, then the content-addressed sample and keymap payloads. The
+        return value is the :meth:`stats` counts from before the clear,
+        so a caller can report what went; afterwards :meth:`stats` is all
+        zeros. Only rows in this database are touched -- no file outside
+        it is read, written or removed.
+        """
+        with self._connection:
+            counts = self.stats()
+            self._connection.execute("DELETE FROM record_wave_set")
+            self._connection.execute("DELETE FROM wave_set_waveform")
+            self._connection.execute("DELETE FROM wave_set_sample")
+            self._connection.execute("DELETE FROM wave_set")
+            self._connection.execute("DELETE FROM sample_data")
+            self._connection.execute("DELETE FROM sample_keymap")
+        return counts
 
     def stats(self) -> dict[str, int]:
         """The row counts: ``samples``, ``keymaps``, ``sets`` and ``links``."""

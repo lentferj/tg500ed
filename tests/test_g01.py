@@ -235,8 +235,11 @@ def test_importer_reads_a_g01_as_tg500_records(tmp_path: Path) -> None:
 
 def test_importer_refuses_a_wave_g01(tmp_path: Path) -> None:
     path = _image(tmp_path / "wave.G01", g01.WAVE_SIGNATURE)
-    with pytest.raises(importer.ImportFormatError, match="wave/sample"):
+    with pytest.raises(importer.ImportFormatError) as excinfo:
         importer.read_import(str(path))
+    message = str(excinfo.value)
+    assert "no records to import" in message
+    assert "record disk" in message
 
 
 def test_db_import_accepts_a_g01(tmp_path: Path) -> None:
