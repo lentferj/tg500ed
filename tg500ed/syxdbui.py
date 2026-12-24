@@ -618,7 +618,7 @@ class Tg500LibraryScreen(LibraryScreen):
         token = object()
         cancel = threading.Event()
         progress_screen = LibraryIngestProgressScreen(
-            verb="importing", on_stop=self._request_ingest_stop
+            verb="reading", on_stop=self._request_ingest_stop
         )
         self._import_token = token
         self._ingest_token = token
@@ -669,6 +669,25 @@ class Tg500LibraryScreen(LibraryScreen):
             return None
         return text
 
+    def _ingest_reporter(
+        self,
+        progress_screen: LibraryIngestProgressScreen,
+        verb: str,
+    ) -> Callable[[int, int, str], None]:
+        """A worker-thread progress callback showing ``verb done/total``."""
+
+        def show(done: int, total: int, display: str) -> None:
+            progress_screen.verb = verb
+            progress_screen.set_progress(done, total, display)
+
+        def report(done: int, total: int, display: str) -> None:
+            try:
+                self.app.call_from_thread(show, done, total, display)
+            except Exception:
+                pass
+
+        return report
+
     def _run_ingest_worker(
         self,
         path: str,
@@ -678,14 +697,8 @@ class Tg500LibraryScreen(LibraryScreen):
         cancel: threading.Event,
     ) -> None:
         """Run the ingest service off the UI thread; post back to it."""
-
-        def progress(done: int, total: int, display: str) -> None:
-            try:
-                self.app.call_from_thread(
-                    progress_screen.set_progress, done, total, display
-                )
-            except Exception:
-                pass
+        reading = self._ingest_reporter(progress_screen, "reading")
+        progress = self._ingest_reporter(progress_screen, "importing")
 
         def run_ingest(store: Any) -> Any:
             return _ingest_function()(
@@ -695,6 +708,7 @@ class Tg500LibraryScreen(LibraryScreen):
                 policy=policy,
                 progress=progress,
                 cancel=cancel.is_set,
+                reading_progress=reading,
             )
 
         try:

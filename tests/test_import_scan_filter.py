@@ -31,8 +31,9 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-from tg500 import archiveimport, dumps, messages, syxdb
+from tg500 import dumps, messages, syxdb
 from tg500ed.libraryingest import import_path
+from vinsynlib import staging
 
 #: The suffixes a scan is expected to stage (mirrors the ingest set).
 SUPPORTED = (".syx", ".sysex", ".mid", ".midi", ".g01", ".g02", ".bin")
@@ -240,7 +241,7 @@ def test_stage_default_none_stages_every_suffix(tmp_path: Path) -> None:
     src = tmp_path / "src"
     _write(src / "notes.txt", TEXT_RECORD)
     _write(src / "voice.syx", _syx_bytes("Alpha", 0x11))
-    with archiveimport.stage_import_source(src) as staged:
+    with staging.stage_import_source(src) as staged:
         assert staged.issues == ()
         assert [item.display_path for item in staged.files] == [
             "notes.txt",
@@ -252,7 +253,7 @@ def test_stage_with_extensions_filters_directory_scan(tmp_path: Path) -> None:
     src = tmp_path / "src"
     _write(src / "notes.txt", TEXT_RECORD)
     _write(src / "voice.syx", _syx_bytes("Alpha", 0x11))
-    with archiveimport.stage_import_source(
+    with staging.stage_import_source(
         src, extensions=SUPPORTED
     ) as staged:
         assert staged.issues == ()
@@ -264,7 +265,7 @@ def test_stage_with_extensions_filters_archive_members(tmp_path: Path) -> None:
     archive.write_bytes(
         _tar_bytes({"notes.txt": TEXT_RECORD, "voice.syx": b"voice"})
     )
-    with archiveimport.stage_import_source(
+    with staging.stage_import_source(
         archive, extensions=list(SUPPORTED)
     ) as staged:
         assert staged.issues == ()
@@ -277,7 +278,7 @@ def test_stage_explicit_single_file_bypasses_extensions(
     tmp_path: Path,
 ) -> None:
     source = _write(tmp_path / "voice.txt", _raw_bytes("Rawtxt", 0x77))
-    with archiveimport.stage_import_source(
+    with staging.stage_import_source(
         source, extensions=SUPPORTED
     ) as staged:
         assert staged.issues == ()

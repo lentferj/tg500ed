@@ -31,11 +31,13 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from tg500 import archiveimport, sampleplan, syxdb, waveassets, wvall
+from tg500 import sampleplan, syxdb, waveassets, wvall
+from vinsynlib import staging
 
 __all__ = [
     "UNLINKED_MARKER",
@@ -134,7 +136,7 @@ def _looks_like_wave_source(value: str) -> bool:
     instead.  A plain (non-archive) ``.syx`` path is unaffected: it still
     qualifies via a sibling ``Samples`` directory or an embedded image.
     """
-    decoded = archiveimport.decode_archive_provenance(value)
+    decoded = staging.decode_archive_provenance(value)
     if decoded is not None:
         _archive, members = decoded
         innermost = members[-1] if members else ""
@@ -205,7 +207,7 @@ def _normalised_path(value: Any) -> str:
     if not text:
         return ""
     if (
-        archiveimport.decode_archive_provenance(text) is not None
+        staging.decode_archive_provenance(text) is not None
         or text.startswith(_ARCHIVE_PREFIX)
     ):
         return text
@@ -307,7 +309,7 @@ def _path_may_exist(value: str) -> bool:
     failure rather than :func:`reconcile` silently skipping it.
     """
     text = str(value)
-    decoded = archiveimport.decode_archive_provenance(text)
+    decoded = staging.decode_archive_provenance(text)
     if decoded is not None:
         archive, _members = decoded
         try:
@@ -354,7 +356,7 @@ def _capture_for_link(  # noqa: PLR0913 -- the capture options
     """
     # Only passed when asked for, so a store without the option still works.
     extra: dict[str, Any] = {} if skipped is None else {"skipped": skipped}
-    decoded = archiveimport.decode_archive_provenance(text)
+    decoded = staging.decode_archive_provenance(text)
     if decoded is not None or text.startswith(_ARCHIVE_PREFIX):
         if local_path is not None:
             staged_path = Path(local_path)
@@ -366,7 +368,9 @@ def _capture_for_link(  # noqa: PLR0913 -- the capture options
                     provenance=text,
                     **extra,
                 )
-        with archiveimport.materialize_source(text) as staged_path:
+        with staging.materialize_source(
+            text, temp_prefix="tg500-materialize-"
+        ) as staged_path:
             return store.capture_source(
                 staged_path,
                 period_ns=period_ns,
@@ -581,7 +585,7 @@ def capture_and_link(  # noqa: PLR0913 - the capture options are the call contra
             skipped=skipped,
         )
     except (
-        archiveimport.ArchiveError,
+        staging.ArchiveError,
         OSError,
         sqlite3.Error,
         waveassets.WaveAssetError,
@@ -614,7 +618,7 @@ def reconcile(
     Paths that no longer exist are skipped, so a library whose source disk is
     gone still opens; an archive provenance exists when its outermost
     archive does.  A path whose capture fails -- including a
-    :class:`tg500.wvall.WvallError` or :class:`tg500.archiveimport.ArchiveError`
+    :class:`tg500.wvall.WvallError` or :class:`vinsynlib.staging.ArchiveError`
     a store or helper lets escape -- is counted and skipped, never raised
     into the UI: when ``failures`` is given, each such path is appended to
     it, so ``len(failures)`` is the failure count while the return value
@@ -644,7 +648,7 @@ def reconcile(
                     failures=failures,
                 )
         except (
-            archiveimport.ArchiveError,
+            staging.ArchiveError,
             wvall.WvallError,
             waveassets.WaveAssetError,
             OSError,
@@ -660,6 +664,56 @@ def _device_state_path(library_path: str | None) -> Path:
     return Path(asset_path_for(library_path)).with_name("wave_device_state.json")
 
 
+def _verify_library_backup(path: Path) -> None:
+    """Require the snapshot to be a readable, intact SQLite database."""
+    uri = f"{path.resolve().as_uri()}?mode=ro"
+    connection = sqlite3.connect(uri, uri=True)
+    try:
+        rows = connection.execute("PRAGMA integrity_check").fetchall()
+    finally:
+        connection.close()
+    if rows != [("ok",)]:
+        raise waveassets.WaveAssetError(f"integrity check failed for {path}: {rows!r}")
+
+
+def _snapshot_library(library: Path, copy: Path) -> None:
+    """Create and verify a snapshot without opening the source for writing."""
+    with tempfile.NamedTemporaryFile(dir=copy.parent, delete=False) as temp:
+        temporary = Path(temp.name)
+    try:
+        uri = f"{library.resolve().as_uri()}?mode=ro"
+        source = sqlite3.connect(uri, uri=True)
+        try:
+            snapshot = sqlite3.connect(temporary)
+            try:
+                source.backup(snapshot)
+            finally:
+                snapshot.close()
+        finally:
+            source.close()
+        _verify_library_backup(temporary)
+        os.replace(temporary, copy)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _copy_companions(
+    library_path: str, target: Path
+) -> list[tuple[Path, Path]]:
+    copied: list[tuple[Path, Path]] = []
+    companions = (
+        Path(asset_path_for(library_path)),
+        _device_state_path(library_path),
+    )
+    for base in companions:
+        for source in (base, Path(f"{base}-wal"), Path(f"{base}-shm")):
+            if source.is_file():
+                copy = target / source.name
+                shutil.copy2(source, copy)
+                copied.append((source, copy))
+    return copied
+
+
 def backup_library(
     library_path: str | None,
     destination: str | Path,
@@ -668,45 +722,42 @@ def backup_library(
 ) -> list[tuple[Path, Path]]:
     """Copy the library, its sidecar and the device manifest into a directory.
 
-    Returns ``(source, copy)`` pairs for the files that existed.  A missing
-    file is skipped rather than failing the backup; an in-memory library has
-    nothing persistent to copy.  A non-empty destination is refused unless
-    ``force`` is set.
+    The library is opened read-only for an online SQLite snapshot including
+    committed WAL data, without running migrations; the copy must pass
+    ``PRAGMA integrity_check``); sidecar and device manifest travel as
+    companions with their journals, a missing companion is skipped.  Returns
+    ``(source, copy)`` pairs, library first; in-memory -> nothing; a missing
+    library file, a non-empty destination without ``force``, an unreadable
+    library or a failed integrity check raise ``WaveAssetError``.
     """
     if library_path in (None, ":memory:"):
         return []
-    target = Path(destination)
-    if target.exists():
-        if not target.is_dir():
+    library = Path(library_path)
+    if not library.is_file():
+        raise waveassets.WaveAssetError(f"library {library} does not exist")
+    try:
+        target = Path(destination)
+        if target.exists() and not target.is_dir():
             raise waveassets.WaveAssetError(f"{target} is not a directory")
-        if any(target.iterdir()) and not force:
+        if target.is_dir() and any(target.iterdir()) and not force:
             raise waveassets.WaveAssetError(
                 f"{target} is not empty; pass force to overwrite"
             )
-    target.mkdir(parents=True, exist_ok=True)
-    library = Path(str(library_path))
-    sources: list[Path] = [
-        library,
-        Path(asset_path_for(library_path)),
-        _device_state_path(library_path),
-    ]
-    # A WAL-mode SQLite database is only consistent together with its
-    # journal sidecars.  The shipped store uses the default rollback journal,
-    # but a database created or opened by another tool may not, so copy the
-    # sidecars whenever they exist.
-    for base in list(sources):
-        for suffix in ("-wal", "-shm"):
-            sidecar = Path(f"{base}{suffix}")
-            if sidecar.is_file():
-                sources.append(sidecar)
-    copied: list[tuple[Path, Path]] = []
-    for source in sources:
-        if not source.is_file():
-            continue
-        copy = target / source.name
-        shutil.copy2(source, copy)
-        copied.append((source, copy))
-    return copied
+        target.mkdir(parents=True, exist_ok=True)
+        copy = target / library.name
+        if copy.resolve() == library.resolve():
+            raise waveassets.WaveAssetError("backup destination is the live database")
+        if any(Path(f"{copy}{suffix}").exists() for suffix in ("-wal", "-shm")):
+            raise waveassets.WaveAssetError(
+                "backup destination has existing SQLite journals"
+            )
+        _snapshot_library(library, copy)
+
+        return [(library, copy), *_copy_companions(library_path, target)]
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        if isinstance(exc, waveassets.WaveAssetError):
+            raise
+        raise waveassets.WaveAssetError(str(exc)) from exc
 
 
 def needs_assets(record: Any) -> bool:

@@ -21,7 +21,7 @@
 During :func:`tg500ed.libraryingest.import_path` each archive member is
 already extracted in the staging tree (sibling ``Disk2``/``Samples``
 included), so capture must not decode the archive again through
-``archiveimport.materialize_source``.  The stored wave set still carries
+``staging.materialize_source``.  The stored wave set still carries
 the durable ``archive-v1:`` provenance.  Without a usable staged path,
 capture materialises the archive exactly as before.
 """
@@ -37,9 +37,10 @@ from typing import Any
 
 import pytest
 
-from tg500 import archiveimport, dumps, messages, syxdb, waveassets, wvall
+from tg500 import dumps, messages, syxdb, waveassets, wvall
 from tg500ed import libraryassets
 from tg500ed.libraryingest import import_path
+from vinsynlib import staging
 
 _WORDS: tuple[int, ...] = (100, -100, 200, -200) + (0,) * 252 + (300, -300, 400, -400)
 
@@ -188,7 +189,7 @@ def _write_zip(path: Path, members: dict[str, bytes]) -> Path:
 
 def _provenance_for(zip_path: Path, member: str) -> str:
     """Stage ``zip_path`` just long enough to learn a member's provenance."""
-    with archiveimport.stage_import_source(zip_path) as staged:
+    with staging.stage_import_source(zip_path) as staged:
         for item in staged.files:
             if item.display_path.endswith(f"!{member}"):
                 return item.provenance
@@ -196,9 +197,9 @@ def _provenance_for(zip_path: Path, member: str) -> str:
 
 
 def _spy_on_materialize(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Count ``archiveimport.materialize_source`` calls, delegating."""
+    """Count ``staging.materialize_source`` calls, delegating."""
     calls: list[str] = []
-    original = archiveimport.materialize_source
+    original = staging.materialize_source
 
     @contextmanager
     def counting(provenance: str, **kwargs: Any) -> Iterator[Path]:
@@ -206,7 +207,7 @@ def _spy_on_materialize(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         with original(provenance, **kwargs) as staged:
             yield staged
 
-    monkeypatch.setattr(archiveimport, "materialize_source", counting)
+    monkeypatch.setattr(staging, "materialize_source", counting)
     return calls
 
 
@@ -330,7 +331,7 @@ def test_capture_with_local_path_avoids_materializing_missing_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     staged = _source(tmp_path / "staged" / "Disk1" / "set.G01")
-    provenance = archiveimport.encode_archive_provenance(
+    provenance = staging.encode_archive_provenance(
         tmp_path / "missing.zip", ("Disk1/set.G01",)
     )
     calls = _spy_on_materialize(monkeypatch)
@@ -407,7 +408,7 @@ def test_unusable_local_path_falls_back_to_materialize(
 def test_unusable_local_path_with_missing_archive_records_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    provenance = archiveimport.encode_archive_provenance(
+    provenance = staging.encode_archive_provenance(
         tmp_path / "missing.zip", ("Disk1/set.G01",)
     )
     calls = _spy_on_materialize(monkeypatch)
@@ -451,7 +452,7 @@ def test_staged_capture_only_links_user_wave_voice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     staged = _source(tmp_path / "staged" / "Disk1" / "set.G01")
-    provenance = archiveimport.encode_archive_provenance(
+    provenance = staging.encode_archive_provenance(
         tmp_path / "missing.zip", ("Disk1/set.G01",)
     )
     calls = _spy_on_materialize(monkeypatch)

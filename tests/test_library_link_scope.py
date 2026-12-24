@@ -33,8 +33,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from tg500 import archiveimport, dumps, messages, sampleplan, sds, waveassets, wvall
+from tg500 import dumps, messages, sampleplan, sds, waveassets, wvall
 from tg500ed import libraryassets
+from vinsynlib import staging
 
 # Two samples in one waveform: the first PCM words at base 0, the second at
 # base 0x100 (a base low byte is shared with the loop field, so it is 0).
@@ -233,9 +234,7 @@ def test_only_the_user_wave_voice_is_linked(tmp_path: Path) -> None:
 
 def test_archive_syx_provenance_is_not_auto_discovered(tmp_path: Path) -> None:
     def provenance(member: str) -> str:
-        return archiveimport.encode_archive_provenance(
-            tmp_path / "pack.zip", (member,)
-        )
+        return staging.encode_archive_provenance(tmp_path / "pack.zip", (member,))
 
     rows = [
         SimpleNamespace(source_path=provenance("Disk1/set.G01")),
@@ -253,9 +252,7 @@ def test_direct_capture_still_materialises_syx_archive_provenance(
     tmp_path: Path,
 ) -> None:
     user_bank = sampleplan.VOICE_WAVE_USER_BANK
-    frame = messages.bulk_dump(
-        0, dumps.FMT_VOICE, 0, 0, _voice_payload(bank=user_bank)
-    )
+    frame = messages.bulk_dump(0, dumps.FMT_VOICE, 0, 0, _voice_payload(bank=user_bank))
     zip_path = _write_zip(
         tmp_path / "pack.zip",
         {
@@ -264,9 +261,7 @@ def test_direct_capture_still_materialises_syx_archive_provenance(
             "Disk1/Samples/sample01.syx": _sds_bytes(1, (13, 14)),
         },
     )
-    provenance = archiveimport.encode_archive_provenance(
-        zip_path, ("Disk1/voice.syx",)
-    )
+    provenance = staging.encode_archive_provenance(zip_path, ("Disk1/voice.syx",))
     performance = _row(1, provenance, dumps.PERFORMANCE, _performance_payload())
     user = _row(2, provenance, dumps.VOICE, _voice_payload(bank=user_bank))
     rows = [performance, user]

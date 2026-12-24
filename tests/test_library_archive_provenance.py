@@ -34,8 +34,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from tg500 import archiveimport, dumps, messages, sds, waveassets, wvall
+from tg500 import dumps, messages, sds, waveassets, wvall
 from tg500ed import libraryassets
+from vinsynlib import staging
 
 # Two samples in one waveform: the first PCM words at base 0, the second at
 # base 0x100 (a base low byte is shared with the loop field, so it is 0).
@@ -178,7 +179,7 @@ def _write_zip(path: Path, members: dict[str, bytes]) -> Path:
 
 def _provenance_for(zip_path: Path, member: str) -> str:
     """Stage ``zip_path`` just long enough to learn a member's provenance."""
-    with archiveimport.stage_import_source(zip_path) as staged:
+    with staging.stage_import_source(zip_path) as staged:
         for item in staged.files:
             if item.display_path.endswith(f"!{member}"):
                 return item.provenance
@@ -202,7 +203,7 @@ def test_capture_with_provenance_override_stores_exact_provenance(
     tmp_path: Path,
 ) -> None:
     source = _source(tmp_path / "Disk1" / "set.G01")
-    provenance = archiveimport.encode_archive_provenance(
+    provenance = staging.encode_archive_provenance(
         tmp_path / "pack.zip", ("Disk1/set.G01",)
     )
     with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:
@@ -350,7 +351,7 @@ def test_recapture_after_staged_temp_deleted(tmp_path: Path) -> None:
     library = _Library(rows)
     failures: list[str] = []
     with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:
-        with archiveimport.stage_import_source(zip_path) as staged:
+        with staging.stage_import_source(zip_path) as staged:
             assert staged.root is not None
             staged_root = staged.root
             member = next(
@@ -419,7 +420,7 @@ def test_reconcile_recaptures_archive_provenance(tmp_path: Path) -> None:
 
 def test_wave_source_paths_archive_member_suffixes(tmp_path: Path) -> None:
     def provenance(member: str) -> str:
-        return archiveimport.encode_archive_provenance(
+        return staging.encode_archive_provenance(
             tmp_path / "pack.zip", (member,)
         )
 
@@ -487,8 +488,8 @@ def test_malformed_archive_records_failure_without_raising(tmp_path: Path) -> No
     corrupt.write_bytes(b"not a zip")
     provenances = [
         "archive-v1:not-json",
-        archiveimport.encode_archive_provenance(corrupt, ("Disk1/set.G01",)),
-        archiveimport.encode_archive_provenance(
+        staging.encode_archive_provenance(corrupt, ("Disk1/set.G01",)),
+        staging.encode_archive_provenance(
             tmp_path / "missing.zip", ("Disk1/set.G01",)
         ),
     ]

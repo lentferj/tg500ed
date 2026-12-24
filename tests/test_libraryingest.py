@@ -26,9 +26,10 @@ from typing import Any
 
 import pytest
 
-from tg500 import archiveimport, dumps, importer, messages, syxdb
+from tg500 import dumps, importer, messages, syxdb
 from tg500ed import libraryassets, libraryingest
 from tg500ed.libraryingest import IngestIssue, IngestSummary, import_path
+from vinsynlib import staging
 from vinsynlib.syxdb import DuplicatePolicy
 
 
@@ -162,9 +163,9 @@ def test_zip_member_imported_with_archive_provenance(tmp_path: Path) -> None:
     assert row.source_slot == 7
     assert row.source_path.startswith("archive-v1:")
     assert "tg500-import-" not in row.source_path
-    decoded = archiveimport.decode_archive_provenance(row.source_path)
+    decoded = staging.decode_archive_provenance(row.source_path)
     assert decoded == (archive, ("Disk1/voice.syx",))
-    with archiveimport.materialize_source(row.source_path) as staged:
+    with staging.materialize_source(row.source_path) as staged:
         assert staged.read_bytes() == member_data
         source = importer.read_import(str(staged))
     assert [record.name for record in source.records] == ["Zipvoice"]
@@ -187,9 +188,9 @@ def test_single_file_compression_imported_with_provenance(
     assert summary.imported == 1
     assert summary.issues == ()
     assert len(rows) == 1
-    decoded = archiveimport.decode_archive_provenance(rows[0].source_path)
+    decoded = staging.decode_archive_provenance(rows[0].source_path)
     assert decoded == (archive, ("voice.syx",))
-    with archiveimport.materialize_source(rows[0].source_path) as staged:
+    with staging.materialize_source(rows[0].source_path) as staged:
         assert staged.read_bytes() == member_data
 
 
@@ -240,39 +241,6 @@ def test_progress_callbacks_called_per_file(tmp_path: Path) -> None:
         summary = import_path(src, library, progress=progress)
     assert summary.imported == 2
     assert calls == [(1, 2, "a.syx"), (2, 2, "b.syx")]
-
-
-def test_cancel_stops_further_files(tmp_path: Path) -> None:
-    src = tmp_path / "src"
-    _write_voice(src / "a.syx", "Alpha", 0x11)
-    _write_voice(src / "b.syx", "Beta", 0x22)
-    _write_voice(src / "c.syx", "Gamma", 0x33)
-    calls: list[tuple[int, int, str]] = []
-    with _library(tmp_path / "lib.db") as library:
-        summary = import_path(
-            src,
-            library,
-            progress=lambda done, total, display: calls.append((done, total, display)),
-            cancel=lambda: bool(calls),
-        )
-        rows = library.list_records()
-    assert summary.cancelled is True
-    assert summary.imported == 1
-    assert summary.scanned == 1
-    assert calls == [(1, 3, "a.syx")]
-    assert [row.name for row in rows] == ["Alpha"]
-
-
-def test_cancel_before_first_file(tmp_path: Path) -> None:
-    src = tmp_path / "src"
-    _write_voice(src / "a.syx", "Alpha", 0x11)
-    with _library(tmp_path / "lib.db") as library:
-        summary = import_path(src, library, cancel=lambda: True)
-        rows = library.list_records()
-    assert summary.cancelled is True
-    assert summary.imported == 0
-    assert summary.scanned == 0
-    assert rows == []
 
 
 # --- sample capture ------------------------------------------------------------

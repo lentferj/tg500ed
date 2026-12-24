@@ -51,7 +51,7 @@ corrupt `.G01` or a random `.syx` outside these cases is still reported.
 
 Archives are expanded member by member into a private temporary directory
 (removed when staging ends); a member's own path is never trusted. The
-defaults in `tg500.archiveimport.ArchiveLimits` are:
+defaults in `vinsynlib.staging.ArchiveLimits` are:
 
 | Limit | Default |
 | --- | --- |
@@ -111,16 +111,23 @@ On the library screen (`L`), `I` opens a file picker that may answer with a
 whole folder:
 
 - press `enter` on a file to import that file or archive;
-- navigate into directories with `↑↓` and `enter` (`..` walks up), or press
-  **`ctrl+d`** to select the picker's current directory as the import
-  source, filter or no filter. The folder is then imported recursively.
+- navigate into directories with `↑↓` and `enter` (`..` walks up);
+  `⌫` with an empty filter also walks up, and `home` returns to the
+  folder the picker opened in. Press **`ctrl+d`** (**use this folder**)
+  to import the picker's current directory, filter or no filter. The
+  folder is then imported recursively, and the next `I` opens the
+  picker at the imported folder's parent.
 
 After the duplicate-policy question, the import runs on a background worker
 behind a progress screen showing `done/total`, a bar, and the current
-display path (archive members keep their `!` chain). Pressing `esc` or `q`
-requests a cooperative stop: the screen shows “stopping after the current
+display path (archive members keep their `!` chain): first `reading n/N` while
+every file is read, then `importing n/N` while each one is stored.
+Pressing `esc` or `q` requests a cooperative stop: the screen shows “stopping after the current
 file …”, no further files are attempted, and rows already inserted stay
-inserted. Sample capture runs on that worker with a store opened on the
+inserted. Every file is read before the first one is stored, so a stop while
+files are still being read stores nothing. Each file is stored whole or not
+at all: a library store failure rolls that file back, is reported once, and
+ends the import. Sample capture runs on that worker with a store opened on the
 worker thread for a persistent sidecar — the library screen's own store
 stays on the UI thread and is never handed to the worker. With an in-memory
 (or unavailable) store the worker imports records without capturing, and
@@ -209,11 +216,14 @@ Exit codes:
 
 Clearing is a library-screen action only; there is no CLI clear command.
 Pressing `C` on the library screen starts a three-step confirmation. The
-clear service itself makes and verifies a backup first: under an advisory
-lock it copies the library, its asset sidecar and the device manifest into
-a fresh `library-clear-` safety directory, opens the copy read-only, and
-requires `PRAGMA integrity_check` to pass with the same record count and
-asset stats as the live stores. A lock, backup or verification failure
+clear service is vinsynlib's `clear_library`: it takes a lock file beside
+the library (`fcntl` on POSIX, `msvcrt` on Windows), copies the library,
+its asset sidecar and the device manifest into a fresh `library-clear-`
+safety directory as an online SQLite snapshot, and verifies the copy before
+anything is deleted. The library copy must pass `PRAGMA integrity_check`
+and hold the same record count, the sidecar copy the same asset stats, and
+the manifest copy the same size and CRC-32; other library writers are held
+off until the delete commits. A lock, backup or verification failure
 refuses the clear with nothing changed; on success the status line names
 the backup directory.
 

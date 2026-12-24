@@ -16,8 +16,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 from tg500 import dumps, messages, sds, syxdb, waveassets, wvall
 from tg500ed import libraryassets
 
@@ -126,8 +124,6 @@ def _capturable_source(tmp_path: Path) -> Path:
 
 
 def test_asset_path_for_follows_the_library(tmp_path: Path, monkeypatch: Any) -> None:
-    from tg500 import syxdb
-
     library = tmp_path / "library.db"
     assert libraryassets.asset_path_for(str(library)) == str(
         tmp_path / "wave_assets.sqlite"
@@ -261,31 +257,6 @@ def test_helpers_tolerate_no_store() -> None:
     assert libraryassets.reconcile(None, library) == 0
 
 
-def test_backup_library_copies_the_library_and_sidecar(tmp_path: Path) -> None:
-    library = tmp_path / "library.db"
-    with syxdb.SyxLibrary(str(library)):
-        pass
-    sidecar = Path(libraryassets.asset_path_for(str(library)))
-    with waveassets.WaveAssetStore(sidecar):
-        pass
-    state = sidecar.with_name("wave_device_state.json")
-    state.write_text("{}", encoding="utf-8")
-
-    destination = tmp_path / "backup"
-    copied = libraryassets.backup_library(str(library), destination)
-    assert {copy.name for _source, copy in copied} == {
-        "library.db",
-        "wave_assets.sqlite",
-        "wave_device_state.json",
-    }
-    assert (destination / "library.db").is_file()
-
-    with pytest.raises(waveassets.WaveAssetError):
-        libraryassets.backup_library(str(library), destination)
-    assert len(libraryassets.backup_library(str(library), destination, force=True)) == 3
-    assert libraryassets.backup_library(":memory:", tmp_path / "memory") == []
-
-
 def test_wave_source_paths_scans_a_bounded_prefix(tmp_path: Path) -> None:
     """The embedded-image test reads only a prefix, not the whole file."""
     plain = tmp_path / "disk.G01x"  # suffix is not a wave container
@@ -303,23 +274,3 @@ def test_wave_source_paths_scans_a_bounded_prefix(tmp_path: Path) -> None:
     assert libraryassets.wave_source_paths(
         [SimpleNamespace(source_path=str(real))]
     ) == [str(real)]
-
-
-def test_backup_library_copies_wal_sidecars(tmp_path: Path) -> None:
-    """A WAL-mode database is backed up with its -wal and -shm files."""
-    library = tmp_path / "library.db"
-    with syxdb.SyxLibrary(str(library)):
-        pass
-    Path(f"{library}-wal").write_bytes(b"wal")
-    Path(f"{library}-shm").write_bytes(b"shm")
-
-    destination = tmp_path / "backup"
-    copied = libraryassets.backup_library(str(library), destination)
-
-    assert {copy.name for _source, copy in copied} >= {
-        "library.db",
-        "library.db-wal",
-        "library.db-shm",
-    }
-    assert (destination / "library.db-wal").read_bytes() == b"wal"
-    assert (destination / "library.db-shm").read_bytes() == b"shm"

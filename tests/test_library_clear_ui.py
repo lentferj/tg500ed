@@ -29,6 +29,7 @@ from tg500ed.app import Tg500edApp
 from tg500ed.demo import DemoDevice
 from tg500ed.libraryclear import LibraryClearError
 from tg500ed.syxdbui import LIBRARY_KEY_HINTS, Tg500LibraryScreen
+from vinsynlib import syxdb as shared_syxdb
 from vinsynlib.ui.confirm import ConfirmScreen
 from vinsynlib.ui.prompt import PromptScreen
 
@@ -310,10 +311,10 @@ async def test_backup_failure_refuses_and_leaves_data(
     library_path, _sidecar, device_state = _seed(tmp_path, "backup-fail")
     before = _device_snapshot(device_state)
 
-    def fake_backup(path: str, destination: Path) -> list[tuple[Path, Path]]:
+    def fake_backup(*args: Any, **kwargs: Any) -> list[tuple[Path, Path]]:
         raise OSError("disk full")
 
-    monkeypatch.setattr("tg500ed.libraryassets.backup_library", fake_backup)
+    monkeypatch.setattr(shared_syxdb.SyxLibrary, "backup_to", fake_backup)
     app = _make_app(library_path)
     async with app.run_test() as pilot:
         await pilot.pause()

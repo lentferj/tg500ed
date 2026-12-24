@@ -27,12 +27,14 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tg500 import dumps, syxdb, waveassets
 from tg500ed import libraryassets
 from tg500ed.libraryclear import LibraryClearError, clear_library
+from vinsynlib import syxdb as shared_syxdb
 
 _EXPECTED_ASSETS = {"samples": 1, "keymaps": 1, "sets": 1, "links": 1}
 _ZERO_ASSETS = {"samples": 0, "keymaps": 0, "sets": 0, "links": 0}
@@ -291,21 +293,23 @@ def test_backup_failure_leaves_data_untouched(
     library_path, sidecar, device_state = _paths(tmp_path, f"fail-{mode}")
     backup_dir = tmp_path / f"fail-{mode}-backup"
     before = _device_snapshot(device_state)
-    real_backup = libraryassets.backup_library
+    real_backup = shared_syxdb.SyxLibrary.backup_to
 
-    def fake_backup(path: str, destination: Path) -> list[tuple[Path, Path]]:
+    def fake_backup(
+        self: Any, destination: Any, **kwargs: Any
+    ) -> list[tuple[Path, Path]]:
         if mode == "raise":
             raise OSError("disk full")
         if mode == "noop":
             return []
-        copied = real_backup(path, destination)
+        copied = real_backup(self, destination, **kwargs)
         # Corrupt every copied file (WAL sidecars included): corrupting
         # only the main database would be masked by its copied -wal.
         for _source, copy in copied:
             copy.write_bytes(b"not a database")
         return copied
 
-    monkeypatch.setattr("tg500ed.libraryassets.backup_library", fake_backup)
+    monkeypatch.setattr(shared_syxdb.SyxLibrary, "backup_to", fake_backup)
 
     with (
         syxdb.SyxLibrary(str(library_path)) as library,
@@ -393,7 +397,7 @@ def test_records_failure_after_assets_clear_raises_and_keeps_backup(
         def boom() -> int:
             raise RuntimeError("clear refused")
 
-        monkeypatch.setattr(library, "clear_records", boom)
+        monkeypatch.setattr(library.shared, "clear_records", boom)
 
         with pytest.raises(LibraryClearError, match="clear refused"):
             clear_library(library, store, backup_dir=backup_dir)
