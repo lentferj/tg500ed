@@ -452,9 +452,43 @@ def test_parse_voice_wave_reads_a_14_bit_preset_wave_number() -> None:
     assert sampleplan.parse_voice_wave(_voice_payload(number=0x3FFF)).number == 0x3FFF
 
 
-def test_parse_voice_wave_rejects_an_unknown_bank() -> None:
-    with pytest.raises(sampleplan.SamplePlanError, match="bank"):
-        sampleplan.parse_voice_wave(_voice_payload(bank=4))
+def test_parse_voice_wave_rejects_undocumented_bank_byte_bits() -> None:
+    # b0-b1 are the bank and b2 the reverse switch; anything above is unknown.
+    for byte in (0x08, 0x10, 0x40, 0x0B):
+        with pytest.raises(sampleplan.SamplePlanError, match="bank byte"):
+            sampleplan.parse_voice_wave(_voice_payload(bank=byte))
+
+
+@pytest.mark.parametrize(
+    ("byte", "bank", "reverse"),
+    [(0, 0, False), (3, 3, False), (4, 0, True), (5, 1, True), (7, 3, True)],
+)
+def test_parse_voice_wave_reads_the_bank_and_the_reverse_switch(
+    byte: int, bank: int, reverse: bool
+) -> None:
+    wave = sampleplan.parse_voice_wave(_voice_payload(bank=byte, number=5))
+    assert (wave.bank, wave.number, wave.reverse) == (bank, 5, reverse)
+
+
+def test_a_reversed_user_voice_is_the_same_wave_and_needs_samples() -> None:
+    plain = sampleplan.parse_voice_wave(_voice_payload(bank=3, number=2))
+    reversed_ = sampleplan.parse_voice_wave(_voice_payload(bank=7, number=2))
+    assert plain == reversed_  # reverse is not part of the wave's identity
+    assert sampleplan.payload_needs_samples("voice", _voice_payload(bank=7))
+    assert not sampleplan.payload_needs_samples("voice", _voice_payload(bank=4))
+
+
+def test_remap_voice_wave_keeps_the_reverse_switch() -> None:
+    reversed_user = _voice_payload(bank=7, number=0)
+    remapped = sampleplan.remap_voice_wave(reversed_user, 9)
+    assert remapped[sampleplan.VOICE_WAVE_BANK_OFFSET] == 7
+    assert sampleplan.parse_voice_wave(remapped).number == 9
+    # a reversed preset voice becomes a user voice, still reversed
+    from_preset = sampleplan.remap_voice_wave(_voice_payload(bank=4), 3)
+    assert from_preset[sampleplan.VOICE_WAVE_BANK_OFFSET] == 7
+    # and a plain one is unchanged in behaviour
+    plain = sampleplan.remap_voice_wave(_voice_payload(bank=0), 3)
+    assert plain[sampleplan.VOICE_WAVE_BANK_OFFSET] == 3
 
 
 def test_parse_voice_wave_rejects_a_wave_number_over_14_bits() -> None:

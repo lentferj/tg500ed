@@ -68,6 +68,11 @@ VOICE_WAVE_BANK_OFFSET: int = 119
 #: The ``0065VC`` voice payload offset of the 14-bit wave number, MS7 first.
 VOICE_WAVE_NUMBER_OFFSET: int = 120
 
+#: Bits of the bank byte: the bank is b0-b1, the reverse switch is b2.
+VOICE_WAVE_BANK_MASK: int = 0b011
+VOICE_WAVE_REVERSE_BIT: int = 0b100
+VOICE_WAVE_BANK_BYTE_MASK: int = VOICE_WAVE_BANK_MASK | VOICE_WAVE_REVERSE_BIT
+
 #: The voice payload bytes the wave reference spans: bank plus wave number.
 VOICE_WAVE_FIELD_LENGTH: int = VOICE_WAVE_NUMBER_OFFSET + 2
 
@@ -135,6 +140,9 @@ class VoiceWave:
 
     bank: int
     number: int
+    #: The voice's reverse switch (bit 2 of the bank byte).  Not part of the
+    #: wave's identity, so it is left out of equality and hashing.
+    reverse: bool = field(default=False, compare=False)
 
     @property
     def bank_name(self) -> str:
@@ -146,28 +154,35 @@ def parse_voice_wave(payload: bytes) -> VoiceWave:
     """Read a voice's wave bank and wave number from its ``0065VC`` payload.
 
     ``payload`` is the 206-byte data area of a voice record.  Offset 119 holds
-    the wave memory bank (0 pre1, 1 pre2, 2 card, 3 int/user RAM) and offsets
-    120-121 the 14-bit wave number, most significant seven bits first.  Raises
-    :class:`SamplePlanError` for a payload shorter than the field, a bank
-    outside 0..3, or wave-number bytes that do not fit 14 bits.
+    the wave memory bank in bits 0-1 (0 pre1, 1 pre2, 2 card, 3 int/user RAM)
+    and the voice's reverse switch in bit 2 (the ``tg500e2`` data list: "wave
+    memory bank b0,b1 / reverse switch b2"); offsets 120-121 hold the 14-bit
+    wave number, most significant seven bits first.  A reversed voice names
+    the same wave, so it must not be mistaken for an unreadable bank.  Raises
+    :class:`SamplePlanError` for a payload shorter than the field, bits above
+    the reverse switch (undocumented, so not guessed at), or wave-number
+    bytes that do not fit 14 bits.
     """
     if len(payload) < VOICE_WAVE_FIELD_LENGTH:
         raise SamplePlanError(
             f"voice payload is {len(payload)} bytes; "
             f"the wave bank/number need at least {VOICE_WAVE_FIELD_LENGTH}"
         )
-    bank = payload[VOICE_WAVE_BANK_OFFSET]
-    if bank >= len(VOICE_WAVE_BANKS):
+    bank_byte = payload[VOICE_WAVE_BANK_OFFSET]
+    if bank_byte & ~VOICE_WAVE_BANK_BYTE_MASK:
         raise SamplePlanError(
-            f"voice wave bank {bank} is not one of 0..{len(VOICE_WAVE_BANKS) - 1}"
+            f"voice wave bank byte 0x{bank_byte:02X} has bits set beyond the "
+            f"bank (b0-b1) and reverse switch (b2)"
         )
+    bank = bank_byte & VOICE_WAVE_BANK_MASK
+    reverse = bool(bank_byte & VOICE_WAVE_REVERSE_BIT)
     high = payload[VOICE_WAVE_NUMBER_OFFSET]
     low = payload[VOICE_WAVE_NUMBER_OFFSET + 1]
     if high > 0x7F or low > 0x7F:
         raise SamplePlanError(
             f"voice wave number bytes 0x{high:02X} 0x{low:02X} do not fit 14 bits"
         )
-    return VoiceWave(bank=bank, number=(high << 7) | low)
+    return VoiceWave(bank=bank, number=(high << 7) | low, reverse=reverse)
 
 
 def payload_needs_samples(kind: str | None, payload: bytes) -> bool:
@@ -196,7 +211,8 @@ def remap_voice_wave(payload: bytes, wave_number: int) -> bytes:
     """Return ``payload`` with its wave reference set to user-RAM waveform.
 
     A TG500 user waveform always lives in the internal/user bank (3), so the
-    bank byte is set rather than preserved.  ``wave_number`` is the planned
+    bank bits (b0-b1) are set rather than preserved.  The reverse switch (b2)
+    is the voice's own setting and is kept.  ``wave_number`` is the planned
     target waveform number, 0..63.  The rest of the voice payload is untouched.
     Raises :class:`SamplePlanError` for a short payload or an out-of-range
     target.
@@ -211,7 +227,9 @@ def remap_voice_wave(payload: bytes, wave_number: int) -> bytes:
             f"target waveform {wave_number} is outside the TG500 user range 0..63"
         )
     out = bytearray(payload)
-    out[VOICE_WAVE_BANK_OFFSET] = VOICE_WAVE_USER_BANK
+    out[VOICE_WAVE_BANK_OFFSET] = (
+        out[VOICE_WAVE_BANK_OFFSET] & ~VOICE_WAVE_BANK_MASK
+    ) | VOICE_WAVE_USER_BANK
     out[VOICE_WAVE_NUMBER_OFFSET] = (wave_number >> 7) & 0x7F
     out[VOICE_WAVE_NUMBER_OFFSET + 1] = wave_number & 0x7F
     return bytes(out)
