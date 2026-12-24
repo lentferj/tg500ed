@@ -14,7 +14,7 @@ before the red status.
 
 from __future__ import annotations
 
-from tg500ed.ui.busy import BusyScreen
+from vinsynlib.ui.busy import BusyScreen
 
 __all__ = ["ImportPlanningScreen"]
 
@@ -25,8 +25,12 @@ class ImportPlanningScreen(BusyScreen):
     prefix = "import-planning"
 
     def __init__(self, message: str = "Resolving the import plan ...") -> None:
+        # Esc is not swallowed because it must reach the app, which cancels
+        # the destination read (``Tg500edApp.on_key``); ``q`` and ``w`` still
+        # stop here so neither can quit or start a write underneath.
         super().__init__(
             message,
             title="Import",
             waiting="Still resolving the destination banks; please wait ...",
+            swallow=("q", "w"),
         )

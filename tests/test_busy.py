@@ -14,7 +14,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import LoadingIndicator, Static
 
-from tg500ed.ui.busy import BusyScreen, run_busy
+from vinsynlib.ui.busy import BusyScreen, run_busy
 
 
 class _Host(App[None]):

@@ -7,7 +7,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Static
 
 from tg500ed.app import HelpModal, Tg500edApp
-from tg500ed.screens.help import HELP_SECTIONS, format_help, help_table
+from tg500ed.screens.help import HELP_SECTIONS, format_help
 
 
 def test_help_text_wraps_with_hanging_indent() -> None:
@@ -34,14 +34,6 @@ def test_help_sections_cover_the_main_entry_points() -> None:
         "clear search",
     ):
         assert token in text
-
-
-def test_table_has_a_wrapping_description_column() -> None:
-    table = help_table()
-    assert len(table.columns) == 2
-    description = table.columns[1]
-    assert description.overflow == "fold"
-    assert description.no_wrap is False
 
 
 @pytest.mark.asyncio

@@ -33,8 +33,7 @@ from textual import work
 from textual.actions import SkipAction
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, VerticalScroll
-from textual.screen import ModalScreen
+from textual.containers import Horizontal
 from textual.widgets import DataTable, Header, Input, Static
 
 from tg500 import (
@@ -72,16 +71,17 @@ from tg500ed.safety import new_safety_dir
 from tg500ed.screens.backup import BackupModal, BackupScreen
 from tg500ed.screens.editor import EditorScreen
 from tg500ed.screens.file_picker import FilePickerScreen, start_folder
-from tg500ed.screens.help import help_table
+from tg500ed.screens.help import DEMO_FOOTER, HELP_SECTIONS
 from tg500ed.screens.remote import RemoteScreen
 from tg500ed.screens.undo import UndoScreen
 from tg500ed.terms import plural_for_kind
-from tg500ed.ui.busy import run_busy
-from tg500ed.ui.legend import BrowserLegend, Legend
+from tg500ed.ui.legend import BrowserLegend
 from tg500ed.ui.status import status_class
 from vinsynlib.favorites import Favorites
 from vinsynlib.midi import bidirectional_ports
+from vinsynlib.ui.busy import run_busy
 from vinsynlib.ui.confirm import ConfirmScreen
+from vinsynlib.ui.help import HelpModal
 from vinsynlib.ui.modals import (
     CategoryScreen,
     RatingFilter,
@@ -97,66 +97,6 @@ _SETUP_BINDINGS = model.bind_table(params.SETUP)
 
 #: Distinguishes "the asset store was never opened" from an opened ``None``.
 _UNSET = object()
-
-
-class HelpModal(ModalScreen[None]):
-    """The shared key map, opened with ``?``.
-
-    Given ``sections`` it shows that help instead -- the library and dedupe
-    windows pass their own, so ``?`` explains the window it was pressed in.
-    """
-
-    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
-        Binding("escape", "close", "Close", show=True),
-        Binding("q", "close", "Close", show=True),
-        Binding("question_mark", "close", "Close", show=True),
-    ]
-
-    CSS = """
-    HelpModal { align: center middle; }
-    #help-scroll {
-        width: 90%;
-        max-width: 120;
-        height: auto;
-        max-height: 85%;
-        padding: 1 2;
-        border: round $panel;
-    }
-    #help { width: 100%; height: auto; }
-    #help-title { width: 90%; max-width: 120; text-style: bold; }
-    """
-
-    def __init__(
-        self,
-        sections: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] | None = None,
-        *,
-        title: str = "",
-    ) -> None:
-        super().__init__()
-        self._sections = sections
-        self._title = title
-
-    def compose(self) -> ComposeResult:
-        if self._title:
-            yield Static(self._title, id="help-title", markup=False)
-        with VerticalScroll(id="help-scroll"):
-            if self._sections is None:
-                yield Static(help_table(), id="help")
-            else:
-                yield Static(help_table(self._sections, footer=None), id="help")
-        yield Legend(
-            ("↑↓ scroll", "? / esc close") if self._sections else KEY_HINTS,
-            cap=_LEGEND_CAP,
-        )
-
-    def on_mount(self) -> None:
-        try:
-            self.query_one("#help-scroll", VerticalScroll).focus()
-        except Exception:
-            pass
-
-    def action_close(self) -> None:
-        self.dismiss()
 
 
 #: The hints shown in the main legend. Kept within the family cap.
@@ -206,8 +146,6 @@ MAIN_KEY_HINTS: tuple[str, ...] = (
     "? help",
     "q quit",
 )
-
-_LEGEND_CAP = 10
 
 #: Bank kinds that have a documented TG500 initial record (no setup init).
 _INIT_KINDS: frozenset[str] = frozenset(
@@ -1031,7 +969,7 @@ class Tg500edApp(App):
 
     def _load_device(self) -> None:
         """Start reading the unit's banks behind the wait popup."""
-        from tg500ed.ui.busy import BusyScreen
+        from vinsynlib.ui.busy import BusyScreen
 
         self._dismiss_load_busy()
         screen = BusyScreen(
@@ -4698,9 +4636,9 @@ class Tg500edApp(App):
         self.query_one("#search", Input).focus()
 
     def on_key(self, event: Any) -> None:
-        # The planning popup binds Esc to "please wait", so it never
-        # reaches ``action_clear_search``; while the pre-mapping
-        # destination read is the sweep running, Esc means cancel it.
+        # The planning popup lets Esc through (it swallows only ``q`` and
+        # ``w``); while the pre-mapping destination read is running, Esc
+        # means cancel it.
         if (
             str(getattr(event, "key", "")) == "escape"
             and getattr(self, "_import_read_cancel", None) is not None
@@ -4725,7 +4663,7 @@ class Tg500edApp(App):
     def action_help(self) -> None:
         if isinstance(self.screen, HelpModal):
             return
-        self.push_screen(HelpModal())
+        self.push_screen(HelpModal(HELP_SECTIONS, footer=DEMO_FOOTER))
 
     def action_library(self) -> None:
         """``L``: open the sysex library browser."""
@@ -4786,12 +4724,13 @@ class Tg500edApp(App):
         than being read here on the UI thread. Cancelling the picker keeps
         the old spelling -- ``stage_import()`` reports the cancellation --
         and the picker's folder/cursor are remembered either way a path is
-        chosen, directories (``ctrl+d``) included.
+        chosen: the file's folder, or the parent of a folder chosen with
+        ``ctrl+d``, so a sibling folder is one ``⏎`` away.
         """
         def picked(path: str | None) -> None:
             if path:
                 self._remember_library_import_folder(
-                    str(picker.folder), picker.last_row
+                    picker.remembered_folder, picker.last_row
                 )
             screen = getattr(self, "screen", None)
             if not path:
@@ -5664,7 +5603,7 @@ class Tg500edApp(App):
                 # not all the way out to the browser.
                 self._choose_import_source()
                 return
-            self._remember_import_folder(str(picker.folder), picker.last_row)
+            self._remember_import_folder(picker.remembered_folder, picker.last_row)
             self._import_path_chosen(path)
 
         self.push_screen(picker, picked)

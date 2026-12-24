@@ -33,22 +33,18 @@ business, passed in as two small callbacks:
     An optional third item replaces ``describe_wave`` for that voice, for
     callers whose samples are found through the voice's own row.
 
-Nothing here opens a MIDI port or touches a device.
+The window that shows the lines is
+:class:`vinsynlib.ui.detail.RecordDetailScreen`, re-exported here.  Nothing here
+opens a MIDI port or touches a device.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, ClassVar
-
-from textual.app import ComposeResult
-from textual.binding import Binding, BindingType
-from textual.containers import VerticalScroll
-from textual.screen import ModalScreen
-from textual.widgets import Static
+from typing import Any
 
 from tg500 import bundle, dumps, model, sampleplan, sds, wvall
-from tg500ed.ui.legend import Legend
+from vinsynlib.ui.detail import RecordDetailScreen
 
 __all__ = [
     "RecordDetailScreen",
@@ -391,82 +387,3 @@ def _safe_name(data: bytes) -> str:
     except (ValueError, IndexError):
         return "?"
 
-
-# --- the screen --------------------------------------------------------------
-
-
-class RecordDetailScreen(ModalScreen[None]):
-    """A scrollable, read-only view of one record's detail lines."""
-
-    BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("escape", "close", "Close"),
-        Binding("q", "close", "Close"),
-        Binding("d", "close", "Close"),
-        Binding("down", "scroll_down", "Down", show=False),
-        Binding("up", "scroll_up", "Up", show=False),
-        Binding("pagedown", "page_down", "Page down", show=False),
-        Binding("pageup", "page_up", "Page up", show=False),
-        Binding("home", "scroll_home", "Top", show=False),
-        Binding("end", "scroll_end", "Bottom", show=False),
-    ]
-
-    CSS = """
-    RecordDetailScreen { align: center middle; }
-    #record-detail-dialog {
-        width: 96%; max-width: 110; height: 90%;
-        padding: 1 2; border: thick $accent; background: $surface;
-    }
-    #record-detail-title { height: auto; text-style: bold; }
-    #record-detail-scroll { height: 1fr; }
-    #record-detail-text { width: 100%; height: auto; }
-    """
-
-    def __init__(self, lines: list[str], *, title: str = "Detail") -> None:
-        super().__init__()
-        self._lines = [str(line) for line in lines]
-        self._title = str(title)
-
-    @property
-    def lines(self) -> list[str]:
-        return list(self._lines)
-
-    def compose(self) -> ComposeResult:
-        from textual.containers import Vertical
-
-        with Vertical(id="record-detail-dialog"):
-            yield Static(self._title, id="record-detail-title", markup=False)
-            with VerticalScroll(id="record-detail-scroll"):
-                yield Static(
-                    "\n".join(self._lines), id="record-detail-text", markup=False
-                )
-            yield Legend(("↑↓ PgUp/PgDn scroll", "d / esc / q close"), cap=4)
-
-    def on_mount(self) -> None:
-        try:
-            self.query_one("#record-detail-scroll", VerticalScroll).focus()
-        except Exception:
-            pass
-
-    def _scroll(self) -> VerticalScroll:
-        return self.query_one("#record-detail-scroll", VerticalScroll)
-
-    def action_close(self) -> None:
-        self.dismiss(None)
-
-    def action_scroll_down(self) -> None:
-        self._scroll().scroll_down()
-
-    def action_scroll_up(self) -> None:
-        self._scroll().scroll_up()
-
-    def action_page_down(self) -> None:
-        self._scroll().scroll_page_down()
-
-    def action_page_up(self) -> None:
-        self._scroll().scroll_page_up()
-
-    def action_scroll_home(self) -> None:
-        self._scroll().scroll_home()
-
-    def action_scroll_end(self) -> None:
-        self._scroll().scroll_end()

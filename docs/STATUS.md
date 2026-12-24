@@ -9,6 +9,11 @@ effort, read-only and unverified.
 
 ## Where the project stands
 
+- vinsynlib 0.7.0 adopted (dependency floor `vinsynlib[ui]>=0.7.0`): archive
+  and folder staging, library ingest, the hidden-row index, backup and clear,
+  similar-sound ranking and the UI kit (busy popup, status palette, legend cap,
+  file picker, help, detail and import progress windows) are the shared
+  modules; tg500ed keeps only the TG500-specific halves.
 - Software cards T26b through T44 are complete, plus the autonomous TUI parity
   run (A1–A26c), the gated-editing wave and the convenience wave. `make check`
   is green at 1505 passed, 1 skipped; coverage 83% overall.

@@ -17,6 +17,8 @@ from typing import Any, ClassVar
 
 from textual.binding import Binding
 
+from vinsynlib.ui.help import render_help
+
 
 def _literal(text: object) -> str:
     """Pass unit-derived strings through unchanged before Textual markup."""
@@ -373,62 +375,24 @@ DEDUPE_HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 )
 
 
-#: Column where descriptions start in the plain-text form of the help.
-_HELP_KEY_COLUMN = 16
+#: The sentence under the main key map.
+DEMO_FOOTER = "Demo mode never opens a MIDI port."
 
 
 def format_help(
     sections: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = HELP_SECTIONS,
     width: int = 78,
 ) -> str:
-    """Render the structured help as plain text with aligned continuations."""
-    from textwrap import wrap
+    """Render the structured help as plain text with ``DEMO_FOOTER`` below it.
 
-    lines: list[str] = []
-    for title, rows in sections:
-        if lines:
-            lines.append("")
-        lines.append(title)
-        for key, description in rows:
-            prefix = f"  {key:<{_HELP_KEY_COLUMN - 2}}"
-            available = max(20, width - _HELP_KEY_COLUMN)
-            parts = wrap(description, width=available) or [""]
-            lines.append(prefix + parts[0])
-            lines.extend(" " * _HELP_KEY_COLUMN + part for part in parts[1:])
-    lines.append("")
-    lines.append("Demo mode never opens a MIDI port.")
-    return "\n".join(lines) + "\n"
+    Laid out by ``vinsynlib.ui.help.render_help``.
+    """
+    return render_help(sections, footer=DEMO_FOOTER, width=width)
 
 
 #: Short help text shown by the ``?`` binding. Generated from the rows above
 #: so the modal and this text never disagree. Invented, no Yamaha content.
 HELP_TEXT = format_help()
-
-
-def help_table(
-    sections: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = HELP_SECTIONS,
-    footer: tuple[str, str] | None = ("Demo mode", "never opens a MIDI port."),
-) -> Any:
-    """The help as a Rich grid: fixed key column, wrapping description column.
-
-    A grid keeps continuation lines under the description instead of at the
-    left margin, which is what made the old fixed-width Static unreadable.
-    A row with no keys is a paragraph: its text starts in the description
-    column and wraps there.
-    """
-    from rich.table import Table
-
-    table = Table.grid(padding=(0, 2), expand=True)
-    table.add_column(no_wrap=True, style="bold")
-    table.add_column(overflow="fold")
-    for title, rows in sections:
-        table.add_row("", title, style="bold")
-        for key, description in rows:
-            table.add_row(f"  {key}" if key else "", description)
-        table.add_row("", "")
-    if footer is not None:
-        table.add_row(*footer)
-    return table
 
 
 @dataclass
@@ -481,6 +445,7 @@ HelpEditorScreen = HelpScreen
 
 __all__ = [
     "DEDUPE_HELP_SECTIONS",
+    "DEMO_FOOTER",
     "HELP_SECTIONS",
     "HELP_TEXT",
     "LIBRARY_HELP_SECTIONS",
@@ -492,5 +457,4 @@ __all__ = [
     "HelpView",
     "_literal",
     "format_help",
-    "help_table",
 ]

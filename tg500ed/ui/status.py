@@ -3,57 +3,38 @@
 #
 # This file is part of tg500ed.
 
-"""One status palette for the TUI: orange attention, red refusal.
+"""The TG500 status palette: the shared classifier plus TG500 refusal phrases.
 
-A status line is either ordinary, a transient operation the user should
-notice (connecting, scanning, reading, resolving, importing, probing), or a
-refusal/failure.  The screens share this classifier so the same sentence is
-coloured the same way everywhere; each screen only supplies the CSS for the
+The classifier and its device-neutral word lists are ``vinsynlib.ui.status``:
+a status line is either ordinary, a transient operation the user should
+notice, or a refusal/failure.  This module adds the TG500's own refusal
+phrases and binds them into the warning words, so every screen keeps calling
+``status_class(text)`` unchanged.  Each screen supplies the CSS for the
 ``attention`` and ``refused`` classes.
 """
 
 from __future__ import annotations
 
-__all__ = ["ATTENTION_WORDS", "WARNING_WORDS", "status_class"]
+from vinsynlib.ui import status as _shared
+from vinsynlib.ui.status import ATTENTION_WORDS
 
-#: Work is in progress; the user should not think the app is idle.
-ATTENTION_WORDS: tuple[str, ...] = (
-    "connecting",
-    "scanning",
-    "reading",
-    "reloading",
-    "loading",
-    "importing",
-    "resolving",
-    "probing",
-    "preparing",
-    "writing",
-    "taking",
-    "checking",
-    "cancelling",
-    "please wait",
-    "still resolving",
-    "found ",
-)
+__all__ = [
+    "ATTENTION_WORDS",
+    "TG500_WARNING_WORDS",
+    "WARNING_WORDS",
+    "status_class",
+]
 
-#: Something was refused or failed; this is the red alarm.
-WARNING_WORDS: tuple[str, ...] = (
-    "refused",
-    "failed",
-    "failure",
-    "error",
-    "locked",
-    "offline",
-    "cannot",
+#: The unit's own refusals, which the shared list leaves to each project.
+TG500_WARNING_WORDS: tuple[str, ...] = (
     "no tg500 answered",
     "protect is on",
     "bulkpr is on",
     "bulk writes are ignored",
-    "mismatch",
-    "timeout",
-    "not ready",
-    "not armed",
 )
+
+#: The shared refusal words plus the TG500's own refusals.
+WARNING_WORDS: tuple[str, ...] = (*_shared.WARNING_WORDS, *TG500_WARNING_WORDS)
 
 
 def status_class(
@@ -62,19 +43,10 @@ def status_class(
     refused: bool = False,
     attention: bool = False,
 ) -> str:
-    """Return ``"refused"``, ``"attention"`` or ``""`` for a status line.
-
-    Explicit flags win over the wording so a caller can force a red refusal
-    or an orange operation.  Otherwise a refusal word is checked first: a
-    sentence such as "import refused: reading ..." must stay red.
-    """
-    if refused:
-        return "refused"
-    if attention:
-        return "attention"
-    lowered = str(text).lower()
-    if any(word in lowered for word in WARNING_WORDS):
-        return "refused"
-    if any(word in lowered for word in ATTENTION_WORDS):
-        return "attention"
-    return ""
+    """Return ``"refused"``, ``"attention"`` or ``""`` for a status line."""
+    return _shared.status_class(
+        text,
+        refused=refused,
+        attention=attention,
+        warning_words=WARNING_WORDS,
+    )

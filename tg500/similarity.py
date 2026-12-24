@@ -41,14 +41,28 @@ not a probability.
 The name and the wave-identity bytes are ignored, a voice with total level 0
 is never paired with an audible one (it is silent, not similar), and pairs the
 exact duplicate check already reports are left to it.
+
+The engine is ``vinsynlib.similarity``; this module supplies the TG500's half
+(field table through the editor's bindings, page weights, ignored bytes,
+silent-voice rule, waveform bucket) as one ``SimilaritySpec``; differences read
+from the lower library id to the higher.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Hashable, Iterable
+from dataclasses import dataclass
+from functools import partial
 
 from tg500 import dumps, model, sampleplan
+from vinsynlib import similarity as _engine
+from vinsynlib.similarity import (
+    DEFAULT_LIMIT,
+    DEFAULT_MIN_SCORE,
+    Difference,
+    SimilarityReport,
+    SimilarPair,
+)
 
 __all__ = [
     "DEFAULT_LIMIT",
@@ -60,12 +74,6 @@ __all__ = [
     "find_similar",
     "wave_key",
 ]
-
-#: Pairs scoring below this are not reported unless the caller asks.
-DEFAULT_MIN_SCORE = 75.0
-
-#: The most pairs a report keeps, best first.
-DEFAULT_LIMIT = 500
 
 #: Pairs that differ in more bytes than this are dropped before any scoring.
 _MAX_DIFFERING_BYTES = 60
@@ -120,17 +128,13 @@ class _Plan:
     categorical: bool
 
 
-def _build_plan() -> tuple[tuple[_Plan, ...], frozenset[int]]:
+def _build_plan() -> tuple[_Plan, ...]:
     pages: dict[int, str] = {}
     for page, indexes in model.VOICE_PAGE_INDEXES.items():
         for index in indexes:
             pages[index] = page
     plans: list[_Plan] = []
-    covered: set[int] = set()
     for index, binding in enumerate(model.VOICE_BINDINGS.bindings):
-        covered.add(binding.offset)
-        if binding.offset_hi is not None:
-            covered.add(binding.offset_hi)
         if binding.offset in _IDENTITY_OFFSETS or binding.offset_hi in (
             _IDENTITY_OFFSETS
         ):
@@ -151,80 +155,16 @@ def _build_plan() -> tuple[tuple[_Plan, ...], frozenset[int]]:
                 categorical=span <= _CATEGORICAL_SPAN,
             )
         )
-    name_bytes = range(dumps.NAME_OFFSET, dumps.NAME_OFFSET + dumps.NAME_LENGTH)
-    covered.update(name_bytes)
-    covered.update(_IDENTITY_OFFSETS)
-    return tuple(plans), frozenset(covered)
+    return tuple(plans)
 
 
-_PLANS, _COVERED = _build_plan()
-
-#: Offsets no parameter row describes; a difference there is still counted.
-_UNMAPPED_OFFSETS = tuple(
-    offset for offset in range(_VOICE_BYTES) if offset not in _COVERED
-)
+_PLANS = _build_plan()
 
 #: Bytes that never count toward a difference: the name and the wave identity.
 _IGNORED_OFFSETS = (
     *range(dumps.NAME_OFFSET, dumps.NAME_OFFSET + dumps.NAME_LENGTH),
     *sorted(_IDENTITY_OFFSETS),
 )
-
-
-@dataclass(frozen=True)
-class Difference:
-    """One parameter that differs between two voices."""
-
-    page: str
-    name: str
-    a: str
-    b: str
-    weight: float
-    #: True when either value is outside what the manual allows.
-    invalid: bool = False
-
-    def text(self) -> str:
-        suffix = " (out of range)" if self.invalid else ""
-        return f"{self.name}: {self.a} → {self.b}{suffix}"
-
-
-@dataclass(frozen=True)
-class SimilarPair:
-    """Two voices that probably sound alike, and why they are not identical."""
-
-    a: object
-    b: object
-    score: float
-    distance: float
-    differences: tuple[Difference, ...] = field(default_factory=tuple)
-
-    @property
-    def reason(self) -> str:
-        """The heaviest changes in one line."""
-        ordered = sorted(self.differences, key=lambda d: -d.weight)
-        shown = [d.text() for d in ordered[:2]]
-        more = len(ordered) - len(shown)
-        if more > 0:
-            shown.append(f"+{more} more")
-        return "; ".join(shown) if shown else "no parameter differs"
-
-    @property
-    def has_invalid(self) -> bool:
-        return any(d.invalid for d in self.differences)
-
-
-@dataclass(frozen=True)
-class SimilarityReport:
-    """The outcome of one scan."""
-
-    pairs: tuple[SimilarPair, ...] = ()
-    #: Voices compared.
-    scanned: int = 0
-    #: Voices left out because their wave could not be verified.
-    unverified: int = 0
-    #: Pairs scoring above the cutoff that did not fit the limit.
-    truncated: int = 0
-    cancelled: bool = False
 
 
 def _wire(binding: model.Binding, data: bytes) -> int:
@@ -243,13 +183,6 @@ def _value(binding: model.Binding, data: bytes) -> tuple[int, bool]:
         return _wire(binding, data), True
 
 
-def _cost(plan: _Plan, a: int, b: int, invalid: bool) -> float:
-    if invalid or plan.categorical:
-        return plan.weight
-    moved = min(1.0, abs(a - b) / plan.span)
-    return plan.weight * (_CHANGE_FLOOR + (1.0 - _CHANGE_FLOOR) * moved)
-
-
 def _label(page: str, name: str) -> str:
     """A parameter's name with its page, where the name alone is ambiguous.
 
@@ -259,49 +192,6 @@ def _label(page: str, name: str) -> str:
     if page in ("osc", "aeg", "filter", "peg", "lfo"):
         return f"{page} {name}"
     return name
-
-
-def compare_voices(a: bytes, b: bytes) -> tuple[float, tuple[Difference, ...]]:
-    """The weighted distance between two voice records and what differs.
-
-    The name and the wave identity are not compared; the caller has already
-    decided the two share a waveform.
-    """
-    if len(a) != _VOICE_BYTES or len(b) != _VOICE_BYTES:
-        raise ValueError(f"a voice record is {_VOICE_BYTES} bytes")
-    differences: list[Difference] = []
-    distance = 0.0
-    for plan in _PLANS:
-        binding = plan.binding
-        value_a, bad_a = _value(binding, a)
-        value_b, bad_b = _value(binding, b)
-        if value_a == value_b and bad_a == bad_b:
-            continue
-        cost = _cost(plan, value_a, value_b, bad_a or bad_b)
-        distance += cost
-        differences.append(
-            Difference(
-                page=plan.page,
-                name=_label(plan.page, binding.param.name),
-                a=f"invalid ({value_a})" if bad_a else str(value_a),
-                b=f"invalid ({value_b})" if bad_b else str(value_b),
-                weight=cost,
-                invalid=bad_a or bad_b,
-            )
-        )
-    for offset in _UNMAPPED_OFFSETS:
-        if a[offset] != b[offset]:
-            distance += _UNMAPPED_WEIGHT
-            differences.append(
-                Difference(
-                    page="other",
-                    name=f"byte {offset}",
-                    a=str(a[offset]),
-                    b=str(b[offset]),
-                    weight=_UNMAPPED_WEIGHT,
-                )
-            )
-    return distance, tuple(differences)
 
 
 def wave_key(
@@ -325,62 +215,52 @@ def wave_key(
     return ("pre", wave.bank, wave.number)
 
 
-def _masked(data: bytes) -> int:
-    """The record as an integer with the ignored bytes cleared."""
-    buffer = bytearray(data)
-    for offset in _IGNORED_OFFSETS:
-        buffer[offset] = 0
-    return int.from_bytes(buffer, "big")
+def _incompatible(a: bytes, b: bytes) -> bool:
+    """A silent voice is not similar to an audible one, it is muted."""
+    return (a[_TOTAL_LEVEL_OFFSET] == 0) != (b[_TOTAL_LEVEL_OFFSET] == 0)
 
 
-def _differing_bytes(a: int, b: int) -> int:
-    xor = (a ^ b).to_bytes(_VOICE_BYTES, "big")
-    return _VOICE_BYTES - xor.count(0)
+def _offsets(binding: model.Binding) -> tuple[int, ...]:
+    if binding.offset_hi is None:
+        return (binding.offset,)
+    return (binding.offset, binding.offset_hi)
 
 
-def _bucket_voices(
-    rows: Iterable[object], resolve_user_wave: WaveResolver | None
-) -> tuple[dict[Hashable, list[tuple[object, bytes, int]]], int, int]:
-    """Group voices by the waveform they play: ``(buckets, scanned, unverified)``."""
-    buckets: dict[Hashable, list[tuple[object, bytes, int]]] = {}
-    unverified = 0
-    scanned = 0
-    for row in rows:
-        if getattr(row, "kind", None) != dumps.VOICE:
-            continue
-        data = bytes(row.record)  # type: ignore[attr-defined]
-        if len(data) != _VOICE_BYTES:
-            continue
-        key = wave_key(row, resolve_user_wave)
-        if key is None:
-            unverified += 1
-            continue
-        scanned += 1
-        buckets.setdefault(key, []).append((row, data, _masked(data)))
-    return buckets, scanned, unverified
+_FIELDS: tuple[_engine.Field, ...] = tuple(
+    _engine.Field(
+        name=_label(plan.page, plan.binding.param.name),
+        page=plan.page,
+        weight=plan.weight,
+        span=plan.span,
+        categorical=plan.categorical,
+        get=partial(_value, plan.binding),
+        offsets=_offsets(plan.binding),
+    )
+    for plan in _PLANS
+)
 
 
-def _score_pair(
-    first: tuple[object, bytes, int],
-    second: tuple[object, bytes, int],
-    min_score: float,
-) -> SimilarPair | None:
-    """One candidate pair's result, or ``None`` when it is not reported."""
-    row_a, data_a, int_a = first
-    row_b, data_b, int_b = second
-    # A silent voice is not similar to an audible one, it is muted.
-    if (data_a[_TOTAL_LEVEL_OFFSET] == 0) != (data_b[_TOTAL_LEVEL_OFFSET] == 0):
-        return None
-    if _same_exact_sound(row_a, row_b):
-        return None
-    if _differing_bytes(int_a, int_b) > _MAX_DIFFERING_BYTES:
-        return None
-    distance, differences = compare_voices(data_a, data_b)
-    score = max(0.0, 100.0 - distance)
-    if score < min_score:
-        return None
-    ordered = sorted((row_a, row_b), key=lambda r: r.id)  # type: ignore[attr-defined]
-    return SimilarPair(ordered[0], ordered[1], score, distance, differences)
+def _voice_spec(resolve_user_wave: WaveResolver | None) -> _engine.SimilaritySpec:
+    return _engine.SimilaritySpec(
+        kind=dumps.VOICE,
+        record_bytes=_VOICE_BYTES,
+        bucket_key=lambda row: wave_key(row, resolve_user_wave),
+        fields=_FIELDS,
+        ignored_offsets=frozenset(_IGNORED_OFFSETS),
+        incompatible=_incompatible,
+        unmapped_weight=_UNMAPPED_WEIGHT,
+        change_floor=_CHANGE_FLOOR,
+        max_differing_bytes=_MAX_DIFFERING_BYTES,
+    )
+
+
+def compare_voices(a: bytes, b: bytes) -> tuple[float, tuple[Difference, ...]]:
+    """The weighted distance between two voice records and what differs.
+
+    The name and the wave identity are not compared; the caller has already
+    decided the two share a waveform.
+    """
+    return _engine.compare(a, b, _voice_spec(None))
 
 
 def find_similar(  # noqa: PLR0913 -- the scan options are the call contract
@@ -400,47 +280,11 @@ def find_similar(  # noqa: PLR0913 -- the scan options are the call contract
     been found so far with ``cancelled`` set.  ``progress(done, total)`` is
     called as voices are compared.  Nothing is written anywhere.
     """
-    buckets, scanned, unverified = _bucket_voices(rows, resolve_user_wave)
-    total = sum(len(members) for members in buckets.values())
-    done = 0
-    found: list[SimilarPair] = []
-    for members in buckets.values():
-        for index, first in enumerate(members):
-            if cancel is not None and cancel():
-                return _report(found, scanned, unverified, limit, cancelled=True)
-            done += 1
-            if progress is not None:
-                progress(done, total)
-            for second in members[index + 1 :]:
-                pair = _score_pair(first, second, min_score)
-                if pair is not None:
-                    found.append(pair)
-    return _report(found, scanned, unverified, limit, cancelled=False)
-
-
-def _same_exact_sound(a: object, b: object) -> bool:
-    """Whether the exact duplicate check already pairs these two rows."""
-    digest = getattr(a, "sound_digest", None)
-    return bool(digest) and digest == getattr(b, "sound_digest", None)
-
-
-def _report(
-    found: Sequence[SimilarPair],
-    scanned: int,
-    unverified: int,
-    limit: int,
-    *,
-    cancelled: bool,
-) -> SimilarityReport:
-    ordered = sorted(
-        found,
-        key=lambda p: (-p.score, p.a.id, p.b.id),  # type: ignore[attr-defined]
-    )
-    kept = ordered[: max(0, limit)]
-    return SimilarityReport(
-        pairs=tuple(kept),
-        scanned=scanned,
-        unverified=unverified,
-        truncated=len(ordered) - len(kept),
-        cancelled=cancelled,
+    return _engine.find_similar(
+        rows,
+        _voice_spec(resolve_user_wave),
+        min_score=min_score,
+        limit=limit,
+        cancel=cancel,
+        progress=progress,
     )

@@ -33,7 +33,7 @@ from tg500 import banks, dumps, importplan
 from tg500ed.screens.import_plan import ImportPlanScreen
 from tg500ed.screens.import_progress import ImportProgressScreen
 from tg500ed.screens.import_single import ImportSingleScreen
-from tg500ed.ui.busy import BusyScreen
+from vinsynlib.ui.busy import BusyScreen
 
 # -- A: ROM/preset slots ------------------------------------------------------
 

@@ -121,7 +121,7 @@ async def test_question_mark_in_the_browser_is_still_the_general_help(
         await pilot.pause()
         modal = app.screen
         assert isinstance(modal, HelpModal)
-        assert modal._sections is None
+        assert modal._sections is HELP_SECTIONS
         assert "sysex library browser" in _text(modal)
 
 

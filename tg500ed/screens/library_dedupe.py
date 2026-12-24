@@ -23,6 +23,7 @@ from textual.widgets import DataTable, Static
 
 from tg500 import similarity, waveassets
 from tg500ed.ui.legend import Legend
+from vinsynlib.ui.detail import compare_lines
 from vinsynlib.ui.library import (
     PREVIEW_FAILED,
     PREVIEW_MISMATCH,
@@ -1407,36 +1408,12 @@ class DedupeModal(ModalScreen[None]):
 
     @staticmethod
     def compare_lines(pair: similarity.SimilarPair) -> list[str]:
-        """The full comparison of one pair, as plain lines."""
+        """The full comparison of one pair as plain lines.
 
-        def describe(label: str, row: Any) -> str:
-            source = str(getattr(row, "source_path", "") or "")
-            slot = getattr(row, "source_slot", None)
-            where = f" · {source}" + (f" · slot {slot}" if slot is not None else "")
-            ident = f"id {getattr(row, 'id', '?')} '{getattr(row, 'name', '')}'"
-            return f"{label}: {ident}{where if source else ''}"
-
-        lines = [
-            describe("A", pair.a),
-            describe("B", pair.b),
-            "",
-            f"Similarity {pair.score:.1f} / 100 — a ranking, not a probability.",
-            "Both voices play the same waveform.",
-            "",
-        ]
-        if not pair.differences:
-            lines.append("No parameter differs.")
-            return lines
-        lines.append(f"{len(pair.differences)} parameter(s) differ (A → B):")
-        for diff in sorted(pair.differences, key=lambda d: -d.weight):
-            lines.append(f"  {diff.text()}")
-        if pair.has_invalid:
-            lines.append("")
-            lines.append(
-                "A value marked out of range is outside what the manual allows; "
-                "what the unit does with it is not documented."
-            )
-        return lines
+        Delegates to ``vinsynlib.ui.detail.compare_lines`` with the line that
+        says why the two were compared at all.
+        """
+        return compare_lines(pair, preamble=("Both voices play the same waveform.",))
 
 
 # aliases

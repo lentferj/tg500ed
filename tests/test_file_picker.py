@@ -515,7 +515,7 @@ async def test_ctrl_d_answers_the_current_folder_when_allowed(
         screen = FilePickerScreen(start=str(folder), allow_directories=True)
         await app.push_screen(screen, answered.append)
         await pilot.pause()
-        assert "ctrl+d folder" in _hint(screen)
+        assert "ctrl+d use this folder" in _hint(screen)
 
         await pilot.press("ctrl+d")
         await pilot.pause()
@@ -586,7 +586,7 @@ async def test_ctrl_d_does_nothing_when_directories_are_not_allowed(
         screen = FilePickerScreen(start=str(folder))
         await app.push_screen(screen, answered.append)
         await pilot.pause()
-        assert "ctrl+d folder" not in _hint(screen)
+        assert "ctrl+d use this folder" not in _hint(screen)
 
         await pilot.press("s", "o")
         await pilot.pause()
@@ -605,14 +605,15 @@ async def test_ctrl_d_does_nothing_when_directories_are_not_allowed(
 async def test_hint_mentions_ctrl_d_folder_only_when_allowed(
     folder: Path,
 ) -> None:
-    """The hint names ``ctrl+d folder`` only for a directory picker."""
+    """The hint names ``ctrl+d use this folder`` only for a directory picker."""
     app = _Host()
     async with app.run_test(size=(100, 40)) as pilot:
         screen = FilePickerScreen(start=str(folder))
         await app.push_screen(screen)
         await pilot.pause()
         assert _hint(screen) == (
-            "⏎ open · type to filter · ⌫ erase · r refresh · esc / q cancel"
+            "⏎ open · type to filter · ⌫ erase/up · home start · r refresh "
+            "· esc / q cancel"
         )
 
     app = _Host()
@@ -621,8 +622,8 @@ async def test_hint_mentions_ctrl_d_folder_only_when_allowed(
         await app.push_screen(screen)
         await pilot.pause()
         assert _hint(screen) == (
-            "⏎ open · type to filter · ⌫ erase · r refresh "
-            "· ctrl+d folder · esc / q cancel"
+            "⏎ open · type to filter · ⌫ erase/up · home start · r refresh "
+            "· ctrl+d use this folder · esc / q cancel"
         )
 
 

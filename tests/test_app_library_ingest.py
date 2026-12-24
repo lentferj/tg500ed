@@ -143,7 +143,7 @@ def _status(screen: Any) -> str:
 
 def _progress_text(screen: Any) -> str:
     return str(
-        screen.query_one("#library-ingest-progress-status", Static).render()
+        screen.query_one("#ingest-progress-status", Static).render()
     )
 
 
@@ -262,7 +262,9 @@ async def test_directory_via_picker_ctrl_d_imports_all_with_progress(
         }
         assert screen._chain_live is False
         assert len(screen.current_rows()) == 3
-        assert app._library_import_folder == str(src)
+        # A folder answer remembers its parent, so a sibling folder is one
+        # ``⏎`` away on the next open.
+        assert app._library_import_folder == str(src.parent)
 
 
 @pytest.mark.asyncio

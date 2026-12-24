@@ -78,7 +78,7 @@ def _pilot_pause_waits_for_busy_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     from textual.pilot import Pilot
 
-    from tg500ed.ui.busy import BUSY_GROUP
+    from vinsynlib.ui.busy import BUSY_GROUP
 
     original = Pilot.pause
 
