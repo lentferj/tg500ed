@@ -10,12 +10,12 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "GPL-2.0-or-later" }
 dependencies = [
-    "textual>=0.40",
+    "textual>=0.80",
     "rich>=13",
     "python-rtmidi>=1.4",
-    # 0.6.0 is the first release carrying the sysex-db modules this project
-    # binds.
-    "vinsynlib>=0.6.0",
+    # 0.7.0 is the first release carrying the staging, ingest, similarity and
+    # UI modules this project imports, and the ui extra brings Textual.
+    "vinsynlib[ui]>=0.7.0",
 ]
 
 [project.scripts]

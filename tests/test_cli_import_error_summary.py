@@ -16,23 +16,20 @@
 # You should have received a copy of the GNU General Public License along
 # with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-"""``db-import`` unexpected ingest errors and ``clear_records`` fallback.
+"""``db-import`` unexpected ingest errors and ``clear_records``.
 
 A failure raised by the ingest itself, after the library has opened,
 is reported on stderr and returns 1 -- never the open-failure code 2 --
 and rows already committed stay committed.  A missing source or a
 library that cannot be opened still returns 2 before any ingest runs.
-``SyxLibrary.clear_records`` keeps its bulk-delete fast path on a
-normal store and falls back to list-and-discard when the shared store
-exposes no ``_db`` connection.  Synthetic records only, always in a
-``tmp_path`` library; no MIDI port is opened.
+``SyxLibrary.clear_records`` empties a normal store through the shared store.
+Synthetic records only, always in a ``tmp_path`` library; no MIDI port
+is opened.
 """
 
 from __future__ import annotations
 
-import contextlib
 import sqlite3
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -72,34 +69,6 @@ def _run(
 def _names(db: Path) -> list[str]:
     with syxdb.SyxLibrary(str(db)) as lib:
         return [row.name for row in lib.list_records()]
-
-
-class _StoreWithoutDb:
-    """A store double with list/discard/transaction but no ``_db``.
-
-    It deliberately does not expose ``_db`` (and installs no
-    ``__getattr__`` delegation that would), so ``clear_records`` must
-    take its fallback path.  It delegates to the real shared store, so
-    the fallback is verified against a real database file.
-    """
-
-    def __init__(self, real: Any) -> None:
-        self._real = real
-        self.discarded: list[int] = []
-        self.transaction_count = 0
-
-    def list_records(self, **kwargs: Any) -> Any:
-        return self._real.list_records(**kwargs)
-
-    def discard(self, record_id: int, **kwargs: Any) -> None:
-        self.discarded.append(record_id)
-        self._real.discard(record_id, **kwargs)
-
-    @contextlib.contextmanager
-    def transaction(self) -> Iterator[None]:
-        self.transaction_count += 1
-        with self._real.transaction():
-            yield
 
 
 # --- unexpected ingest failures ----------------------------------------------
@@ -214,44 +183,3 @@ def test_clear_records_normal_db(tmp_path: Path) -> None:
         assert library.clear_records() == 3
         assert library.count(inactive=True) == 0
         assert library.clear_records() == 0
-
-
-def test_clear_records_fallback_without_db(tmp_path: Path) -> None:
-    db = tmp_path / "lib.db"
-    with syxdb.SyxLibrary(str(db)) as library:
-        first = library.insert_record(
-            _record_payload("Alpha", 1), kind=syxdb.VOICE
-        )
-        second = library.insert_record(
-            _record_payload("Beta", 2), kind=syxdb.VOICE
-        )
-        hidden = library.insert_record(
-            _record_payload("Gamma", 3), kind=syxdb.VOICE
-        )
-        library.set_active(hidden, False)
-        ids = [first, second, hidden]
-
-        real_store = library._store
-        fake = _StoreWithoutDb(real_store)
-        assert not hasattr(fake, "_db")
-
-        library._store = fake  # type: ignore[assignment]
-        try:
-            assert library.clear_records() == 3
-        finally:
-            library._store = real_store
-        assert sorted(fake.discarded) == sorted(ids)
-        assert fake.transaction_count == 1
-        assert library.count(inactive=True) == 0
-        assert library.list_records(inactive=True) == []
-
-        # The fallback on an already-empty store is a zero, not an error.
-        library._store = fake  # type: ignore[assignment]
-        try:
-            assert library.clear_records() == 0
-        finally:
-            library._store = real_store
-        assert sorted(fake.discarded) == sorted(ids)
-
-    with syxdb.SyxLibrary(str(db)) as reopened:
-        assert reopened.count(inactive=True) == 0

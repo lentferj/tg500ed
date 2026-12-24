@@ -42,7 +42,6 @@ open path -- nothing here migrates anything, and no legacy SQL remains.
 from __future__ import annotations
 
 import contextlib
-import sqlite3
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
@@ -103,13 +102,6 @@ _CODEC = Tg500Codec()
 #: and reports them as the FX tier, so records that differ only in their
 #: effects match as ``fx-only`` duplicates (see :mod:`tg500.codec`).
 _LIBRARY_CODEC = Tg500Codec(fx_tier=True)
-
-#: Names the digest scheme the stored ``sound_digest`` column was computed
-#: under.  The shared schema cannot tell that a codec mask changed, so the
-#: wrapper records the scheme in ``library_meta`` and re-indexes once when a
-#: library written under an older scheme is opened.
-_DIGEST_SCHEME_KEY = "tg500_digest_scheme"
-_DIGEST_SCHEME = "fx-tier-1"
 
 #: The application's binding: its name, its paths, its codec.
 Bound = _syxdb.bind(APP_NAME, _CODEC)
@@ -196,34 +188,10 @@ class DuplicateGroup(_syxdb.DuplicateGroup):
 # --- hidden sounds -----------------------------------------------------------
 
 
-class HiddenSounds:
-    """The hidden rows, indexed by exact sound, for import-time lookups.
-
-    A hidden row is a decision: the user does not want that sound in the
-    normal views.  An import must not undo it by inserting the same sound
-    again, so the ingest asks this index before it applies the duplicate
-    policy.  The test is deliberately stricter than the policy's: only the
-    name is ignored, so a record whose effects or any other parameter differ
-    is a different sound and still imports.  Active rows are never in the
-    index; :meth:`SyxLibrary.find_matches` already covers them.
-    """
-
-    def __init__(self, rows: Sequence[SyxRecord]) -> None:
-        self._by_sound: dict[tuple[str, str], list[SyxRecord]] = {}
-        for row in rows:
-            try:
-                key = (row.kind, sound_digest(row.record, row.kind))
-            except ValueError:
-                continue  # an unreadable stored row can match nothing
-            self._by_sound.setdefault(key, []).append(row)
-
-    def __len__(self) -> int:
-        return sum(len(rows) for rows in self._by_sound.values())
-
-    def find(self, record: bytes | Sequence[int], kind: str) -> list[SyxRecord]:
-        """Hidden rows of ``kind`` holding exactly this sound, in id order."""
-        key = (kind, sound_digest(record, kind))
-        return sorted(self._by_sound.get(key, ()), key=lambda row: row.id)
+#: The hidden-sound index is the shared store's; tg500ed builds it with the
+#: exact codec (only the name ignored), so a record whose effects differ from
+#: a hidden row still imports.
+HiddenSounds = _syxdb.HiddenSounds
 
 
 # --- store -------------------------------------------------------------------
@@ -253,39 +221,12 @@ class SyxLibrary:
         self._store = _syxdb.SyxLibrary(
             default_path() if path is None else path, codec=self.codec
         )
-        self._ensure_digest_scheme()
 
-    def _ensure_digest_scheme(self) -> None:
-        """Re-index once when the stored digests predate the FX tier.
-
-        Only the library's own FX-tier codec is migrated; a caller-supplied
-        codec keeps whatever digests it computes.  The marker lives in
-        ``library_meta`` through the store's connection (guarded, like
-        :meth:`clear_records`); where that is not reachable, or the file is
-        read-only, the library is left as it is.
-        """
-        if not getattr(self.codec, "fx_tier", False):
-            return
-        connection = getattr(self._store, "_db", None)
-        if connection is None or not callable(getattr(connection, "execute", None)):
-            return
-        try:
-            row = connection.execute(
-                "SELECT value FROM library_meta WHERE key = ?",
-                (_DIGEST_SCHEME_KEY,),
-            ).fetchone()
-            if row is not None and str(row[0]) == _DIGEST_SCHEME:
-                return
-            if self._store.count(inactive=True):
-                self.reindex()
-            with self._store.transaction():
-                connection.execute(
-                    "INSERT OR REPLACE INTO library_meta (key, value) "
-                    "VALUES (?, ?)",
-                    (_DIGEST_SCHEME_KEY, _DIGEST_SCHEME),
-                )
-        except sqlite3.Error:
-            return
+    @property
+    def shared(self) -> _syxdb.SyxLibrary:
+        """The shared store, for shared functions that take it
+        (``vinsynlib.syxdb.clear_library``)."""
+        return self._store
 
     @property
     def path(self) -> str:
@@ -351,51 +292,16 @@ class SyxLibrary:
         self._store.set_record(record_id, record, kind=kind, name=name)
 
     def reindex(self) -> int:
-        """Recompute every row's digests after a codec mask change.
+        """Recompute every row's digests through the shared store.
 
-        The shared schema did not move, so opening the file cannot tell that
-        a mask changed.  This walks every row through ``set_record``, which
-        recomputes the name, both digests and the full digest in one
-        transaction.  Returns the number of rows visited.
+        Digests only; names and annotations no longer change. Returns the
+        number of rows visited.
         """
-        rows = self._store.list_records(order="id", inactive=True)
-        with self._store.transaction():
-            for row in rows:
-                self._store.set_record(row.id, row.record, kind=row.kind)
-        return len(rows)
+        return self._store.reindex()
 
     def clear_records(self) -> int:
-        """Delete every row from the library and return how many went.
-
-        Active and inactive rows are all removed in one transaction. The
-        shared store offers no bulk delete, so when its locked connection
-        is reachable this runs the one ``DELETE`` on it inside its
-        transaction; only the ``records`` table is emptied, leaving the
-        schema and its indexes and the unrelated ``library_meta`` state
-        intact. When the store exposes no usable ``_db`` connection --
-        the private attribute is guarded rather than assumed -- it falls
-        back to listing every row, inactive ones included, and discarding
-        each one under the store's transaction, reaching the same end
-        state through the public surface only.
-        """
-        connection = getattr(self._store, "_db", None)
-        if connection is not None and callable(
-            getattr(connection, "execute", None)
-        ):
-            with self._store.transaction():
-                result = connection.execute("DELETE FROM records")
-            return int(result.rowcount)
-        rows = list(self._store.list_records(inactive=True))
-        transaction = getattr(self._store, "transaction", None)
-        context = (
-            transaction()
-            if callable(transaction)
-            else contextlib.nullcontext()
-        )
-        with context:
-            for row in rows:
-                self._store.discard(getattr(row, "id", row))
-        return len(rows)
+        """Delete every row, active and hidden, and return how many went."""
+        return self._store.clear_records()
 
     # --- reading ----------------------------------------------------------
 
@@ -417,27 +323,25 @@ class SyxLibrary:
     # default views.  It is the reversible alternative to erasing a row that
     # an import could bring straight back.
 
-    def hide(self, record_id: int) -> None:
-        """Hide one row from the normal views; nothing else changes."""
-        self._store.set_active(record_id, False)
+    def hide(self, record_id: int) -> bool:
+        """Hide one row, returning whether it was active before."""
+        return self._store.hide(record_id)
 
-    def restore(self, record_id: int) -> None:
-        """Show a hidden row again, with its id and annotations intact."""
-        self._store.set_active(record_id, True)
+    def restore(self, record_id: int) -> bool:
+        """Show a hidden row again, returning whether it was hidden before."""
+        return self._store.restore(record_id)
 
     def list_hidden(self, *, kind: str | None = None) -> list[SyxRecord]:
         """Hidden rows only, in id order."""
-        return [
-            row
-            for row in self._store.list_records(
-                kind=kind, order="id", inactive=True
-            )
-            if not row.active
-        ]
+        return self._store.list_hidden(kind=kind)
 
     def hidden_sounds(self, *, kind: str | None = None) -> HiddenSounds:
-        """An index of the hidden rows, to ask "was this sound hidden?"."""
-        return HiddenSounds(self.list_hidden(kind=kind))
+        """An index of the hidden rows, built with the exact codec.
+
+        The exact codec is essential: only the name is ignored, unlike the
+        duplicate policy, so a record whose effects differ still imports.
+        """
+        return self._store.hidden_sounds(kind=kind, codec=_CODEC)
 
     def list_records(  # noqa: PLR0913 -- one keyword per filter is the API
         self,
@@ -449,8 +353,13 @@ class SyxLibrary:
         rating_at_least: int | None = None,
         order: str = "id",
         inactive: bool = False,
+        hidden_only: bool = False,
     ) -> list[SyxRecord]:
-        """Rows matching every given filter, in the requested order."""
+        """Rows matching every given filter, in the requested order.
+
+        ``hidden_only`` lists the hidden rows alone, whatever ``inactive``
+        says, and every other filter still applies.
+        """
         return self._store.list_records(
             kind=kind,
             search=search,
@@ -459,6 +368,7 @@ class SyxLibrary:
             rating_at_least=rating_at_least,
             order=order,
             inactive=inactive,
+            hidden_only=hidden_only,
         )
 
     def search(  # noqa: PLR0913 -- the filters mirror list_records
@@ -471,6 +381,7 @@ class SyxLibrary:
         rating_at_least: int | None = None,
         order: str = "id",
         inactive: bool = False,
+        hidden_only: bool = False,
     ) -> list[SyxRecord]:
         """Rows whose real name matches ``pattern``, in the requested order."""
         return self.list_records(
@@ -481,6 +392,7 @@ class SyxLibrary:
             rating_at_least=rating_at_least,
             order=order,
             inactive=inactive,
+            hidden_only=hidden_only,
         )
 
     def count(self, *, kind: str | None = None, inactive: bool = False) -> int:

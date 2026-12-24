@@ -133,6 +133,10 @@ class Tg500Codec(RecordCodec):
         #: Whether effect settings are ignored by the fingerprint and reported
         #: through :meth:`fx_bytes` (the library's duplicate-check codec).
         self.fx_tier = fx_tier
+        #: Only the FX-tier codec names a scheme, so only it re-indexes a
+        #: library written before the FX tier.
+        self.digest_scheme = "fx-tier-1" if fx_tier else ""
+        self.digest_scheme_key = "tg500_digest_scheme"
 
     def _require_kind(self, kind: str) -> None:
         """Refuse a kind this codec does not name, before touching bytes."""
