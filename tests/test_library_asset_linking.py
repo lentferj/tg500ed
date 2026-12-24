@@ -253,7 +253,8 @@ async def test_uncapturable_path_attempted_once_per_row_count(
             screen._refill_keeping_place()
             await pilot.pause()
         assert attempts == [str(source)]
-        assert _marker(screen, first) == ""
+        # nothing could be linked, but the voice does need sample RAM
+        assert _marker(screen, first) == "(s!)"
 
         # A new row grows the path's count, so one more attempt is due.
         _insert(screen, source, 1)
@@ -392,7 +393,7 @@ def test_marker_uses_the_cheap_link_query(tmp_path: Path) -> None:
             other = library.get(unlinked)
             assert row is not None and other is not None
             assert libraryassets.asset_marker(store, row) == "(s)"
-            assert libraryassets.asset_marker(store, other) == ""
+            assert libraryassets.asset_marker(store, other) == "(s!)"  # needs, unlinked
 
 
 def test_source_paths_are_normalised_once_per_distinct_path(

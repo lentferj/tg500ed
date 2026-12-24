@@ -213,7 +213,7 @@ def test_only_the_user_wave_voice_is_linked(tmp_path: Path) -> None:
         assert libraryassets.asset_marker(store, preset) == ""
         assert libraryassets.asset_marker(store, card) == ""
         assert libraryassets.asset_marker(store, user) == "(s)"
-        assert libraryassets.asset_marker(store, other_source) == ""
+        assert libraryassets.asset_marker(store, other_source) == "(s!)"
         assert libraryassets.record_has_assets(store, user) is True
         assert libraryassets.record_has_assets(store, performance) is False
         assert libraryassets.record_has_assets(store, preset) is False

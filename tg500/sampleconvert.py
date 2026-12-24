@@ -67,7 +67,9 @@ def to_sds_sample(  # noqa: PLR0913 - the callers set every SDS field
     fields are carried through as captured, so their end may exceed the frame
     count.
     """
-    image = wvall.parse(data, offset)
+    # Lenient: only the one sample is wanted, and another waveform of the
+    # same image being unreadable must not stop it being converted.
+    image = wvall.parse(data, offset, strict=False)
     sample = _find_sample(image, number)
     if sample.base < 0:
         raise SampleConvertError(

@@ -236,7 +236,7 @@ def test_capture_and_link_marks_its_rows(tmp_path: Path) -> None:
 
         assert libraryassets.record_has_assets(store, rows[1]) is True
         assert libraryassets.record_has_assets(store, rows[2]) is False
-        assert libraryassets.asset_marker(store, rows[2]) == ""
+        assert libraryassets.asset_marker(store, rows[2]) == "(s!)"
         assert libraryassets.asset_detail(store, rows[2]) == ""
         # Two rows share one set; its samples are counted once.
         assert libraryassets.asset_counts(store, rows) == (1, 2)

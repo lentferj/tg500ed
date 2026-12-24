@@ -212,11 +212,23 @@ def lines_from_image(image: Any, wave_number: int) -> list[str]:
             rate = "44.1 kHz" if shift == 0 else f"pitch {shift:+d}"
         except wvall.WvallError:
             rate = "pitch ?"
+        shadowed = bool(getattr(sample, "shadowed", False))
+        keys = (
+            "none"
+            if shadowed
+            else f"{_note(sample.low_key)}-{_note(sample.high_key)}"
+        )
+        note = (
+            "  SHADOWED (another sample has the same original key; no key "
+            "selects this one)"
+            if shadowed
+            else ""
+        )
         lines.append(
-            f"{_INDENT}sample {sample.index:02d}: "
-            f"keys {_note(sample.low_key)}-{_note(sample.high_key)} "
+            f"{_INDENT}sample {sample.index:02d}: keys {keys} "
             f"(root {_note(sample.original_key)})  {rate}  "
             f"{sample.frames} frames  loop {sample.loop_start}-{sample.loop_end}"
+            f"{note}"
         )
     return lines
 

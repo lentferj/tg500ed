@@ -53,6 +53,7 @@ __all__ = [
     "LOOP_FORWARD",
     "LOWEST_KEY",
     "MAX_PITCH_OFFSET",
+    "MIN_PITCH_OFFSET",
     "PCM_OFFSET",
     "PITCH_NEUTRAL",
     "PITCH_NEUTRAL_CODE",
@@ -162,13 +163,18 @@ PITCH_NEUTRAL = bytes((0x00, 0x20, 0x00, 0x0A))
 #: The same neutral pitch as a 16-bit code, the form the sample record uses.
 PITCH_NEUTRAL_CODE = 0x200A
 
-#: Largest pitch shift a sample record may express, in pitch units.
+#: Largest downward pitch shift a keymap can express, in pitch units.
 #:
 #: 22.05 kHz is ``994`` units below the 44.1 kHz base and 11.025 kHz is
-#: ``1988``; two octaves either way is the useful range.  A larger shift
-#: cannot be a real rate and would wrap the 16-bit keymap code into a
-#: plausible-looking but wrong pitch, so it is refused instead.
-MAX_PITCH_OFFSET = 2048
+#: ``1988``.  The limit is what the 16-bit keymap code can hold, not a
+#: musical rule: the shift is subtracted from ``PITCH_NEUTRAL_CODE``, so
+#: ``PITCH_NEUTRAL_CODE`` units is where the code reaches 0.  Real disks go
+#: well past two octaves (OCEAN-1's "DEEP SEA" is 5592 units down, about 5.6
+#: octaves, a deep rumble); a shift that would wrap the code into a
+#: plausible-looking but wrong pitch is still refused.
+MAX_PITCH_OFFSET = PITCH_NEUTRAL_CODE
+#: Largest upward shift: the code reaches ``0xFFFF``.
+MIN_PITCH_OFFSET = -(0xFFFF - PITCH_NEUTRAL_CODE)
 
 
 def pitch_bytes(code: int) -> bytes:
@@ -231,6 +237,18 @@ class Sample:
     raw: bytes
 
     @property
+    def shadowed(self) -> bool:
+        """Whether another sample owns this sample's whole key range.
+
+        Key ranges are implicit (each sample runs up to the next sample's
+        original key), so two samples with the same original key leave the
+        earlier one an empty range: ``low`` one above ``high``.  The disk
+        carries such a sample but no key selects it.  Which of the two the
+        SY85 really plays is an inference from the rule, not a measurement.
+        """
+        return self.low_key > self.high_key
+
+    @property
     def timing_valid(self) -> bool:
         """Whether the decoded loop/end fields look like real sample data.
 
@@ -287,10 +305,10 @@ class Sample:
         would produce a legal-looking but audibly wrong pitch.
         """
         offset = self.pitch_offset
-        if not -MAX_PITCH_OFFSET <= offset <= MAX_PITCH_OFFSET:
+        if not MIN_PITCH_OFFSET <= offset <= MAX_PITCH_OFFSET:
             raise WvallError(
                 f"sample {self.index:02d} pitch offset {offset} is outside "
-                f"±{MAX_PITCH_OFFSET}"
+                f"{MIN_PITCH_OFFSET}..{MAX_PITCH_OFFSET}"
             )
         return (PITCH_NEUTRAL_CODE - offset) & 0xFFFF
 
@@ -318,6 +336,9 @@ class WaveImage:
     names: tuple[str, ...]
     sample_flags: bytes
     waveforms: tuple[Waveform, ...]
+    #: ``(waveform index, reason)`` for each waveform a lenient parse left
+    #: out because its directory entry could not be read.
+    unreadable: tuple[tuple[int, str], ...] = ()
 
     @property
     def used_sample_count(self) -> int:
@@ -513,6 +534,11 @@ def _key_ranges(samples: list[tuple[int, int, bytes]]) -> list[tuple[int, int]]:
     for position, key in enumerate(keys):
         low = LOWEST_KEY if position == 0 else key
         high = (keys[position + 1] - 1) if position + 1 < len(keys) else HIGHEST_KEY
+        # Equal original keys give the earlier sample an empty range (low is
+        # exactly high + 1): that is a shadowed sample, not a corrupt one.
+        if low == high + 1 and high >= 0 and low <= 127:
+            ranges.append((low, high))
+            continue
         if not 0 <= low <= high <= 127:
             raise WvallError(
                 f"sample {ordered[position][0]:02d} has an impossible key "
@@ -546,11 +572,63 @@ def _parse_sample(index: int, raw: bytes, low: int, high: int) -> Sample:
     )
 
 
-def parse(data: bytes, offset: int | None = None) -> WaveImage:
+def _read_waveform(  # noqa: PLR0913, PLR0917 -- one directory entry's coordinates
+    data: bytes,
+    offset: int,
+    name: str,
+    wave_index: int,
+    start: int,
+    end: int,
+    directory_end: int,
+) -> Waveform:
+    """Decode one waveform's sample records from the directory."""
+    if (
+        start < SAMPLE_TABLE_OFFSET
+        or end > directory_end
+        or end <= start
+        or (start - SAMPLE_TABLE_OFFSET) % SAMPLE_RECORD_LENGTH
+        or (end - SAMPLE_TABLE_OFFSET) % SAMPLE_RECORD_LENGTH
+    ):
+        raise WvallError(
+            f"waveform {wave_index:02d} points outside the sample "
+            f"directory ({start:#x}..{end:#x})"
+        )
+    first = (start - SAMPLE_TABLE_OFFSET) // SAMPLE_RECORD_LENGTH
+    last = (end - SAMPLE_TABLE_OFFSET) // SAMPLE_RECORD_LENGTH
+    records = [
+        (
+            sample_index,
+            data[
+                offset
+                + SAMPLE_TABLE_OFFSET
+                + sample_index * SAMPLE_RECORD_LENGTH : offset
+                + SAMPLE_TABLE_OFFSET
+                + (sample_index + 1) * SAMPLE_RECORD_LENGTH
+            ],
+        )
+        for sample_index in range(first, last)
+    ]
+    # Stable: samples sharing an original key stay in directory order.
+    records.sort(key=lambda item: item[1][2])
+    ranges = _key_ranges([(sample_index, raw[2], raw) for sample_index, raw in records])
+    samples = tuple(
+        _parse_sample(sample_index, raw, low, high)
+        for (sample_index, raw), (low, high) in zip(records, ranges, strict=True)
+    )
+    return Waveform(index=wave_index, name=name, samples=samples)
+
+
+def parse(data: bytes, offset: int | None = None, *, strict: bool = True) -> WaveImage:
     """Decode a WVALL image from ``data``.
 
     ``data`` may be a bare ``SY85WVALL`` image or a whole ``.G01``; when
     ``offset`` is omitted the signature is located automatically.
+
+    By default one unreadable waveform fails the whole image.  With
+    ``strict=False`` that waveform is left out and listed in
+    :attr:`WaveImage.unreadable` instead, so a disk with one bad waveform
+    still yields the others.  Damage to the image as a whole (signature,
+    directory size) always raises.
     """
     if offset is None:
         offset = find(data)
@@ -603,55 +681,34 @@ def parse(data: bytes, offset: int | None = None) -> WaveImage:
     bias = inferred_bias if inferred_bias > 0 else WAVE_TABLE_BIAS
 
     waveforms: list[Waveform] = []
+    unreadable: list[tuple[int, str]] = []
     for position, (wave_index, runtime) in enumerate(used):
         next_runtime = (
             used[position + 1][1] if position + 1 < len(used) else bias + directory_end
         )
-        start = runtime - bias
-        end = next_runtime - bias
-        if (
-            start < SAMPLE_TABLE_OFFSET
-            or end > directory_end
-            or end <= start
-            or (start - SAMPLE_TABLE_OFFSET) % SAMPLE_RECORD_LENGTH
-            or (end - SAMPLE_TABLE_OFFSET) % SAMPLE_RECORD_LENGTH
-        ):
-            raise WvallError(
-                f"waveform {wave_index:02d} points outside the sample "
-                f"directory ({start:#x}..{end:#x})"
+        try:
+            waveforms.append(
+                _read_waveform(
+                    data,
+                    offset,
+                    names[wave_index],
+                    wave_index,
+                    runtime - bias,
+                    next_runtime - bias,
+                    directory_end,
+                )
             )
-        first = (start - SAMPLE_TABLE_OFFSET) // SAMPLE_RECORD_LENGTH
-        last = (end - SAMPLE_TABLE_OFFSET) // SAMPLE_RECORD_LENGTH
-        records = [
-            (
-                sample_index,
-                data[
-                    offset
-                    + SAMPLE_TABLE_OFFSET
-                    + sample_index * SAMPLE_RECORD_LENGTH : offset
-                    + SAMPLE_TABLE_OFFSET
-                    + (sample_index + 1) * SAMPLE_RECORD_LENGTH
-                ],
-            )
-            for sample_index in range(first, last)
-        ]
-        records.sort(key=lambda item: item[1][2])
-        ranges = _key_ranges(
-            [(sample_index, raw[2], raw) for sample_index, raw in records]
-        )
-        samples = tuple(
-            _parse_sample(sample_index, raw, low, high)
-            for (sample_index, raw), (low, high) in zip(records, ranges, strict=True)
-        )
-        waveforms.append(
-            Waveform(index=wave_index, name=names[wave_index], samples=samples)
-        )
+        except WvallError as exc:
+            if strict:
+                raise
+            unreadable.append((wave_index, str(exc)))
 
     return WaveImage(
         offset=offset,
         names=names,
         sample_flags=flags,
         waveforms=tuple(waveforms),
+        unreadable=tuple(unreadable),
     )
 
 
@@ -700,7 +757,9 @@ def wave_disk_pcm_offset(data: bytes) -> int:
     return WAVE_DISK_PCM_OFFSET if is_wave_only_disk(data) else PCM_OFFSET
 
 
-def combine_disks(primary: bytes, secondary: bytes) -> tuple[bytes, WaveImage]:
+def combine_disks(
+    primary: bytes, secondary: bytes, *, strict: bool = True
+) -> tuple[bytes, WaveImage]:
     """Combine a 1 MB set's directory disk and its wave-data disk.
 
     ``primary`` (Disk1) contains the embedded ``SY85WVALL`` directory and the
@@ -716,8 +775,8 @@ def combine_disks(primary: bytes, secondary: bytes) -> tuple[bytes, WaveImage]:
     that the primary has PCM after its directory.  Disk1 must be passed whole
     and untrimmed.
     """
-    image = parse(primary)
-    if not image.waveforms:
+    image = parse(primary, strict=strict)
+    if not image.waveforms and not image.unreadable:
         raise WvallError("the primary disk has no waveform directory")
     if len(primary) - image.offset < PCM_OFFSET:
         raise WvallError("the primary disk has no PCM after its waveform directory")
@@ -725,7 +784,7 @@ def combine_disks(primary: bytes, secondary: bytes) -> tuple[bytes, WaveImage]:
         raise WvallError("the secondary disk is not a wave-only SY85WVALL file")
     start = wave_disk_pcm_offset(secondary)
     combined = primary[image.offset :] + secondary[start:]
-    return combined, parse(combined)
+    return combined, parse(combined, strict=strict)
 
 
 def pcm_words(
@@ -773,9 +832,7 @@ def pcm_words(
         )
     if sample.frames == 0:
         return ()
-    pcm_offset = (
-        SIMM_PCM_OFFSET if region_start >= _ABSOLUTE_REGION_MIN else PCM_OFFSET
-    )
+    pcm_offset = SIMM_PCM_OFFSET if region_start >= _ABSOLUTE_REGION_MIN else PCM_OFFSET
     start = offset + pcm_offset + 2 * relative
     end = start + 2 * sample.frames
     if start < 0 or end > len(data):

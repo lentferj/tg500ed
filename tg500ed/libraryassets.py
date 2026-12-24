@@ -38,6 +38,7 @@ from typing import Any
 from tg500 import archiveimport, sampleplan, syxdb, waveassets, wvall
 
 __all__ = [
+    "UNLINKED_MARKER",
     "asset_counts",
     "asset_detail",
     "asset_marker",
@@ -49,6 +50,7 @@ __all__ = [
     "open_asset_store",
     "reconcile",
     "record_has_assets",
+    "record_wave_number",
     "unlinked_rows",
     "wave_in_set",
     "wave_source_paths",
@@ -328,13 +330,14 @@ def _is_readable_file(path: Path) -> bool:
         return False
 
 
-def _capture_for_link(
+def _capture_for_link(  # noqa: PLR0913 -- the capture options
     store: Any,
     text: str,
     *,
     period_ns: int | None,
     sds_dir: str | Path | None,
     local_path: str | Path | None = None,
+    skipped: dict[int, str] | None = None,
 ) -> Any:
     """Capture ``text`` into ``store``, materialising archive provenance.
 
@@ -349,6 +352,8 @@ def _capture_for_link(
     members already sit beside it in the staged tree.  An unusable
     ``local_path`` falls back to materialising as before.
     """
+    # Only passed when asked for, so a store without the option still works.
+    extra: dict[str, Any] = {} if skipped is None else {"skipped": skipped}
     decoded = archiveimport.decode_archive_provenance(text)
     if decoded is not None or text.startswith(_ARCHIVE_PREFIX):
         if local_path is not None:
@@ -359,6 +364,7 @@ def _capture_for_link(
                     period_ns=period_ns,
                     sds_dir=sds_dir,
                     provenance=text,
+                    **extra,
                 )
         with archiveimport.materialize_source(text) as staged_path:
             return store.capture_source(
@@ -366,8 +372,11 @@ def _capture_for_link(
                 period_ns=period_ns,
                 sds_dir=sds_dir,
                 provenance=text,
+                **extra,
             )
-    return store.capture_source(text, period_ns=period_ns, sds_dir=sds_dir)
+    return store.capture_source(
+        text, period_ns=period_ns, sds_dir=sds_dir, **extra
+    )
 
 
 def _unlink_root_link(store: Any, record: Any) -> bool:
@@ -433,6 +442,11 @@ def _matching_records(library: Any, target: str) -> list[Any]:
         if normalised == target:
             matching.append(record)
     return matching
+
+
+def record_wave_number(record: Any) -> int | None:
+    """The user-RAM wave number a row's voice references, or ``None``."""
+    return _record_wave_number(record)
 
 
 def _record_wave_number(record: Any) -> int | None:
@@ -503,6 +517,8 @@ def capture_and_link(  # noqa: PLR0913 - the capture options are the call contra
     sds_dir: str | Path | None = None,
     failures: list[str] | None = None,
     local_path: str | Path | None = None,
+    reasons: dict[str, str] | None = None,
+    skipped: dict[int, str] | None = None,
 ) -> int:
     """Capture one source file's wave assets and link its library rows.
 
@@ -520,6 +536,11 @@ def capture_and_link(  # noqa: PLR0913 - the capture options are the call contra
     exception into the UI.  When ``failures`` is given, a path whose
     capture raised (including a WVALL failure a store let escape) is
     appended to it, so its length is the failure count for the caller.
+    ``reasons``, when given, also maps each failed path to the error text,
+    so a caller can say *why* a file's samples were not captured.
+    ``skipped`` maps the index of each waveform that could not be read to
+    the reason: the file's other waveforms still capture and link, and only
+    voices on a skipped waveform stay unlinked.
 
     An ``archive-v1:`` provenance string is materialised first -- sibling
     ``Disk2`` and ``Samples`` members inside the archive resolve against
@@ -557,6 +578,7 @@ def capture_and_link(  # noqa: PLR0913 - the capture options are the call contra
             period_ns=period_ns,
             sds_dir=sds_dir,
             local_path=local_path,
+            skipped=skipped,
         )
     except (
         archiveimport.ArchiveError,
@@ -564,8 +586,10 @@ def capture_and_link(  # noqa: PLR0913 - the capture options are the call contra
         sqlite3.Error,
         waveassets.WaveAssetError,
         wvall.WvallError,
-    ):
+    ) as exc:
         _note_failure(failures, source_path)
+        if reasons is not None:
+            reasons[str(source_path)] = str(exc) or exc.__class__.__name__
         _unlink_non_needing(store, matching)
         return 0
     if stored is None:
@@ -742,9 +766,22 @@ def record_has_assets(store: waveassets.WaveAssetStore | None, record: Any) -> b
     return _linked_set(store, record) is not None
 
 
+#: Marker for a voice that plays a user-RAM wave but has no linked samples.
+UNLINKED_MARKER = "(s!)"
+
+
 def asset_marker(store: waveassets.WaveAssetStore | None, record: Any) -> str:
-    """The table's short marker: ``"(s)"`` when the row has wave assets."""
-    return "(s)" if record_has_assets(store, record) else ""
+    """The table's short marker.
+
+    ``"(s)"`` when the row is linked to a stored wave set.  ``"(s!)"`` when
+    the voice plays a user-RAM wave (so it depends on sample RAM) but
+    nothing is linked: the samples are missing from the library, so sending
+    the voice would not bring them along.  Empty for every other row.  The
+    second is decided from the record's own bytes, so it costs nothing.
+    """
+    if record_has_assets(store, record):
+        return "(s)"
+    return UNLINKED_MARKER if _record_needs_samples(record) else ""
 
 
 def asset_detail(store: waveassets.WaveAssetStore | None, record: Any) -> str:

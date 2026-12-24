@@ -283,6 +283,17 @@ _WVALL_TAG = b"SY85WVALL"
 _WVALL_SCAN_BYTES = 256 * 1024
 
 
+def _require_readable(path: Path, image: Any) -> None:
+    """Refuse an image none of whose waveforms could be read.
+
+    A lenient parse leaves unreadable waveforms out; if that leaves nothing,
+    the image is as unusable as a strict parse would have said, with the
+    first reason.
+    """
+    if image.unreadable and not image.waveforms:
+        raise wvall.WvallError(image.unreadable[0][1])
+
+
 def _capturable_voices(source: Any, image: Any) -> list[Any]:
     """The source's voices whose user-RAM wave this image actually holds.
 
@@ -571,6 +582,7 @@ class WaveAssetStore:
         period_ns: int | None = None,
         sds_dir: str | Path | None = None,
         provenance: str | None = None,
+        skipped: dict[int, str] | None = None,
     ) -> StoredWaveSet | None:
         """Capture a source file's sample assets into the store.
 
@@ -594,15 +606,19 @@ class WaveAssetStore:
         when there is nothing capturable: no readable file, no wave image,
         or no user-RAM sample dependency.  Voices that name a wave this image
         does not hold are left out of the capture (their wave lives on
-        another disk); a file whose wave image is present but unreadable
-        raises :class:`WaveAssetError` with the reason.
+        another disk).  A waveform whose directory entry cannot be read is
+        left out too, and ``skipped`` (when given) maps its index to the
+        reason, so the voices on the disk's other waveforms still capture;
+        a wave image with *no* readable waveform raises
+        :class:`WaveAssetError` with the reason.
         """
         path = Path(source_path)
         data = _read_source(path)
         if data is None:
             return None
         try:
-            image = wvall.parse(data)
+            image = wvall.parse(data, strict=False)
+            _require_readable(path, image)
         except wvall.WvallError as exc:
             if _WVALL_TAG in data[:_WVALL_SCAN_BYTES]:
                 # The file does carry a wave image, but it cannot be read
@@ -616,7 +632,10 @@ class WaveAssetStore:
         companion = _wave_disk_companion(path)
         if companion is not None:
             try:
-                data, image = wvall.combine_disks(data, companion.read_bytes())
+                data, image = wvall.combine_disks(
+                    data, companion.read_bytes(), strict=False
+                )
+                _require_readable(path, image)
             except OSError as exc:
                 raise WaveAssetError(
                     f"cannot read the wave-data disk {companion}: {exc}"
@@ -626,6 +645,10 @@ class WaveAssetStore:
                     f"cannot combine the wave disks from {path}: {exc}"
                 ) from exc
 
+        if skipped is not None:
+            for wave_index, reason in image.unreadable:
+                name = image.names[wave_index].strip() or "?"
+                skipped[wave_index] = f"waveform {wave_index:02d} '{name}': {reason}"
         try:
             source = importer.read_import(str(path))
         except importer.ImportSourceError:
@@ -944,6 +967,66 @@ class WaveAssetStore:
         if row is None:
             return None
         return self._set_from_id(int(row["set_id"]))
+
+    def waveform_signature(
+        self, record_id: int, wave_number: int
+    ) -> tuple[tuple[str, str, int], ...] | None:
+        """What the record's user waveform actually plays, or ``None``.
+
+        A user-RAM voice names a waveform *slot*, and the same slot number
+        holds different samples in different source sets.  The signature
+        is the content instead: one ``(sample digest, keymap digest, pitch)``
+        triple per sample of the waveform, in source-sample order, so two
+        voices from different disks compare equal exactly when they play the
+        same sound.  ``None`` means it cannot be verified: the record has no
+        linked set, or the set has no such waveform or a missing sample.
+
+        Only digests are read, never PCM, so it is cheap enough to call for
+        every user-wave voice of a large library.
+        """
+        row = self._connection.execute(
+            "SELECT r.set_id, w.sample_digests_json "
+            "FROM record_wave_set r "
+            "JOIN wave_set_waveform w "
+            "ON w.set_id = r.set_id AND w.source_wave = ? "
+            "WHERE r.record_id = ? "
+            "ORDER BY CASE r.role WHEN 'root' THEN 0 ELSE 1 END, r.set_id "
+            "LIMIT 1",
+            (wave_number, record_id),
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            numbers = [int(value) for value in json.loads(row["sample_digests_json"])]
+        except (TypeError, ValueError):
+            return None
+        if not numbers:
+            return None
+        signature: list[tuple[str, str, int]] = []
+        for number in numbers:
+            sample = self._connection.execute(
+                "SELECT sample_digest, keymap_digest, pitch "
+                "FROM wave_set_sample WHERE set_id = ? AND source_number = ?",
+                (int(row["set_id"]), number),
+            ).fetchone()
+            if sample is None:
+                return None
+            signature.append(
+                (
+                    str(sample["sample_digest"]),
+                    str(sample["keymap_digest"] or ""),
+                    int(sample["pitch"]),
+                )
+            )
+        return tuple(signature)
+
+    def has_set_for_source(self, source_path: str) -> bool:
+        """Whether a set was captured from ``source_path`` (its stored path)."""
+        row = self._connection.execute(
+            "SELECT 1 FROM wave_set WHERE source_path = ? LIMIT 1",
+            (str(source_path),),
+        ).fetchone()
+        return row is not None
 
     def sets_for_records(self, record_ids: Iterable[int]) -> list[StoredWaveSet]:
         """The union of linked sets, deduplicated in first-seen order."""
