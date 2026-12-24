@@ -66,6 +66,36 @@ async def test_sample_voice_is_marked_sorted_and_detailed() -> None:
         assert dumps.VOICE == "voice"
 
 
+@pytest.mark.asyncio
+async def test_home_and_end_move_the_main_browser_slot_cursor() -> None:
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        slots = app.query_one("#slot-table", DataTable)
+        slots.focus()
+        await pilot.press("end")
+        await pilot.pause()
+        assert slots.cursor_row == slots.row_count - 1
+        await pilot.press("home")
+        await pilot.pause()
+        assert slots.cursor_row == 0
+
+
+@pytest.mark.asyncio
+async def test_home_and_end_move_the_main_browser_bank_cursor() -> None:
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        banks = app.query_one("#bank-table", DataTable)
+        banks.focus()
+        await pilot.press("end")
+        await pilot.pause()
+        assert banks.cursor_row == banks.row_count - 1
+        await pilot.press("home")
+        await pilot.pause()
+        assert banks.cursor_row == 0
+
+
 def test_manual_l_i_ambiguity_is_not_a_name_disagreement() -> None:
     assert not Tg500edApp._names_disagree("Fl Lip", "FI Lip")
     assert not Tg500edApp._names_disagree("BA Syn 10", "BA Syn10")

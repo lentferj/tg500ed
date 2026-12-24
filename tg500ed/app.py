@@ -100,7 +100,11 @@ _UNSET = object()
 
 
 class HelpModal(ModalScreen[None]):
-    """The shared key map, opened with ``?``."""
+    """The shared key map, opened with ``?``.
+
+    Given ``sections`` it shows that help instead -- the library and dedupe
+    windows pass their own, so ``?`` explains the window it was pressed in.
+    """
 
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         Binding("escape", "close", "Close", show=True),
@@ -119,12 +123,31 @@ class HelpModal(ModalScreen[None]):
         border: round $panel;
     }
     #help { width: 100%; height: auto; }
+    #help-title { width: 90%; max-width: 120; text-style: bold; }
     """
 
+    def __init__(
+        self,
+        sections: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] | None = None,
+        *,
+        title: str = "",
+    ) -> None:
+        super().__init__()
+        self._sections = sections
+        self._title = title
+
     def compose(self) -> ComposeResult:
+        if self._title:
+            yield Static(self._title, id="help-title", markup=False)
         with VerticalScroll(id="help-scroll"):
-            yield Static(help_table(), id="help")
-        yield Legend(KEY_HINTS, cap=_LEGEND_CAP)
+            if self._sections is None:
+                yield Static(help_table(), id="help")
+            else:
+                yield Static(help_table(self._sections, footer=None), id="help")
+        yield Legend(
+            ("↑↓ scroll", "? / esc close") if self._sections else KEY_HINTS,
+            cap=_LEGEND_CAP,
+        )
 
     def on_mount(self) -> None:
         try:
@@ -664,6 +687,8 @@ class Tg500edApp(App):
         Binding("l", "next_pane", "Next pane", priority=True),
         Binding("down", "cursor_down", "Move down", priority=True),
         Binding("up", "cursor_up", "Move up", priority=True),
+        Binding("home", "cursor_home", "First row", priority=True),
+        Binding("end", "cursor_end", "Last row", priority=True),
         Binding("j", "cursor_down", "Move down", priority=True),
         Binding("k", "cursor_up", "Move up", priority=True),
         Binding("enter", "select", "Select", priority=True),
@@ -1707,6 +1732,28 @@ class Tg500edApp(App):
         table.action_cursor_up()
         if table.id == "slot-table":
             self._update_detail_for_cursor(table.cursor_row)
+
+    def action_cursor_home(self) -> None:
+        """Move the focused browser pane to its first row."""
+        # Home/End are priority bindings, so they would otherwise take the
+        # key from the search box; its caret keys must keep working there.
+        if self.screen is not self.screen_stack[0] or isinstance(self.focused, Input):
+            raise SkipAction
+        table = self._focused_table()
+        if table.row_count:
+            table.move_cursor(row=0)
+            if table.id == "slot-table":
+                self._update_detail_for_cursor(table.cursor_row)
+
+    def action_cursor_end(self) -> None:
+        """Move the focused browser pane to its last row."""
+        if self.screen is not self.screen_stack[0] or isinstance(self.focused, Input):
+            raise SkipAction
+        table = self._focused_table()
+        if table.row_count:
+            table.move_cursor(row=table.row_count - 1)
+            if table.id == "slot-table":
+                self._update_detail_for_cursor(table.cursor_row)
 
     def _focused_table(self) -> DataTable:
         focused = self.focused

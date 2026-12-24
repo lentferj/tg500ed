@@ -1198,6 +1198,34 @@ async def test_library_favourites_show_a_heart_in_the_source_list() -> None:
 
 
 @pytest.mark.asyncio
+async def test_home_and_end_move_the_focused_mapping_pane_cursor() -> None:
+    screen = _screen([_record(f"Voice {i}", i) for i in range(3)])
+    app = Tg500edApp(device=DemoDevice(), demo=True)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app.push_screen(screen)
+        await pilot.pause()
+
+        source = _source(screen)
+        source.focus()
+        await pilot.press("end")
+        await pilot.pause()
+        assert source.cursor_row == source.row_count - 1
+        await pilot.press("home")
+        await pilot.pause()
+        assert source.cursor_row == 0
+
+        slots = _slots(screen)
+        slots.focus()
+        await pilot.press("end")
+        await pilot.pause()
+        assert slots.cursor_row == slots.row_count - 1
+        await pilot.press("home")
+        await pilot.pause()
+        assert slots.cursor_row == 0
+
+
+@pytest.mark.asyncio
 async def test_search_line_reports_no_match() -> None:
     screen = _screen([_record("Alpha", 0)])
     app = Tg500edApp(device=DemoDevice(), demo=True)
