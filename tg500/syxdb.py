@@ -67,6 +67,7 @@ __all__ = [
     "VOICE",
     "Bound",
     "DuplicateGroup",
+    "HiddenSounds",
     "SyxLibrary",
     "SyxMatch",
     "SyxRecord",
@@ -190,6 +191,39 @@ class DuplicateGroup(_syxdb.DuplicateGroup):
     ) -> tuple[tuple[SyxRecord, str], ...]:
         """Every row with its tier against ``best``, the survivor first."""
         return super().with_tiers(_LIBRARY_CODEC if codec is None else codec)
+
+
+# --- hidden sounds -----------------------------------------------------------
+
+
+class HiddenSounds:
+    """The hidden rows, indexed by exact sound, for import-time lookups.
+
+    A hidden row is a decision: the user does not want that sound in the
+    normal views.  An import must not undo it by inserting the same sound
+    again, so the ingest asks this index before it applies the duplicate
+    policy.  The test is deliberately stricter than the policy's: only the
+    name is ignored, so a record whose effects or any other parameter differ
+    is a different sound and still imports.  Active rows are never in the
+    index; :meth:`SyxLibrary.find_matches` already covers them.
+    """
+
+    def __init__(self, rows: Sequence[SyxRecord]) -> None:
+        self._by_sound: dict[tuple[str, str], list[SyxRecord]] = {}
+        for row in rows:
+            try:
+                key = (row.kind, sound_digest(row.record, row.kind))
+            except ValueError:
+                continue  # an unreadable stored row can match nothing
+            self._by_sound.setdefault(key, []).append(row)
+
+    def __len__(self) -> int:
+        return sum(len(rows) for rows in self._by_sound.values())
+
+    def find(self, record: bytes | Sequence[int], kind: str) -> list[SyxRecord]:
+        """Hidden rows of ``kind`` holding exactly this sound, in id order."""
+        key = (kind, sound_digest(record, kind))
+        return sorted(self._by_sound.get(key, ()), key=lambda row: row.id)
 
 
 # --- store -------------------------------------------------------------------
@@ -376,6 +410,35 @@ class SyxLibrary:
         """Active rows of ``kind`` that are the same sound as ``record``."""
         return self._store.find_matches(record, kind=kind)
 
+    # --- hiding -----------------------------------------------------------
+    #
+    # Hiding is the shared store's soft ``active`` flag: the row keeps its id,
+    # provenance, annotations and linked sample assets, and only leaves the
+    # default views.  It is the reversible alternative to erasing a row that
+    # an import could bring straight back.
+
+    def hide(self, record_id: int) -> None:
+        """Hide one row from the normal views; nothing else changes."""
+        self._store.set_active(record_id, False)
+
+    def restore(self, record_id: int) -> None:
+        """Show a hidden row again, with its id and annotations intact."""
+        self._store.set_active(record_id, True)
+
+    def list_hidden(self, *, kind: str | None = None) -> list[SyxRecord]:
+        """Hidden rows only, in id order."""
+        return [
+            row
+            for row in self._store.list_records(
+                kind=kind, order="id", inactive=True
+            )
+            if not row.active
+        ]
+
+    def hidden_sounds(self, *, kind: str | None = None) -> HiddenSounds:
+        """An index of the hidden rows, to ask "was this sound hidden?"."""
+        return HiddenSounds(self.list_hidden(kind=kind))
+
     def list_records(  # noqa: PLR0913 -- one keyword per filter is the API
         self,
         *,
@@ -469,5 +532,15 @@ class SyxLibrary:
     # --- rendering --------------------------------------------------------
 
     def display_names(self, rows: Sequence[SyxRecord]) -> dict[int, str]:
-        """Real names, with ``#n`` only where a name occurs more than once."""
-        return self._store.display_names(rows)
+        """Real names, suffixing only exact, case-sensitive name duplicates."""
+        groups: dict[str, list[SyxRecord]] = {}
+        for row in rows:
+            groups.setdefault(row.name, []).append(row)
+        names: dict[int, str] = {}
+        for group in groups.values():
+            ordered = sorted(group, key=lambda row: row.id)
+            for rank, row in enumerate(ordered, start=1):
+                names[row.id] = (
+                    f"{row.name} #{rank}" if len(ordered) > 1 else row.name
+                )
+        return names

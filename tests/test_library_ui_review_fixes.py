@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from textual.widgets import Static
+from textual.widgets import DataTable, Static
 
 from tg500 import dumps, syxdb
 from tg500ed.app import Tg500edApp
@@ -83,3 +83,19 @@ async def test_w_arms_through_the_popup_helper_and_reports(tmp_path: Path) -> No
         await pilot.press("w")
         await pilot.pause()
         assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_home_and_end_move_the_library_cursor(tmp_path: Path) -> None:
+    app = _app(tmp_path, voices=3)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app._open_library()
+        await pilot.pause()
+        table = app.screen.query_one("#library-table", DataTable)
+        await pilot.press("end")
+        await pilot.pause()
+        assert table.cursor_row == table.row_count - 1
+        await pilot.press("home")
+        await pilot.pause()
+        assert table.cursor_row == 0

@@ -872,6 +872,11 @@ def _cmd_db_import(  # noqa: C901 -- open, ingest and close are distinct phases
     print(
         f"imported {summary.imported} record(s) into {path}; "
         f"skipped {summary.skipped} duplicate(s)"
+        + (
+            f" ({summary.hidden_skipped} already hidden)"
+            if summary.hidden_skipped
+            else ""
+        )
     )
     if summary.linked:
         print(f"linked sample assets to {summary.linked} record(s)")
@@ -1114,6 +1119,17 @@ def _cmd_db_capture(device: Bridge, args: argparse.Namespace) -> None:
     record = device.read_record(fmt, mt, bank.first + args.slot)
     path = _db_path(args)
     with syxdb.SyxLibrary(path) as lib:
+        try:
+            hidden = lib.hidden_sounds().find(record.data, kind)
+        except ValueError:
+            hidden = []  # a kind the library cannot index: insert reports it
+        if hidden:
+            print(
+                f"not captured: {bank.label} {args.slot:03d} is the same sound "
+                f"as hidden library id {hidden[0].id}; restore that row to "
+                "capture it again"
+            )
+            return
         rid = lib.insert_record(
             record.data,
             kind=kind,
@@ -2082,7 +2098,26 @@ def _require_sds_writable(device: Bridge) -> None:
         )
 
 
-def _cmd_sample_bank_send(device: Bridge | None, args: argparse.Namespace) -> None:
+def _occupied_sample_numbers(client: sds.SdsClient, numbers: list[int]) -> list[int]:
+    """Which of ``numbers`` already hold a sample on the unit.
+
+    A slot that cannot be probed counts as free, so a probe problem never
+    blocks the send; the warning only claims what was read.
+    """
+    held: list[int] = []
+    for number in numbers:
+        try:
+            header = client.probe(number)
+        except Exception:
+            continue
+        if header is not None and header.frames:
+            held.append(number)
+    return held
+
+
+def _cmd_sample_bank_send(  # noqa: C901 -- send, then verify, each with its notes
+    device: Bridge | None, args: argparse.Namespace
+) -> None:
     if device is None:
         raise CliError("sample-bank-send needs a unit", code=2)
     if not (args.allow_write and args.yes):
@@ -2105,6 +2140,19 @@ def _cmd_sample_bank_send(device: Bridge | None, args: argparse.Namespace) -> No
     client = _sds_client(device, args)
     total = len(samples)
     ordered = sorted(samples, key=lambda item: item.header.number)
+    # The TG500 does not overwrite an occupied slot with a dump: it stores the
+    # sample in the next free slot (seen on hardware), leaving the old one in
+    # place and a duplicate beside it.  Say so before anything is written.
+    occupied = _occupied_sample_numbers(client, [s.header.number for s in ordered])
+    if occupied:
+        listed = ", ".join(f"{number:03d}" for number in occupied)
+        print(
+            f"warning: sample slot(s) {listed} already hold a sample. The unit "
+            "stores a dump in the next free slot instead of overwriting, so "
+            "these will land elsewhere and leave duplicates; check "
+            "`sample-info` afterwards.",
+            flush=True,
+        )
     # A dump request during the receive interrupts the TG500's write, so the
     # whole batch is sent first and only then verified.
     time.sleep(float(args.initial_settle))
@@ -2137,7 +2185,15 @@ def _cmd_sample_bank_send(device: Bridge | None, args: argparse.Namespace) -> No
         if got.matches(sample):
             verified += 1
         else:
-            print(f"sample {number:03d}: WARNING: read-back differs")
+            print(
+                f"sample {number:03d}: WARNING: read-back differs"
+                + (
+                    " (the slot was already occupied, so the unit most likely "
+                    "stored this dump in another slot)"
+                    if number in occupied
+                    else ""
+                )
+            )
     print(
         f"sample bank send complete: {verified} verified, "
         f"{missing} not dumpable, {total} sent"

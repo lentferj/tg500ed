@@ -29,8 +29,9 @@ Counts are deterministic: ``scanned`` counts candidate files attempted
 plus entries staging itself rejected; ``files_failed`` counts those
 staging rejections plus candidate files whose read failed;
 ``imported`` and ``skipped`` count records (inserted, and turned away
-by the duplicate policy); ``linked`` sums the links written by sample
-capture.  Staging issues, per-file read failures and sample-capture
+by the duplicate policy or because the same sound is a hidden row, which
+``hidden_skipped`` counts separately); ``linked`` sums the links written
+by sample capture.  Staging issues, per-file read failures and sample-capture
 failures all appear in ``issues``, in that order.  Non-record support
 files -- SDS dumps under a ``Samples``/``samples`` directory or named
 ``sampleNN.syx``, and wave-only ``.G01``/``.G02`` containers -- are
@@ -115,6 +116,9 @@ class IngestSummary:
     issues: tuple[IngestIssue, ...] = ()
     cancelled: bool = False
     linked: int = 0
+    #: Of ``skipped``, the records turned away because the same sound is
+    #: already in the library as a hidden row.
+    hidden_skipped: int = 0
 
 
 def _capture_function() -> Any:
@@ -305,17 +309,22 @@ def _is_quietly_skipped(
     ) or _is_wave_only_container(import_file)
 
 
-def _store_records(
+def _store_records(  # noqa: PLR0913, PLR0917 -- the ingest context
     source: importer.ImportSource,
     import_file: archiveimport.ImportFile,
     library: Any,
     effective_policy: Any,
     cancel: Callable[[], bool] | None,
-) -> tuple[int, int, int, IngestIssue | None, bool]:
+    hidden: Any = None,
+) -> tuple[int, int, int, IngestIssue | None, bool, int]:
     """Store one file's records under the duplicate policy.
 
-    Returns ``(inserted, imported, skipped, failure, cancelled)`` for
-    this file alone.  A library ``ValueError``, ``RuntimeError`` or
+    Returns ``(inserted, imported, skipped, failure, cancelled,
+    hidden_skipped)`` for this file alone.  A record whose exact sound
+    (everything but the name) matches a hidden row is skipped before the
+    policy runs and counted in ``hidden_skipped`` as well as ``skipped``:
+    hiding is the user's decision to keep that sound out, and an import
+    must not undo it.  A library ``ValueError``, ``RuntimeError`` or
     ``sqlite3.Error`` stops at the offending record and comes back as
     the ``failure`` issue instead of raising, so the caller can report
     it once and stop the whole import with its counts preserved.
@@ -323,10 +332,15 @@ def _store_records(
     inserted = 0
     imported = 0
     skipped = 0
+    hidden_skipped = 0
     for record_index, record in enumerate(source.records):
         if record_index > 0 and _is_cancelled(cancel):
-            return inserted, imported, skipped, None, True
+            return inserted, imported, skipped, None, True, hidden_skipped
         try:
+            if hidden is not None and hidden.find(record.raw, record.kind):
+                skipped += 1
+                hidden_skipped += 1
+                continue
             decision = apply_policy(
                 library.find_matches(record.raw, kind=record.kind),
                 effective_policy,
@@ -348,13 +362,32 @@ def _store_records(
                 path=import_file.display_path,
                 reason=f"record store failed: {message}",
             )
-            return inserted, imported, skipped, issue, False
+            return inserted, imported, skipped, issue, False, hidden_skipped
         imported += 1
         inserted += 1
-    return inserted, imported, skipped, None, False
+    return inserted, imported, skipped, None, False, hidden_skipped
 
 
-def import_path(  # noqa: PLR0913 -- the ingest options are the call contract
+def _hidden_index(library: Any, policy: Any) -> Any:
+    """The library's hidden-sound index, or ``None`` when none applies.
+
+    ``BYPASS`` is "never skip" and so also ignores hidden rows.  A library
+    without the index (a stand-in that predates hiding) has nothing hidden
+    to honour, and a store that cannot list its rows must not stop an import.
+    """
+    if policy is DuplicatePolicy.BYPASS:
+        return None
+    build = getattr(library, "hidden_sounds", None)
+    if not callable(build):
+        return None
+    try:
+        index = build()
+    except (ValueError, RuntimeError, sqlite3.Error):
+        return None
+    return index if len(index) else None
+
+
+def import_path(  # noqa: PLR0913, PLR0915 -- the ingest options are the contract
     path: str | Path,
     library: Any,
     *,
@@ -396,6 +429,8 @@ def import_path(  # noqa: PLR0913 -- the ingest options are the call contract
     files_failed = 0
     linked = 0
     cancelled = False
+    hidden_skipped = 0
+    hidden = _hidden_index(library, effective_policy)
 
     with archiveimport.stage_import_source(
         path, recursive=recursive, extensions=_stage_extensions(Path(path))
@@ -451,17 +486,24 @@ def import_path(  # noqa: PLR0913 -- the ingest options are the call contract
                 _report(progress, done, total, import_file.display_path)
                 continue
 
-            inserted, file_imported, file_skipped, store_issue, cancelled = (
-                _store_records(
-                    source,
-                    import_file,
-                    library,
-                    effective_policy,
-                    cancel,
-                )
+            (
+                inserted,
+                file_imported,
+                file_skipped,
+                store_issue,
+                cancelled,
+                file_hidden,
+            ) = _store_records(
+                source,
+                import_file,
+                library,
+                effective_policy,
+                cancel,
+                hidden,
             )
             imported += file_imported
             skipped += file_skipped
+            hidden_skipped += file_hidden
             # A store failure is likely a broken database: report this
             # file once and stop entirely, keeping the counts so far.
             store_failed = store_issue is not None
@@ -497,4 +539,5 @@ def import_path(  # noqa: PLR0913 -- the ingest options are the call contract
         issues=tuple(issues),
         cancelled=cancelled,
         linked=linked,
+        hidden_skipped=hidden_skipped,
     )

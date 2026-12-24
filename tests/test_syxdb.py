@@ -394,6 +394,20 @@ def test_display_names_suffixes_only_duplicates(library: syxdb.SyxLibrary) -> No
     assert row_of(library, second).name == "Dup"
 
 
+def test_display_names_treat_case_variants_as_distinct(
+    library: syxdb.SyxLibrary,
+) -> None:
+    upper_first = library.insert_record(record(name="2600 B"), kind=syxdb.VOICE)
+    lower = library.insert_record(record(name="2600 b"), kind=syxdb.VOICE)
+    upper_second = library.insert_record(record(name="2600 B"), kind=syxdb.VOICE)
+
+    names = library.display_names(library.list_records())
+
+    assert names[upper_first] == "2600 B #1"
+    assert names[upper_second] == "2600 B #2"
+    assert names[lower] == "2600 b"
+
+
 # --- duplicates --------------------------------------------------------------
 
 
