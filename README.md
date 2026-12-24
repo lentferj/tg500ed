@@ -137,7 +137,11 @@ before anything is sent:
   backup first.
 
 The sysex library (`L`) stores records with search, ratings, tags, notes,
-favourites, dedupe and erase. Rows whose records have linked wave assets are
+favourites, dedupe, hide and erase. `D` (the dedupe screen) also has `s` for
+**similar sounds**: voices on the same waveform that differ only slightly,
+ranked for review (never merged or erased automatically). `l` previews a
+voice there (`a` auto-previews as you move), and `←`/`→` jump between the two
+voices of a pair. Rows whose records have linked wave assets are
 marked `(s)`. Its import, capture, asset-detail and sample-aware send flows are
 described under [TUI: the sysex library and its sample assets](#tui-the-sysex-library-and-its-sample-assets).
 Library import also accepts a whole directory (`ctrl+d` in the picker) or a
@@ -323,7 +327,12 @@ missing user waveform. Use the library send path below instead.
 1. Press `L`. `I` imports a file into the library; `c` captures the focused
    slot. A library import captures wave assets automatically when the source
    has a `.G01`/`.G02`, a sibling `Samples/` or an embedded `SY85WVALL` tag,
-   and links them to the imported rows. Linked rows show `(s)`.
+   and links them to the imported rows. Linked rows show `(s)`. A voice that
+   plays a user-RAM wave but has no samples linked shows `(s!)`: `d` or `A` on
+   it says why (for example that its source disk's samples could not be
+   captured), and the library announces such a failure once per file. A voice
+   with the reverse switch on is recognised the same as any other (the wave
+   bank is bits 0-1 of its byte, the reverse switch bit 2).
 2. `A` opens the asset detail for the selected row: source, set digest,
    sample/keymap/waveform counts, ranges and pitches. `B` backs up the
    library, the `wave_assets.sqlite` sidecar and the device manifest.
@@ -347,7 +356,9 @@ missing user waveform. Use the library send path below instead.
    after a file import. `A` repeats it later.
 5. `f`, `*`, `t`, `n`, `V` and `D`/`E` manage favourites, ratings, tags,
    notes, duplicate removal and erase. `/` searches, `s` sorts and `v` changes
-   the view.
+   the view (all → favourites → non-favourites → **hidden**). `H` hides the
+   highlighted row without erasing it (in the hidden view it restores the row);
+   an import never brings a hidden sound back.
 
 The library-as-import-source path (`I` → **Sysex library**) plans records
 only; it does not resolve the sidecar. Use `L` → `i` for a sample-aware send.

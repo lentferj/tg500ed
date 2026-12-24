@@ -103,6 +103,22 @@ The waveform table groups consecutive samples. The key ranges are implicit:
 - last sample: high = `G8` (MIDI 127);
 - a single-sample waveform covers `C#-2`..`G8`.
 
+Samples that share an original key are legal on real disks (4 waveforms in the
+70-disk corpus: Steeldrm, Johnson "BASS", Pipe Organ, Sax Mid).  The rule then
+leaves the *earlier* sample of the tie an empty range (`low` one above `high`),
+and that sample is called **shadowed**: the disk carries it but no key selects
+it.  This is the rule applied literally; which of the two samples the SY85
+really plays has **not** been measured.  A waveform whose directory entry cannot
+be read at all is left out of a lenient parse (`wvall.parse(strict=False)`)
+instead of failing the disk.  The 30-byte sample record holds no explicit
+low/high key: across the 387 samples of the corpus' multi-sample waveforms no
+byte matches the implicit limits except the original key (byte 2).
+
+The sample record's pitch code gives a shift from the 44.1 kHz base; the keymap
+code is `0x200A` minus the shift, so any shift that keeps it inside 16 bits is
+encodable.  OCEAN-1's "DEEP SEA" is 5592 units (about 5.6 octaves) down.  Whether
+the TG500 plays such a keymap correctly is a hardware question, not a format one.
+
 This reproduces every row of the allocation chart. `tg500cli g01-waves
 FILE --panel` prints the exact values.
 

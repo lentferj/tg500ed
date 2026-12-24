@@ -64,6 +64,8 @@ this file mirrors the application shell, not every modal.
 | s | send | Send file |
 | o | store | Store edit buffer |
 | Esc | clear_search | Clear search |
+| Home / Pos1 | cursor_home | First row of the focused bank or slot list |
+| End | cursor_end | Last row of the focused bank or slot list |
 
 Favouriting or annotating a slot keeps the cursor on that slot. The browser
 restores bank, slot, view, rating and category filters from
@@ -81,7 +83,8 @@ The sysex library (`L`) has its own legend: `I` adds a file to the **library**
 below for the visible rows, `l` previews only the edit buffer,
 `a`/`p` auto-preview/auto-play, `v` view, `s` sort, `/` search, `f` favourite,
 `*`/`t`/`n` rating/tags/note, `V` rating filter, `w` gate, `D` dedupe, `E`
-erase, `esc`/`q` close. Arm the gate with `w` before `i`; a locked gate or a
+erase, `H` hide (restore in the hidden view that ends the `v` cycle),
+`esc`/`q` close. Arm the gate with `w` before `i`; a locked gate or a
 demo/no-real-port session refuses before any screen opens. Auto-play auditions
 after a verified preview. An empty library names the two ways to add the first
 record.
@@ -92,6 +95,32 @@ reboot. A whole-bank init (`Ctrl+N`) is not a single undo step: `z` restores
 one record and `Z` drains the whole session log. The confirmation shows the
 exact bank backup directory; restore it with `R` on that directory, or import
 its `.syx` files manually.
+
+`?` is contextual: in the library window it explains the library's keys, in the
+dedupe screen it explains dedupe (exact duplicates, similar sounds, hiding,
+auditioning); everywhere else it is the general key map.
+
+The dedupe screen (`D`) lists exact duplicate groups: `k`/`enter` keep the best
+and discard the rest, `m` merges one row into the survivor, `d` discards one
+row, `H` hides one row instead (reversible), `r` reloads and `esc`/`q` closes.
+`l` previews the highlighted voice (it loads into the unit's edit buffer, like
+the library window); that needs the write gate, so `w` arms it here. `a`
+turns on auto-preview (the voice under the cursor, or the focused side of a
+pair, loads after a short pause) and `p` toggles the audition after a verified
+load. Both toggles are the library window's own saved settings, so a choice in
+one window is the other's too. A refused preview (a locked gate above all) is
+shown in red on the status line and as a toast, and a refused auto-preview
+turns itself off rather than repeating the warning on every move.
+`s` switches to **similar sounds**: voices on the same waveform that differ only
+slightly, scored out of 100 (a ranking, not a probability) and scanned in the
+background. It is review only — `enter` compares the pair parameter by
+parameter. `/` narrows the list by voice name (regex, either voice of a pair;
+`esc` clears it before leaving the view). `←`/`→` (or `tab`) jump between the first and second voice of the
+pair, marked `▶`: `l` previews that voice and `H` hides it, so a pair can be
+auditioned side by side. `1`/`2` hide the first or second voice directly, `r`
+rescans, and `s`/`esc` return to the exact view (and stop a running scan). User-RAM waves are compared
+by their sample content, and voices whose wave cannot be verified are counted
+and left out.
 
 Inside the editor / import preview, `[` and `]` step editor pages (voice osc/pitch/LFO/…,
 performance layer, multi part, drum key) and `Esc`/`q` close. Other pushed

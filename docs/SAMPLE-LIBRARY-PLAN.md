@@ -246,6 +246,10 @@ it never claims to have read the table.
   keeps the header period and a neutral pitch;
 - ProPiano Disk1+Disk2 asset capture;
 - sample-RAM overflow is refused before MIDI upload;
+- Capture is per waveform: a disk with one unreadable waveform still links its
+  other voices, and only voices on the bad waveform show `(s!)` with the reason.
+- `(s!)` marks bank-3 voices with no linked samples; the reverse switch
+  (bit 2 of byte 119) does not change which bank a voice uses.
 - `(s)` marker appears for bank-3 voices and not for preset/card voices;
 - performance dependency marker counts only resolved voices;
 - library backup/restore keeps the record→asset links.

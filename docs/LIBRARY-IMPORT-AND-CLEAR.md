@@ -152,6 +152,25 @@ variant of a stored record is skipped too; `--keep-fx-variants` imports such
 variants (an exact copy is still skipped). The Dedupe screen (`D`) groups
 effects-only variants with the record they vary.
 
+### Hidden records
+
+A record can be *hidden* instead of erased (`H` in the library, or `H` /
+`1` / `2` in the Dedupe screen). Hiding is reversible: the row keeps its id,
+source, rating, tags, note and linked samples and only leaves the normal
+views; the library's `v` view cycle ends with **hidden records**, where `H`
+restores the highlighted row.
+
+Erasing a row that an import can bring straight back achieves little, so an
+import honours hidden rows. Before the duplicate policy runs, a record whose
+sound matches a hidden row is skipped and counted as `already hidden` in the
+summary (it is still part of `skipped`). The comparison ignores only the name:
+a record whose effects or any other parameter differ is a different sound and
+imports as usual. The same holds for `c` capture in the library window (the closing status names
+how many were `already hidden`) and for `tg500cli db-capture`, which refuses a
+slot whose sound is hidden. Policy *Insert without checking* ignores hidden
+rows, as it ignores every other match. Restoring a row makes its sound an ordinary
+duplicate again.
+
 The import planner is unaffected: when it decides which *device* slot
 already holds a sound, an edited effect still counts as a different sound,
 so a changed record is never written over a slot just because only its
