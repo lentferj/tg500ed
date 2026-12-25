@@ -59,22 +59,22 @@ def _count_reindex(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return calls
 
 
-def test_the_dependency_floor_is_vinsynlib_070_with_the_ui_extra() -> None:
+def test_the_dependency_floor_is_vinsynlib_071_with_the_ui_extra() -> None:
     data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     dependencies = data["project"]["dependencies"]
-    assert "vinsynlib[ui]>=0.7.0" in dependencies
+    assert "vinsynlib[ui]>=0.7.1" in dependencies
     assert "textual>=0.80" in dependencies
     assert not [d for d in dependencies if d.startswith("vinsynlib>=")]
 
 
-def test_the_start_up_guard_asks_for_070(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert entry.MINIMUM == (0, 7, 0)
-    assert entry.SOURCE == "vinsynlib[ui]>=0.7.0"
-    monkeypatch.setattr(vinsynlib, "__version__", "0.6.9")
+def test_the_start_up_guard_asks_for_071(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert entry.MINIMUM == (0, 7, 1)
+    assert entry.SOURCE == "vinsynlib[ui]>=0.7.1"
+    monkeypatch.setattr(vinsynlib, "__version__", "0.7.0")
     problem = entry._diagnose("tg500ed")
     assert problem is not None
-    assert "needs vinsynlib 0.7.0 or newer, and 0.6.9 is installed" in problem
-    monkeypatch.setattr(vinsynlib, "__version__", "0.7.0")
+    assert "needs vinsynlib 0.7.1 or newer, and 0.7.0 is installed" in problem
+    monkeypatch.setattr(vinsynlib, "__version__", "0.7.1")
     assert entry._diagnose("tg500ed") is None
 
 

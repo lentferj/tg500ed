@@ -13,9 +13,8 @@ dependencies = [
     "textual>=0.80",
     "rich>=13",
     "python-rtmidi>=1.4",
-    # 0.7.0 is the first release carrying the staging, ingest, similarity and
-    # UI modules this project imports, and the ui extra brings Textual.
-    "vinsynlib[ui]>=0.7.0",
+    # The ui extra brings Textual for the shared library and UI modules.
+    "vinsynlib[ui]>=0.7.1",
 ]
 
 [project.scripts]
