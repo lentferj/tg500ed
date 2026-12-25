@@ -9,7 +9,7 @@ effort, read-only and unverified.
 
 ## Where the project stands
 
-- vinsynlib 0.7.0 adopted (dependency floor `vinsynlib[ui]>=0.7.0`): archive
+- vinsynlib 0.7.1 adopted (dependency floor `vinsynlib[ui]>=0.7.1`): archive
   and folder staging, library ingest, the hidden-row index, backup and clear,
   similar-sound ranking and the UI kit (busy popup, status palette, legend cap,
   file picker, help, detail and import progress windows) are the shared

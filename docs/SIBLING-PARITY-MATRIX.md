@@ -170,7 +170,7 @@ dumps are protected by a setup switch.
 | Browser | `app.py` | `tg500ed/app.py` | real |
 | Editors | `multi.py`, `fx.py`, `editor.py`, `screens.py`, `paramsui.py` | `screens/voice_*.py`, `effects.py`, `performance.py`, `multi.py`, `drum.py`, `setup.py` + `EditorScreen` | reachable, **gated editing** |
 | Import | `import_bank/single/flow/plan.py` | `importer` + `ImportPreviewScreen` + `_import_write` | real, gated, undoable |
-| Library | `syxdbui/syxdblib/syxdb.py` | `vinsynlib.ui.library` + `vinsynlib.staging`/`ingest`/`similarity` (0.7.0) + `tg500.syxdb` | real |
+| Library | `syxdbui/syxdblib/syxdb.py` | `vinsynlib.ui.library` + `vinsynlib.staging`/`ingest`/`similarity` (0.7.1) + `tg500.syxdb` | real |
 | Backup/restore | `preset_backup.py`, `backup.py`, `restorebank.py` | `tg500/backup.py` + backup modal + `_do_restore` | real |
 | Undo | `vinsynlib/undo.py` | `tg500/undo.py` + `u`/`U` | real |
 | Favourites | `favorites.py` | `vinsynlib.favorites` | real |
