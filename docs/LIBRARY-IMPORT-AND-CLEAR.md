@@ -118,6 +118,10 @@ whole folder:
   folder is then imported recursively, and the next `I` opens the
   picker at the imported folder's parent.
 
+Supported file extensions are grouped in the picker's priority order, then
+by name within each group. If the starting folder cannot be read, the picker
+opens the home folder instead.
+
 After the duplicate-policy question, the import runs on a background worker
 behind a progress screen showing `done/total`, a bar, and the current
 display path (archive members keep their `!` chain): first `reading n/N` while

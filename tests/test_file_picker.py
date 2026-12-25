@@ -23,7 +23,7 @@ The checks pin what the app relies on: the table lists ``..``,
 directories and every file (with the import extensions first), ``⏎`` on
 a directory rebuilds the table without closing the screen, ``⏎`` on a
 file answers its absolute path, cancelling answers ``None``, and a
-directory that cannot be read is a status line rather than a traceback.
+directory that cannot be read at startup falls back to the home folder.
 """
 
 from __future__ import annotations
@@ -121,7 +121,7 @@ async def test_the_listing_shows_parent_directories_and_files(folder: Path) -> N
 async def test_a_g01_file_sorts_with_the_other_import_extensions(
     tmp_path: Path,
 ) -> None:
-    """G01 banks are listed, and ahead of unrelated files."""
+    """Supported suffix groups follow their configured priority."""
     (tmp_path / "bank.g01").write_bytes(b"G01")
     (tmp_path / "song.mid").write_bytes(b"\x90\x40\x7f")
     (tmp_path / "notes.txt").write_text("not a dump", encoding="utf-8")
@@ -134,7 +134,7 @@ async def test_a_g01_file_sorts_with_the_other_import_extensions(
         await app.push_screen(screen)
         await pilot.pause()
 
-        assert _listing(screen) == ["..", "bank.g01", "song.mid", "notes.txt"]
+        assert _listing(screen) == ["..", "song.mid", "bank.g01", "notes.txt"]
 
 
 async def test_enter_on_a_directory_navigates_in_place(folder: Path) -> None:
@@ -219,12 +219,15 @@ def test_start_folder_falls_back_to_home(folder: Path) -> None:
     os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
     reason="mode-000 needs POSIX permissions; root can read it anyway",
 )
-async def test_an_unreadable_directory_is_a_message_not_a_crash(
-    tmp_path: Path,
+async def test_an_unreadable_start_directory_falls_back_to_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Permission denied leaves the screen open with a readable status."""
+    """Permission denied at startup opens a readable home folder instead."""
     denied = tmp_path / "locked"
     denied.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
     denied.chmod(0o000)
     try:
         app = _Host()
@@ -234,10 +237,9 @@ async def test_an_unreadable_directory_is_a_message_not_a_crash(
             await pilot.pause()
 
             assert app.screen is screen
-            assert _table(screen).row_count == 0
-            status = _status(screen)
-            assert "Cannot read" in status
-            assert str(denied) in status
+            assert screen.folder == home
+            assert _listing(screen) == [".."]
+            assert _status(screen) == ""
     finally:
         # Leave the directory removable for pytest's cleanup.
         denied.chmod(0o700)

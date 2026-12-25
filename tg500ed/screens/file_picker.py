@@ -29,9 +29,8 @@ from vinsynlib.ui.picker import start_folder
 
 __all__ = ["PRIORITY_SUFFIXES", "FilePickerScreen", "start_folder"]
 
-#: Extensions the importers understand, sorted ahead of every other file.
-#: They are still listed with a name like any other; the suffix only
-#: decides the order.  ``.sysex`` and ``.midi`` are the long spellings of
+#: Extensions the importers understand, sorted in this priority order ahead
+#: of every other file.  ``.sysex`` and ``.midi`` are the long spellings of
 #: the SysEx and MIDI files, ``.g01`` is a G01 bank and ``.bin`` a raw
 #: record; tg500ed's importer detects content rather than trusting any of
 #: them, so this list only affects where a file appears in the table.
