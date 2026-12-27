@@ -124,7 +124,7 @@ and left out.
 
 Inside the editor / import preview, `[` and `]` step editor pages (voice osc/pitch/LFO/…,
 performance layer, multi part, drum key) and `Esc`/`q` close. Other pushed
-screens use their own bindings (`RemoteScreen`, `DedupeModal`, `BackupModal`,
+screens use their own bindings (`RemoteScreen`, `DedupeScreen`, `BackupModal`,
 library). `I` first chooses the source: a file or the sysex library. The library source
 groups its rows by Yamaha kind (voices, performances, …), then both sources use
 the same source-bank → whole/append/single → target-bank → mapping flow. In the

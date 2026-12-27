@@ -344,7 +344,7 @@ async def test_hiding_keeps_the_scroll_window_in_place(
 
 @pytest.mark.asyncio
 async def test_D_in_the_library_opens_the_dedupe_screen(tmp_path: Path) -> None:
-    from tg500ed.screens.library_dedupe import DedupeModal
+    from vinsynlib.ui.dedupe import DedupeScreen
 
     app, ids = _app(tmp_path, ("Aaa", "Bbb"))
     async with app.run_test(size=(120, 40)) as pilot:
@@ -355,8 +355,10 @@ async def test_D_in_the_library_opens_the_dedupe_screen(tmp_path: Path) -> None:
         await pilot.press("D")
         await pilot.pause()
         dedupe = app.screen
-        assert isinstance(dedupe, DedupeModal)
-        assert dedupe.library is library_screen.library
+        assert isinstance(dedupe, DedupeScreen)
+        assert dedupe._library is library_screen.library
+        assert dedupe._similar_kind == "voice"
+        assert dedupe._discard_guard is not None
         await pilot.press("s")  # similar sounds is reachable from here
         await app.workers.wait_for_complete()
         await pilot.pause()

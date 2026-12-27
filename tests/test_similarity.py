@@ -7,18 +7,20 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from textual.coordinate import Coordinate
-from textual.widgets import DataTable
+from textual.widgets import DataTable, Static
 
 from tg500 import dumps, similarity, syxdb, waveassets
 from tg500ed.app import Tg500edApp
 from tg500ed.demo import DemoDevice
 from tg500ed.recorddetail import RecordDetailScreen
-from tg500ed.screens.library_dedupe import DedupeModal
+from vinsynlib.ui.dedupe import DedupeScreen
 
 
 @pytest.fixture(autouse=True)
@@ -256,11 +258,11 @@ def _library(tmp_path: Path) -> tuple[syxdb.SyxLibrary, list[int]]:
     return library, ids
 
 
-async def _open_similar(app: Tg500edApp, pilot, library) -> DedupeModal:
+async def _open_similar(app: Tg500edApp, pilot, library) -> DedupeScreen:
     app._open_dedupe(library=library)
     await pilot.pause()
     screen = app.screen
-    assert isinstance(screen, DedupeModal)
+    assert isinstance(screen, DedupeScreen)
     await pilot.press("s")
     await app.workers.wait_for_complete()
     await pilot.pause()
@@ -328,7 +330,7 @@ async def test_enter_compares_the_pair_and_esc_returns(tmp_path: Path) -> None:
             assert app.screen is screen and screen._mode == "exact"
             await pilot.press("escape")
             await pilot.pause()
-            assert not isinstance(app.screen, DedupeModal)
+            assert not isinstance(app.screen, DedupeScreen)
     finally:
         library.close()
 
@@ -366,7 +368,7 @@ async def test_H_hides_an_exact_duplicate_row_without_erasing_it(
             app._open_dedupe(library=library)
             await pilot.pause()
             screen = app.screen
-            assert isinstance(screen, DedupeModal)
+            assert isinstance(screen, DedupeScreen)
             await pilot.press("down")  # the duplicate, not the survivor
             await pilot.pause()
             await pilot.press("H")
@@ -383,19 +385,33 @@ async def test_H_hides_an_exact_duplicate_row_without_erasing_it(
 async def test_leaving_the_similar_view_stops_a_running_scan(tmp_path: Path) -> None:
     library, _ids = _library(tmp_path)
     app = Tg500edApp(device=DemoDevice(), demo=True)
+    started = threading.Event()
+
+    def slow_provide(rows, cancel, progress):
+        started.set()
+        for _ in range(500):
+            if cancel():
+                break
+            threading.Event().wait(0.01)
+        return similarity.find_similar(rows, cancel=cancel)
+
     try:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             app._open_dedupe(library=library)
             await pilot.pause()
             screen = app.screen
-            assert isinstance(screen, DedupeModal)
+            assert isinstance(screen, DedupeScreen)
+            screen._similar_provider = slow_provide
             await pilot.press("s")
+            assert started.wait(2)
             token_cancel = screen._scan_cancel
-            await pilot.press("escape")  # immediately back
+            assert token_cancel is not None
+            await pilot.press("escape")
+            await pilot.pause()
+            assert token_cancel.is_set()
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert token_cancel is not None and token_cancel.is_set()
             assert screen._mode == "exact"
             assert screen._pairs == []
     finally:
@@ -441,20 +457,20 @@ async def test_l_previews_the_focused_side_and_arrows_jump_between_them(
         async with app.run_test(size=(140, 40)) as pilot:
             await pilot.pause()
             screen = await _open_similar(app, pilot, library)
-            screen._previewer = stub
+            screen._previewer, screen._write_gate = stub, _StubGate(armed=True)
             table = screen.query_one("#dedupe-table", DataTable)
             first, second = library.get(ids[0]), library.get(ids[1])
 
             await pilot.press("l")
             assert [c[0] for c in stub.calls] == [first.record]  # first by default
-            assert "first (id" in screen._status and "verified" in screen._status
+            assert "loaded and verified" in screen._status
             assert str(table.get_cell_at(Coordinate(0, 2))).startswith("▶")
             assert not str(table.get_cell_at(Coordinate(0, 4))).startswith("▶")
 
             await pilot.press("right")
             await pilot.press("l")
             assert [c[0] for c in stub.calls] == [first.record, second.record]
-            assert "second (id" in screen._status
+            assert "loaded and verified" in screen._status
             assert str(table.get_cell_at(Coordinate(0, 4))).startswith("▶")
             assert not str(table.get_cell_at(Coordinate(0, 2))).startswith("▶")
 
@@ -517,11 +533,11 @@ async def test_l_previews_the_highlighted_row_in_the_exact_view(
             app._open_dedupe(library=library)
             await pilot.pause()
             screen = app.screen
-            assert isinstance(screen, DedupeModal)
-            screen._previewer = stub
+            assert isinstance(screen, DedupeScreen)
+            screen._previewer, screen._write_gate = stub, _StubGate(armed=True)
             await pilot.press("down", "l")
             assert stub.calls[-1][0] == library.get(second).record
-            assert "duplicate (id" in screen._status
+            assert "loaded and verified" in screen._status
             await pilot.press("right")  # no sides here: says so, changes nothing
             assert "similar view" in screen._status
     finally:
@@ -536,8 +552,11 @@ async def test_preview_in_the_demo_app_is_refused_not_crashed(tmp_path: Path) ->
         async with app.run_test(size=(140, 40)) as pilot:
             await pilot.pause()
             screen = await _open_similar(app, pilot, library)
+            screen._write_gate = _StubGate(armed=True)
             await pilot.press("l")
-            assert "refused" in screen._status and "no real MIDI port" in screen._status
+            assert "no real MIDI port" in screen._status
+            status = screen.query_one("#dedupe-status", Static)
+            assert status.has_class("refused")
     finally:
         library.close()
 
@@ -563,13 +582,17 @@ async def test_w_arms_the_gate_and_p_toggles_the_audition(tmp_path: Path) -> Non
             screen._previewer, screen._write_gate = stub, gate
             await pilot.press("w")
             assert len(arms) == 1 and "ARMED" in screen._status
-            await pilot.press("w")  # armed: locks it again
-            assert not gate.armed and "locked" in screen._status
             assert screen._auto_play is False
             await pilot.press("p", "l")
             assert screen._auto_play is True and stub.calls[-1][2] is True
             await pilot.press("p", "l")
             assert stub.calls[-1][2] is False
+            await pilot.press("w")  # armed: locks it again
+            assert not gate.armed and "locked" in screen._status
+            calls = len(stub.calls)
+            await pilot.press("l")
+            assert len(stub.calls) == calls  # a locked gate never previews
+            assert "write gate is locked" in screen._status
     finally:
         library.close()
 
@@ -578,7 +601,7 @@ async def test_w_arms_the_gate_and_p_toggles_the_audition(tmp_path: Path) -> Non
 async def test_a_locked_gate_refuses_the_preview_loudly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A live app with the gate off: styled status line plus a toast."""
+    """A live app with the gate off: styled status line, no previewer call."""
     from test_app_autoload import FakeDevice
     from textual.widgets import Static
 
@@ -605,11 +628,15 @@ async def test_a_locked_gate_refuses_the_preview_loudly(
             screen = await _open_similar(app, pilot, library)
             status = screen.query_one("#dedupe-status", Static)
             assert not status.has_class("refused")
+            assert screen._previewer is not None
+            previewer = Mock(wraps=screen._previewer)
+            screen._previewer = previewer
             await pilot.press("l")
             await pilot.pause()
             assert "write gate is locked; press w to arm it" in screen._status
             assert status.has_class("refused")
-            assert any(
+            previewer.preview.assert_not_called()
+            assert not any(
                 "write gate is locked" in note.message for note in app._notifications
             )
             await pilot.press("r")  # the next message is not styled as a refusal
@@ -645,31 +672,30 @@ async def test_a_previews_the_voice_the_cursor_lands_on(tmp_path: Path) -> None:
             app._open_dedupe(library=library)
             await pilot.pause()
             screen = app.screen
-            assert isinstance(screen, DedupeModal)
-            screen._previewer = stub
-            screen._AUTO_DELAY = 0.05
+            assert isinstance(screen, DedupeScreen)
+            screen._previewer, screen._write_gate = stub, _StubGate(armed=True)
             assert screen._auto_preview is False
 
             await pilot.press("down")  # off: moving previews nothing
-            await pilot.pause(0.2)
+            await pilot.pause(0.7)
             assert stub.calls == []
 
             await pilot.press("a")
             assert screen._auto_preview is True
-            await pilot.pause(0.2)
+            await pilot.pause(0.7)
             assert stub.calls == []  # turning it on does not preview the current row
 
             await pilot.press("down")
-            await pilot.pause(0.2)
+            await pilot.pause(0.7)
             assert [c[0] for c in stub.calls] == [library.get(ids[2]).record]
 
             await pilot.press("down", "down")  # a quick run: only the last one loads
-            await pilot.pause(0.3)
+            await pilot.pause(0.8)
             assert [c[0] for c in stub.calls][1:] == [library.get(ids[3]).record]
 
             await pilot.press("a")
             await pilot.press("up")
-            await pilot.pause(0.2)
+            await pilot.pause(0.7)
             assert len(stub.calls) == 2  # off again
     finally:
         library.close()
@@ -684,25 +710,24 @@ async def test_auto_preview_follows_the_side_jump_and_the_row(tmp_path: Path) ->
         async with app.run_test(size=(140, 40)) as pilot:
             await pilot.pause()
             screen = await _open_similar(app, pilot, library)
-            screen._previewer = stub
-            screen._AUTO_DELAY = 0.05
+            screen._previewer, screen._write_gate = stub, _StubGate(armed=True)
             await pilot.press("a")
             await pilot.press("right")
-            await pilot.pause(0.2)
+            await pilot.pause(0.7)
             assert [c[0] for c in stub.calls] == [library.get(ids[1]).record]
             await pilot.press("left")
-            await pilot.pause(0.2)
+            await pilot.pause(0.7)
             assert stub.calls[-1][0] == library.get(ids[0]).record
             assert len(stub.calls) == 2
             await pilot.press("left")  # already first: nothing to load again
-            await pilot.pause(0.2)
+            await pilot.pause(0.7)
             assert len(stub.calls) == 2
     finally:
         library.close()
 
 
 @pytest.mark.asyncio
-async def test_a_refused_auto_preview_turns_itself_off_and_says_why(
+async def test_a_refused_auto_preview_keeps_its_toggle_and_says_why(
     tmp_path: Path,
 ) -> None:
     from vinsynlib.ui.library import PREVIEW_REFUSED, PreviewResult
@@ -724,19 +749,18 @@ async def test_a_refused_auto_preview_turns_itself_off_and_says_why(
             app._open_dedupe(library=library)
             await pilot.pause()
             screen = app.screen
+            assert isinstance(screen, DedupeScreen)
             screen._previewer = Refusing()
-            screen._AUTO_DELAY = 0.05
+            screen._write_gate = _StubGate(armed=True)
             await pilot.press("a", "down")
-            await pilot.pause(0.2)
+            await pilot.pause(0.7)
             assert Refusing.calls == 1
-            assert screen._auto_preview is False  # no repeat toast on every move
+            assert screen._auto_preview is True  # shared keeps the toggle on
             assert "write gate is locked" in screen._status
-            assert any(
-                "auto-preview turned off" in n.message for n in app._notifications
-            )
-            await pilot.press("down", "down")
-            await pilot.pause(0.2)
-            assert Refusing.calls == 1
+            assert screen.query_one("#dedupe-status", Static).has_class("refused")
+            await pilot.press("down")
+            await pilot.pause(0.7)
+            assert Refusing.calls == 2
     finally:
         library.close()
 
@@ -815,7 +839,7 @@ async def _search(pilot, text: str) -> None:
     await pilot.pause()
 
 
-def _pair_ids(screen: DedupeModal) -> list[tuple[int, int]]:
+def _pair_ids(screen: DedupeScreen) -> list[tuple[int, int]]:
     return [(p.a.id, p.b.id) for p in screen._pairs]
 
 
@@ -845,7 +869,7 @@ async def test_slash_narrows_the_pairs_by_either_voices_name(tmp_path: Path) -> 
 
             await _search(pilot, "nothing")
             assert screen._pairs == [] and table.row_count == 0
-            assert "no pair matches" in screen._status
+            assert "0 of 2" in screen._status
     finally:
         library.close()
 
@@ -943,7 +967,7 @@ async def test_slash_in_the_exact_view_points_to_the_similar_view(
             app._open_dedupe(library=library)
             await pilot.pause()
             screen = app.screen
-            assert isinstance(screen, DedupeModal)
+            assert isinstance(screen, DedupeScreen)
             await pilot.press("slash")
             await pilot.pause()
             assert screen is app.screen  # no prompt opened

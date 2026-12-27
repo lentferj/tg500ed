@@ -20,8 +20,8 @@ from tg500ed.screens.help import (
     HELP_SECTIONS,
     LIBRARY_HELP_SECTIONS,
 )
-from tg500ed.screens.library_dedupe import DedupeModal
 from tg500ed.syxdbui import Tg500LibraryScreen
+from vinsynlib.ui.dedupe import DedupeScreen
 
 
 @pytest.fixture(autouse=True)
@@ -92,7 +92,7 @@ async def test_question_mark_in_dedupe_opens_the_dedupe_help(tmp_path: Path) -> 
             app._open_dedupe(library=library)
             await pilot.pause()
             dedupe = app.screen
-            assert isinstance(dedupe, DedupeModal)
+            assert isinstance(dedupe, DedupeScreen)
             await pilot.press("s")  # the help is the same from either view
             await app.workers.wait_for_complete()
             await pilot.press("question_mark")
@@ -101,7 +101,16 @@ async def test_question_mark_in_dedupe_opens_the_dedupe_help(tmp_path: Path) -> 
             assert isinstance(modal, HelpModal)
             assert modal._sections is DEDUPE_HELP_SECTIONS
             text = _text(modal)
-            for token in ("keep the best", "similar", "hide", "preview", "score"):
+            for token in (
+                "keep the best",
+                "similar",
+                "hide",
+                "preview",
+                "score",
+                "linked",
+                "backspace",
+                "does not turn it off",
+            ):
                 assert token in text
             await pilot.press("escape")
             await pilot.pause()
@@ -126,10 +135,22 @@ async def test_question_mark_in_the_browser_is_still_the_general_help(
 
 
 def test_the_dedupe_help_only_names_keys_the_window_binds() -> None:
-    bound = _keys(DedupeModal)
+    bound = _keys(DedupeScreen)
     documented = {
-        *("k", "enter", "m", "d", "H", "r", "s", "left", "right", "tab"),
-        *("1", "2", "l", "w", "a", "p", "escape", "q", "question_mark", "slash"),
+        *("k", "b", "enter", "m", "d", "H", "r", "s", "left", "right", "tab"),
+        *(
+            "1",
+            "2",
+            "l",
+            "w",
+            "a",
+            "p",
+            "escape",
+            "q",
+            "backspace",
+            "question_mark",
+            "slash",
+        ),
     }
     assert documented <= bound, sorted(documented - bound)
     # and every row the help lists is one of those keys
@@ -140,8 +161,8 @@ def test_the_dedupe_help_only_names_keys_the_window_binds() -> None:
         for part in key.split(" / ")  # a lone "/" is the search key itself
         if key
     }
-    names = {"k", "enter", "m", "d", "H", "r", "s", "left", "right", "tab", "1", "2",
-             "l", "w", "a", "p", "esc", "q", "/"}  # fmt: skip
+    names = {"k", "b", "enter", "m", "d", "H", "r", "s", "left", "right", "tab",
+             "1", "2", "l", "w", "a", "p", "esc", "q", "backspace", "/"}  # fmt: skip
     assert listed - names == set(), sorted(listed - names)
 
 

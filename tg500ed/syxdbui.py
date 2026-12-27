@@ -15,7 +15,6 @@ the TUI shell rather than the library.
 
 from __future__ import annotations
 
-import sqlite3
 import threading
 from collections.abc import Callable
 from functools import partial
@@ -31,6 +30,8 @@ from textual.widgets import DataTable, Static
 from tg500 import waveassets
 from tg500ed import libraryassets, libraryclear, libraryingest, recorddetail
 from tg500ed.libraryclear import LibraryClearError, clear_library
+from tg500ed.screens import library_dedupe
+from tg500ed.screens.help import DEDUPE_HELP_SECTIONS, LIBRARY_HELP_SECTIONS
 from tg500ed.screens.library_clear import (
     CLEAR_LIBRARY_PHRASE,
     asset_stats,
@@ -38,6 +39,11 @@ from tg500ed.screens.library_clear import (
     final_prompt,
     record_count,
     scope_prompt,
+)
+from tg500ed.screens.library_dedupe import (
+    compare_pair_lines,
+    make_asset_guard,
+    make_similar_provider,
 )
 from tg500ed.screens.library_ingest_progress import LibraryIngestProgressScreen
 from tg500ed.syxdblib import (
@@ -49,10 +55,13 @@ from tg500ed.syxdblib import (
     row_note,
 )
 from tg500ed.ui.legend import BrowserLegend
-from vinsynlib.syxdb import DuplicatePolicy
 from vinsynlib.ui.confirm import ConfirmScreen
 from vinsynlib.ui.library import LibraryScreen, _literal
 from vinsynlib.ui.prompt import PromptScreen
+
+_DEFAULT_MAKE_SIMILAR_PROVIDER = make_similar_provider
+_DEFAULT_MAKE_ASSET_GUARD = make_asset_guard
+_DEFAULT_COMPARE_PAIR_LINES = compare_pair_lines
 
 #: The clear service as imported here, so a caller may patch either
 #: ``tg500ed.syxdbui.clear_library`` or ``tg500ed.libraryclear.clear_library``
@@ -73,6 +82,7 @@ def _ingest_function() -> Any:
     if current is not None and current is not _ORIGINAL_IMPORT_PATH:
         return current
     return libraryingest.import_path
+
 
 __all__ = [
     "LIBRARY_KEY_HINTS",
@@ -213,18 +223,11 @@ class Tg500LibraryScreen(LibraryScreen):
     """
 
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
-        Binding("home", "cursor_home", "First row", priority=True),
-        Binding("end", "cursor_end", "Last row", priority=True),
-        Binding("d", "detail", "Detail", show=True),
-        Binding("T", "cycle_kind", "Kind", show=True),
-        Binding("H", "toggle_hide", "Hide / restore", show=True),
-        Binding("question_mark", "help", "Help", show=True),
         Binding("A", "show_assets", "Assets", show=True),
-        Binding("B", "backup_library", "Backup", show=True),
         Binding("C", "clear_library", "Clear library", show=True),
     ]
 
-    def __init__(
+    def __init__(  # noqa: C901, PLR0915 -- one keyword per injected seam
         self,
         library: Any,
         *,
@@ -233,6 +236,61 @@ class Tg500LibraryScreen(LibraryScreen):
         asset_period_ns: int | None = None,
         **kwargs: Any,
     ) -> None:
+        library_path = getattr(library, "path", None)
+        memory = library_path in (None, "") or str(library_path) == ":memory:"
+        actual_path = None if memory else str(library_path)
+        sidecar = None if memory else libraryassets.asset_path_for(str(library_path))
+
+        kwargs.setdefault(
+            "kind_cycle", ("voice", "performance", "multi", "drum", "setup")
+        )
+        kwargs.setdefault("detail_provider", self.detail_lines)
+        kwargs.setdefault("help_sections", LIBRARY_HELP_SECTIONS)
+        kwargs.setdefault("dedupe_screen", True)
+        if "similar_provider" not in kwargs:
+            provider_factory = make_similar_provider
+            if provider_factory is _DEFAULT_MAKE_SIMILAR_PROVIDER:
+                provider_factory = library_dedupe.make_similar_provider
+            kwargs["similar_provider"] = provider_factory(sidecar)
+        kwargs.setdefault("similar_kind", "voice")
+        if "dedupe_compare_lines" not in kwargs:
+            compare = compare_pair_lines
+            if compare is _DEFAULT_COMPARE_PAIR_LINES:
+                compare = library_dedupe.compare_pair_lines
+            kwargs["dedupe_compare_lines"] = compare
+        kwargs.setdefault("dedupe_help_sections", DEDUPE_HELP_SECTIONS)
+        if "erase_guard" not in kwargs or "discard_guard" not in kwargs:
+            guard_factory = make_asset_guard
+            if guard_factory is _DEFAULT_MAKE_ASSET_GUARD:
+                guard_factory = library_dedupe.make_asset_guard
+            guard = guard_factory(actual_path, asset_store=asset_store)
+            kwargs.setdefault("erase_guard", guard)
+            kwargs.setdefault("discard_guard", guard)
+        if "arm_write" not in kwargs:
+
+            def _arm_write(done: Any) -> None:
+                arm = getattr(self.app, "arm_write_with_popup", None)
+                if callable(arm):
+                    arm(done)
+
+            kwargs["arm_write"] = _arm_write
+        if "backup_dir" not in kwargs:
+
+            def _default_backup_dir() -> Path:
+                from tg500ed.safety import new_safety_dir
+
+                return new_safety_dir("library-backup-")
+
+            kwargs["backup_dir"] = _default_backup_dir
+        if "backup_companions" not in kwargs:
+            if memory or sidecar is None:
+                kwargs["backup_companions"] = ()
+            else:
+                backup_sidecar = Path(sidecar)
+                kwargs["backup_companions"] = (
+                    str(backup_sidecar),
+                    str(backup_sidecar.with_name("wave_device_state.json")),
+                )
         super().__init__(library, **kwargs)
         # The sidecar is either the application's (shared, never closed here)
         # or this screen's own (closed on unmount). Asset reconciliation is
@@ -270,6 +328,11 @@ class Tg500LibraryScreen(LibraryScreen):
         yield from super().compose()
         yield _LibraryLegend(LIBRARY_KEY_HINTS, cap=len(LIBRARY_KEY_HINTS))
 
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "clear_library":
+            return True
+        return super().check_action(action, parameters)
+
     def action_send(self) -> None:
         """``i``: hand the visible selection to the reviewed import flow.
 
@@ -282,9 +345,7 @@ class Tg500LibraryScreen(LibraryScreen):
         """
         if self._refuse_if_busy():
             return
-        rows = sorted(
-            self.current_rows(), key=lambda row: getattr(row, "id", 0) or 0
-        )
+        rows = sorted(self.current_rows(), key=lambda row: getattr(row, "id", 0) or 0)
         if not rows:
             self._say("no records to send", refused=True)
             return
@@ -314,7 +375,7 @@ class Tg500LibraryScreen(LibraryScreen):
 
     def action_show_assets(self) -> None:
         """Show detailed asset information for the current row."""
-        record = self._cursor_record()
+        record = self.cursor_record()
         if record is None:
             self._say("no record selected", refused=True)
             return
@@ -332,18 +393,14 @@ class Tg500LibraryScreen(LibraryScreen):
             return
         self.app.push_screen(AssetSetScreen(lines, title="Sample Assets"))
 
-    def action_detail(self) -> None:
-        """``d``: the focused voice or performance, with its referenced samples."""
-        record = self._cursor_record()
-        if record is None:
-            self._say("no record selected", refused=True)
-            return
+    def detail_lines(self, record: Any) -> list[str]:
+        """The focused voice or performance, with its referenced samples."""
         kind = str(getattr(record, "kind", "") or "")
         data = bytes(getattr(record, "record", b"") or b"")
         name = str(getattr(record, "name", "") or "")
         profile_of = getattr(self.app, "_library_row_profile", None)
         profile = profile_of(record) if callable(profile_of) else "tg500"
-        lines = recorddetail.build_detail(
+        return recorddetail.build_detail(
             kind,
             data,
             name=name,
@@ -352,30 +409,6 @@ class Tg500LibraryScreen(LibraryScreen):
             resolve_voice=self._voice_resolver(record),
             note=self._detail_note(record),
         )
-        self.app.push_screen(
-            recorddetail.RecordDetailScreen(lines, title=f"Detail — {name}")
-        )
-
-    def action_help(self) -> None:
-        """``?``: the library window's own help, not the main browser's."""
-        from tg500ed.app import HelpModal
-        from tg500ed.screens.help import LIBRARY_HELP_SECTIONS
-
-        self.app.push_screen(
-            HelpModal(LIBRARY_HELP_SECTIONS, title="Sysex library — keys")
-        )
-
-    def action_cursor_home(self) -> None:
-        """Move the library browser cursor to its first visible row."""
-        table = self.query_one("#library-table", DataTable)
-        if table.row_count:
-            table.move_cursor(row=0)
-
-    def action_cursor_end(self) -> None:
-        """Move the library browser cursor to its last visible row."""
-        table = self.query_one("#library-table", DataTable)
-        if table.row_count:
-            table.move_cursor(row=table.row_count - 1)
 
     @staticmethod
     def _detail_note(record: Any) -> str:
@@ -416,7 +449,7 @@ class Tg500LibraryScreen(LibraryScreen):
         if not callable(bank_key):
             return None
         try:
-            voices = list(self._library.list_records(kind="voice"))
+            voices = list(self.library.list_records(kind="voice"))
         except Exception:
             return None
         parent_path = str(getattr(parent, "source_path", "") or "")
@@ -430,9 +463,7 @@ class Tg500LibraryScreen(LibraryScreen):
             ]
             if not matches:
                 return None
-            same = [
-                row for row in matches if str(row.source_path or "") == parent_path
-            ]
+            same = [row for row in matches if str(row.source_path or "") == parent_path]
             chosen = max(same or matches, key=lambda row: int(row.id or 0))
             return (
                 str(chosen.name),
@@ -441,24 +472,6 @@ class Tg500LibraryScreen(LibraryScreen):
             )
 
         return resolve
-
-    def action_backup_library(self) -> None:
-        """Copy the library, its sidecar and the device manifest."""
-        from tg500ed.safety import new_safety_dir
-
-        try:
-            destination = new_safety_dir("library-backup-")
-            copied = libraryassets.backup_library(
-                getattr(self._library, "path", None), destination
-            )
-        except Exception as exc:
-            self._say(f"library backup failed: {exc}", refused=True)
-            return
-        self._say(
-            f"library backup: {len(copied)} file(s) in {destination}"
-            if copied
-            else "library backup: nothing to copy (in-memory library)"
-        )
 
     def action_clear_library(self) -> None:
         """``C``: clear the whole library behind three confirmations.
@@ -472,10 +485,10 @@ class Tg500LibraryScreen(LibraryScreen):
         """
         if self._refuse_if_busy():
             return
-        library_path = getattr(self._library, "path", None)
+        library_path = getattr(self.library, "path", None)
         scope = scope_prompt(
             str(library_path) if library_path else ":memory:",
-            record_count(self._library),
+            record_count(self.library),
             asset_stats(self._asset_store),
         )
         self.app.push_screen(
@@ -532,9 +545,9 @@ class Tg500LibraryScreen(LibraryScreen):
             else libraryclear.clear_library
         )
         return clear_fn(
-            self._library,
+            self.library,
             self._asset_store,
-            library_path=getattr(self._library, "path", None),
+            library_path=getattr(self.library, "path", None),
         )
 
     def _execute_clear_library(self) -> None:
@@ -703,7 +716,7 @@ class Tg500LibraryScreen(LibraryScreen):
         def run_ingest(store: Any) -> Any:
             return _ingest_function()(
                 path,
-                library=self._library,
+                library=self.library,
                 store=store,
                 policy=policy,
                 progress=progress,
@@ -852,254 +865,13 @@ class Tg500LibraryScreen(LibraryScreen):
             pass
         self._say(f"import refused: {message}", refused=True)
 
-    #: ``T`` cycles the record kind the table shows (``None`` = every kind).
-    _KIND_CYCLE: ClassVar[tuple[str | None, ...]] = (
-        None,
-        "voice",
-        "performance",
-        "multi",
-        "drum",
-        "setup",
-    )
-    _kind_filter: str | None = None
-
-    #: ``v`` cycles all, favourites, non-favourites, then the hidden rows.
-    _VIEW_CYCLE: ClassVar[tuple[str, ...]] = ("all", "favs", "non-favs", "hidden")
-    _VIEW_LABELS: ClassVar[dict[str, str]] = {
-        "all": "all records",
-        "favs": "favourites only",
-        "non-favs": "non-favourites only",
-        "hidden": "hidden records",
-    }
-
-    def _hidden_view_records(self) -> list[Any]:
-        """Hidden rows only, through the same search, rating filter and order."""
-        rating_equal: int | None = None
-        rating_at_least: int | None = None
-        flt = self._rating_filter
-        if flt is not None and flt.stars > 0:
-            if flt.at_least:
-                rating_at_least = flt.stars
-            else:
-                rating_equal = flt.stars
-        rows = self._library.list_records(
-            search=self._search or None,
-            rating_equal=rating_equal,
-            rating_at_least=rating_at_least,
-            order=self._order,
-            inactive=True,
-        )
-        return [row for row in rows if not getattr(row, "active", True)]
-
-    def _visible_records(self) -> list[Any]:
-        rows = (
-            self._hidden_view_records()
-            if self._view == "hidden"
-            else super()._visible_records()
-        )
-        if self._kind_filter is None:
-            return rows
-        return [
-            row
-            for row in rows
-            if str(getattr(row, "kind", "") or "").casefold() == self._kind_filter
-        ]
-
-    def action_cycle_view(self) -> None:
-        """``v``: all, favourites, non-favourites, then the hidden rows."""
-        if self._refuse_if_busy():
-            return
-        cycle = self._VIEW_CYCLE
-        index = cycle.index(self._view) if self._view in cycle else 0
-        self._view = cycle[(index + 1) % len(cycle)]
-        self._refill_keeping_place()
-        self._say(f"view: {self._VIEW_LABELS[self._view]}")
-
-    action_cycle_views = action_cycle_view
-
-    def _run_import(
-        self,
-        rows: list[Any],
-        policy: Any,
-        **kwargs: Any,
-    ) -> None:
-        """Leave out rows whose sound is hidden, then run the shared walk.
-
-        The shared walk's duplicate lookup only sees visible rows, so a
-        capture (or any staged import) would otherwise store a hidden sound
-        again.  Every insert chain of this screen goes through here, so one
-        filter covers them all.  ``Insert without checking`` ignores hidden
-        rows, as it ignores every other match and as the file ingest does.
-        """
-        if policy is DuplicatePolicy.BYPASS or not kwargs.get("apply", True):
-            super()._run_import(rows, policy, **kwargs)
-            return
-        kept, hidden = self._without_hidden(rows)
-        if hidden:
-            kwargs["tail"] = f"{kwargs.get('tail', '')} ({hidden} already hidden)"
-            if not kept:
-                noun = str(kwargs.get("verb", "imported"))
-                self._say(f"nothing {noun}: {hidden} already hidden")
-                return
-        super()._run_import(kept, policy, **kwargs)
-
-    def _without_hidden(self, rows: list[Any]) -> tuple[list[Any], int]:
-        """``(rows not matching a hidden sound, how many were left out)``."""
-        build = getattr(self._library, "hidden_sounds", None)
-        if not callable(build):
-            return list(rows), 0
-        try:
-            index = build()
-        except (ValueError, RuntimeError, sqlite3.Error):
-            return list(rows), 0
-        if not len(index):
-            return list(rows), 0
-        kept: list[Any] = []
-        for row in rows:
-            try:
-                is_hidden = bool(index.find(row.record, row.kind))
-            except ValueError:  # a malformed record is the walk's to refuse
-                is_hidden = False
-            if not is_hidden:
-                kept.append(row)
-        return kept, len(rows) - len(kept)
-
-    def action_dedupe(self) -> None:
-        """``D``: open the dedupe screen over this library.
-
-        The same screen the main browser's ``D`` opens -- exact duplicate
-        groups, ``H`` hide, and ``s`` for similar sounds -- on this window's
-        own store, instead of the shared screen's inline report-then-walk.
-        The table is rebuilt when it closes, since rows may have been
-        merged, discarded or hidden there.
-        """
-        if self._refuse_if_busy():
-            return
-        from tg500ed.screens.library_dedupe import DedupeModal
-
-        def closed(_result: Any = None) -> None:
-            try:
-                self._refill_keeping_place()
-            except Exception:
-                pass
-
-        self.app.push_screen(
-            DedupeModal(
-                library=self._library,
-                asset_path=self._persistent_asset_store_path(),
-            ),
-            closed,
-        )
-
-    def action_toggle_hide(self) -> None:
-        """``H``: hide the highlighted row; in the hidden view, restore it.
-
-        Hiding is the store's reversible ``active`` flag, not a delete: the
-        row keeps its id, source, annotations and linked samples, and an
-        import of the same sound will not bring a second copy back.
-        """
-        if self._refuse_if_busy():
-            return
-        record = self._selected_record()
-        if record is None:
-            return
-        restoring = self._view == "hidden"
-        name = _literal(self._display.get(record.id, record.name))
-        try:
-            if restoring:
-                self._library.restore(record.id)
-            else:
-                self._library.hide(record.id)
-        except (KeyError, ValueError, sqlite3.Error) as exc:
-            self._say(_literal(exc), refused=True)
-            return
-        self._drop_row(record)
-        if restoring:
-            self._say(f"restored row {record.id} '{name}'")
-        else:
-            self._say(
-                f"hid row {record.id} '{name}' — "
-                "v cycles to the hidden view, H there restores it"
-            )
-
-    def _drop_row(self, record: Any) -> None:
-        """Take one row out of the table without rebuilding all of it.
-
-        A rebuild reconciles wave assets and repaints every row, which takes
-        seconds on a large library.  Leaving a view is a one-row change
-        unless a same-named twin is shown, whose ``#n`` suffix would go
-        stale; then the whole table is rebuilt as usual.
-        """
-        twin_shown = any(
-            row.id != record.id and row.name == record.name for row in self._rows
-        )
-        if twin_shown:
-            table = self.query_one("#library-table", DataTable)
-            old_scroll = table.scroll_y
-            self._refill_keeping_place()
-            # The rebuild keeps the cursor on the neighbouring row but lets
-            # the window scroll just far enough to show it, which parks that
-            # row at the bottom edge; put the window back instead.
-            self._restore_scroll(table, old_scroll)
-            self.call_after_refresh(self._restore_scroll, table, old_scroll)
-            return
-        try:
-            table = self.query_one("#library-table", DataTable)
-            old_row = table.cursor_row or 0
-            old_scroll = table.scroll_y
-            self._cancel_preview_timer()
-            self._refilling = True
-            try:
-                table.remove_row(str(record.id))
-                self._rows = [row for row in self._rows if row.id != record.id]
-                self._display.pop(record.id, None)
-                if self._rows:
-                    table.move_cursor(
-                        row=min(old_row, len(self._rows) - 1), scroll=False
-                    )
-            finally:
-                self._refilling = False
-            # The cursor stays at the same index, so keep the same window:
-            # letting the table scroll to the cursor would park the next row
-            # at the bottom edge instead of where the hidden one was.
-            self._restore_scroll(table, old_scroll)
-            self.call_after_refresh(self._restore_scroll, table, old_scroll)
-            self._preview_anchor_id = self._cursor_id()
-            self._update_detail()
-            self._refresh_title()
-        except Exception:
-            self._refilling = False
-            self._refill_keeping_place()
-
-    @staticmethod
-    def _restore_scroll(table: DataTable, scroll_y: float) -> None:
-        """Put the table back at ``scroll_y``, clamped to what still scrolls."""
-        try:
-            table.scroll_to(
-                y=min(scroll_y, table.max_scroll_y), animate=False, force=True
-            )
-        except Exception:
-            pass
-
-    def action_cycle_kind(self) -> None:
-        """``T``: all kinds, then voices, performances, multis, drums, setups."""
-        if self._refuse_if_busy():
-            return
-        cycle = self._KIND_CYCLE
-        index = cycle.index(self._kind_filter) if self._kind_filter in cycle else 0
-        self._kind_filter = cycle[(index + 1) % len(cycle)]
-        self._refill_keeping_place()
-        shown = len(self._rows)
-        label = self._kind_filter or "all kinds"
-        self._say(f"kind: {label} ({shown} row(s))")
-
     def action_toggle_write_gate(self) -> None:
         """``w``: arm behind the busy popup (full backup), or lock at once.
 
         Only the plain key is routed here; send reads the gate synchronously
         through the shared screen and is unchanged.
         """
-        gate = self._write_gate
+        gate = self.write_gate
         arm = getattr(self.app, "arm_write_with_popup", None)
         if gate is None or getattr(gate, "armed", False) or not callable(arm):
             super().action_toggle_write_gate()
@@ -1125,25 +897,25 @@ class Tg500LibraryScreen(LibraryScreen):
         nor, in the "all rows" view, which rows are shown, so one cell is
         enough.  The filtered favourites views fall back to the full rebuild.
         """
-        if self._view != "all":
+        if self.view != "all":
             super().action_toggle_favourite()
             return
         if self._refuse_if_busy() or self._require_favorites():
             return
-        record = self._selected_record()
+        record = self.selected_record()
         if record is None:
             return
         try:
-            state = self._library.toggle_favourite(record.id)
-            fresh = self._library.get(record.id)
-            table = self.query_one("#library-table", DataTable)
+            state = self.library.toggle_favourite(record.id)
+            fresh = self.library.get(record.id)
+            table = self.query_one(f"#{self.TABLE_ID}", DataTable)
             table.update_cell(str(record.id), "fav", "♥" if state else "")
         except Exception:
             super()._refill_keeping_place()
             return
         if fresh is not None:
             self._rows = [fresh if row.id == record.id else row for row in self._rows]
-        name = _literal(self._display.get(record.id, record.name))
+        name = _literal(self.display_name(record))
         self._say(f"{name}: {'favourite on' if state else 'favourite off'}")
 
     def _refill_keeping_place(self) -> None:
@@ -1189,10 +961,10 @@ class Tg500LibraryScreen(LibraryScreen):
     def _all_records(self) -> list[Any]:
         """Every library row, inactive ones included, when the store allows."""
         try:
-            return list(self._library.list_records(inactive=True))
+            return list(self.library.list_records(inactive=True))
         except TypeError:
             try:
-                return list(self._library.list_records())
+                return list(self.library.list_records())
             except Exception:
                 return []
         except Exception:
@@ -1305,7 +1077,7 @@ class Tg500LibraryScreen(LibraryScreen):
         try:
             result = libraryassets.capture_and_link(
                 store,
-                self._library,
+                self.library,
                 path,
                 period_ns=self._asset_period_ns,
                 reasons=reasons,
@@ -1462,18 +1234,19 @@ class Tg500LibraryScreen(LibraryScreen):
 
     def _refresh_title(self) -> None:
         super()._refresh_title()
-        if self._view == "hidden":
+        if self.view == "hidden":
             self._hidden_title()
             return
         kind = self._kind_filter
-        if kind is None and self._rows:
+        rows = self.current_rows()
+        if kind is None and rows:
             return
         try:
-            title = self.query_one("#library-title", Static)
+            title = self.query_one(f"#{self.TITLE_ID}", Static)
             text = str(title.render())
             if kind is not None and f"kind {kind}" not in text:
                 text += f" · kind {kind}"
-            if not self._rows and "empty" not in text.lower():
+            if not rows and "empty" not in text.lower():
                 if kind is not None:
                     text += f" — no {kind} rows"
                 else:
@@ -1484,15 +1257,16 @@ class Tg500LibraryScreen(LibraryScreen):
 
     def _hidden_title(self) -> None:
         """Say that the hidden rows are shown, and what restores them."""
-        parts = [f"{len(self._rows)} hidden row(s)"]
+        rows = self.current_rows()
+        parts = [f"{len(rows)} hidden row(s)"]
         if self._kind_filter:
             parts.append(f"kind {self._kind_filter}")
-        if self._search:
-            parts.append(f"search {_literal(self._search)}")
-        parts.append(f"sort {self._order}")
-        parts.append("H restores" if self._rows else "nothing is hidden")
+        if self.search:
+            parts.append(f"search {_literal(self.search)}")
+        parts.append(f"sort {self.order}")
+        parts.append("H restores" if rows else "nothing is hidden")
         try:
-            self.query_one("#library-title", Static).update(
+            self.query_one(f"#{self.TITLE_ID}", Static).update(
                 "[b]Sysex library[/b] — " + " · ".join(parts)
             )
         except Exception:
@@ -1500,23 +1274,23 @@ class Tg500LibraryScreen(LibraryScreen):
 
     def _update_detail(self) -> None:
         super()._update_detail()
-        record = self._cursor_record()
+        record = self.cursor_record()
         if record is not None:
             extra = self._asset_detail_text(record)
             if extra:
                 try:
-                    detail = self.query_one("#library-detail", Static)
+                    detail = self.query_one(f"#{self.DETAIL_ID}", Static)
                     text = str(detail.render())
                     detail.update(f"{text} · {extra}" if text else extra)
                 except Exception:
                     pass
-        if self._rows:
+        if self.current_rows():
             return
         try:
-            total = len(self._library.list_records())
+            total = len(self.library.list_records())
         except Exception:
             total = 0
-        if self._view == "hidden" and not self._search:
+        if self.view == "hidden" and not self.search:
             message = (
                 "Nothing is hidden. Press H on a row in another view to "
                 "hide it; v returns to the other views."
@@ -1529,7 +1303,7 @@ class Tg500LibraryScreen(LibraryScreen):
         else:
             message = "No record matches the current view, search or rating filter."
         try:
-            self.query_one("#library-detail", Static).update(message)
+            self.query_one(f"#{self.DETAIL_ID}", Static).update(message)
         except Exception:
             pass
 

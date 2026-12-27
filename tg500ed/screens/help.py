@@ -283,16 +283,23 @@ DEDUPE_HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
                 "",
                 "One group per sound. The survivor is marked best: highest "
                 "rating, then a favourite, then the earliest import. Tier "
-                "full means identical; fx-only means only the effects differ.",
+                "full means identical; fx-only means only the effects differ. "
+                "Hard deletion is refused for a row linked to stored wave "
+                "assets (record_wave_set); press H to hide it reversibly "
+                "instead, keeping its samples and annotations.",
             ),
             (
-                "k / enter",
+                "k / b / enter",
                 "keep the best, discard every other row of the group. "
                 "Ratings, favourite, tags and note are folded into the "
                 "survivor. Asks first",
             ),
             ("m", "merge the highlighted duplicate into the survivor"),
-            ("d", "discard the highlighted row without merging. Cannot be undone"),
+            (
+                "d",
+                "discard the highlighted row without merging. Cannot be "
+                "undone; refused when the row has linked wave assets",
+            ),
             (
                 "H",
                 "hide the highlighted row instead of discarding it: it leaves "
@@ -337,7 +344,7 @@ DEDUPE_HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("H", "hide the marked voice"),
             ("1 / 2", "hide the first / second voice directly"),
             ("r", "scan again"),
-            ("s / esc", "back to the exact duplicates"),
+            ("s / esc / backspace", "back to the exact duplicates"),
         ),
     ),
     (
@@ -353,7 +360,8 @@ DEDUPE_HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             (
                 "a",
                 "auto-preview: load whatever the cursor lands on after a short "
-                "pause. Turns itself off if a preview is refused",
+                "pause. A refused preview does not turn it off; press a again "
+                "to turn it off",
             ),
             (
                 "p",
@@ -366,7 +374,7 @@ DEDUPE_HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "Leaving",
         (
             (
-                "esc / q",
+                "esc / q / backspace",
                 "close. In the similar view esc first returns to the exact "
                 "view and stops a running scan",
             ),

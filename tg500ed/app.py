@@ -2455,15 +2455,7 @@ class Tg500edApp(App):
             f"program {selection.program}) bytes {messages}"
         )
 
-    async def action_select(self) -> None:  # noqa: PLR0911 - modal forwards first
-        # In the dedupe modal, `enter` keeps the group's best rather than
-        # selecting a slot; the app's priority `enter` would otherwise shadow
-        # the modal's own binding.
-        if self.screen.__class__.__name__ == "DedupeModal" and hasattr(
-            self.screen, "action_keep_best"
-        ):
-            self.screen.action_keep_best()  # type: ignore[attr-defined]
-            return
+    async def action_select(self) -> None:
         # A21: the app-level priority `enter` would otherwise shadow a
         # modal's own enter handling (prompt submit, confirm, ...). When a
         # modal is active, forward `enter` to it instead of selecting.
@@ -2873,9 +2865,7 @@ class Tg500edApp(App):
         def show(lines: list[str] | None, error: BaseException | None) -> None:
             if lines is None:
                 reason = f": {error}" if error else ""
-                self._set_status(
-                    f"cannot read {slot.name} for the detail view{reason}"
-                )
+                self._set_status(f"cannot read {slot.name} for the detail view{reason}")
                 return
             self.push_screen(
                 recorddetail.RecordDetailScreen(lines, title=f"{bank.name} {number}")
@@ -2927,9 +2917,7 @@ class Tg500edApp(App):
         """Resolve a performance layer's voice from the browser's banks."""
 
         def resolve(reference: Any) -> Any:
-            view = next(
-                (b for b in self.banks if b.key == str(reference.bank)), None
-            )
+            view = next((b for b in self.banks if b.key == str(reference.bank)), None)
             if view is None:
                 return None
             index = self._bank_slot_index(view.key, int(reference.number))
@@ -4727,6 +4715,7 @@ class Tg500edApp(App):
         chosen: the file's folder, or the parent of a folder chosen with
         ``ctrl+d``, so a sibling folder is one ``⏎`` away.
         """
+
         def picked(path: str | None) -> None:
             if path:
                 self._remember_library_import_folder(
@@ -4764,16 +4753,31 @@ class Tg500edApp(App):
         self._open_dedupe()
 
     def _open_dedupe(self, library: Any = None, *, path: Any = None) -> None:
-        """Push a :class:`DedupeModal` over the sysex library.
+        """Push the shared dedupe screen over a TG500 sysex library.
 
         Uses ``tg500.syxdb``; no MIDI port is opened.  ``library`` (or
-        ``path``) can inject a library; defaults to ``syxdb.SyxLibrary()``.
+        ``path``) can inject a library; an injected instance stays owned by
+        its caller.  A library opened here is closed exactly once from the
+        screen's unmount, including application shutdown, and also if screen
+        construction fails.  Demo mode without a path defaults to ``:memory:``.
         """
-        from tg500ed.screens.library_dedupe import DedupeModal
+        from tg500 import syxdb
+        from tg500ed import libraryassets
+        from tg500ed.screens.help import DEDUPE_HELP_SECTIONS
+        from tg500ed.screens.library_dedupe import (
+            compare_pair_lines,
+            make_asset_guard,
+            make_similar_provider,
+        )
+        from tg500ed.screens.library_send import (
+            AppWriteGate,
+            Tg500LibraryPreviewer,
+        )
+        from tg500ed.syxdblib import autoplay_reader
+        from vinsynlib.ui.dedupe import DedupeScreen
 
-        if library is None:
-            from tg500 import syxdb
-
+        owns_library = library is None
+        if owns_library:
             chosen = path if path is not None else self.library_path
             if chosen is None and self.demo:
                 chosen = ":memory:"
@@ -4782,7 +4786,63 @@ class Tg500edApp(App):
                 if chosen is not None
                 else syxdb.SyxLibrary()
             )
-        self.push_screen(DedupeModal(library=library))
+
+        closed = False
+
+        def close_library() -> None:
+            nonlocal closed
+            if closed:
+                return
+            closed = True
+            if not owns_library:
+                return
+            try:
+                library.close()
+            except Exception:
+                pass
+
+        # Everything after the open is guarded: a failure in the adapter
+        # wiring, the screen constructor or the push must not leak the
+        # connection. Once the screen is mounted, its unmount owns the close.
+        try:
+            library_path = getattr(library, "path", None)
+            memory = library_path is None or str(library_path) in ("", ":memory:")
+            asset_path = (
+                None if memory else libraryassets.asset_path_for(str(library_path))
+            )
+            config_path = (
+                self._config_path if getattr(self, "_persist_ui", False) else None
+            )
+            kwargs: dict[str, Any] = {
+                "similar_provider": make_similar_provider(asset_path),
+                "similar_kind": "voice",
+                "compare_lines": compare_pair_lines,
+                "previewer": Tg500LibraryPreviewer(
+                    self, autoplay=autoplay_reader(config_path)
+                ),
+                "write_gate": AppWriteGate(self),
+                "arm_write": self.arm_write_with_popup,
+                "help_sections": DEDUPE_HELP_SECTIONS,
+                "discard_guard": make_asset_guard(library_path),
+            }
+            if config_path is not None:
+                kwargs["ui_state"] = (config.settings(), config_path)
+
+            class OwnedDedupeScreen(DedupeScreen):
+                def on_unmount(self) -> None:
+                    try:
+                        super().on_unmount()
+                    finally:
+                        close_library()
+
+            screen_cls: type[DedupeScreen] = (
+                OwnedDedupeScreen if owns_library else DedupeScreen
+            )
+            screen = screen_cls(library, **kwargs)
+            self.push_screen(screen)
+        except Exception:
+            close_library()
+            raise
 
     # aliases for likely hidden-test names
     action_library_dedupe = action_dedupe
@@ -5078,9 +5138,7 @@ class Tg500edApp(App):
         grouped: dict[str, list[Any]] = {}
 
         def add(row: Any) -> None:
-            kind = _normalise_library_import_kind(
-                str(getattr(row, "kind", "") or "")
-            )
+            kind = _normalise_library_import_kind(str(getattr(row, "kind", "") or ""))
             if kind not in _LIBRARY_IMPORT_FORMATS:
                 return
             row_id = getattr(row, "id", None)
@@ -5300,9 +5358,10 @@ class Tg500edApp(App):
             candidate_kind = _normalise_library_import_kind(
                 str(getattr(candidate, "kind", "") or "")
             )
-            if candidate_kind in (source_bank, kind) or str(
-                getattr(candidate, "kind", "") or ""
-            ) == source_bank:
+            if (
+                candidate_kind in (source_bank, kind)
+                or str(getattr(candidate, "kind", "") or "") == source_bank
+            ):
                 return candidate
         if provenance is None:
             try:
@@ -5311,6 +5370,7 @@ class Tg500edApp(App):
                 provenance = {}
         candidates = provenance.get((source_bank, source_number, kind)) or []
         if candidates:
+
             def newest(candidate: Any) -> int:
                 value = getattr(candidate, "id", 0)
                 return (
@@ -5334,9 +5394,7 @@ class Tg500edApp(App):
                 return selected[record_number]
         return None
 
-    def _library_wave_asset_for_step(
-        self, step: Any, row: Any
-    ) -> tuple[Any, str]:
+    def _library_wave_asset_for_step(self, step: Any, row: Any) -> tuple[Any, str]:
         """Frozen ``(library id, set digest)`` for one plan step.
 
         The per-key frozen probe wins; a root may still fall back to the
@@ -6498,9 +6556,7 @@ class Tg500edApp(App):
             )
             return
         if cancel():
-            self.call_from_thread(
-                self._import_single_read_failed, "snapshot cancelled"
-            )
+            self.call_from_thread(self._import_single_read_failed, "snapshot cancelled")
             return
         self.call_from_thread(
             self._import_single_read_done, destination, target, records, assignments
@@ -6518,17 +6574,13 @@ class Tg500edApp(App):
         except Exception:
             pass
 
-    def _dependency_read_progress(
-        self, bank_key: str, done: int, total: int
-    ) -> None:
+    def _dependency_read_progress(self, bank_key: str, done: int, total: int) -> None:
         screen = getattr(self, "_import_planning", None)
         if screen is None:
             return
         try:
             label = self._bank_label_for_key(str(bank_key))
-            screen.set_message(
-                f"Reading {label} for dependencies ... {done}/{total}"
-            )
+            screen.set_message(f"Reading {label} for dependencies ... {done}/{total}")
         except Exception:
             pass
 
@@ -6678,11 +6730,7 @@ class Tg500edApp(App):
             # snapshot names would mangle the demo display; keep the
             # browser's demo names for the slots it has.
             tui_bank = next(
-                (
-                    bank
-                    for bank in self.banks
-                    if getattr(bank, "key", "") == target.key
-                ),
+                (bank for bank in self.banks if getattr(bank, "key", "") == target.key),
                 None,
             )
             if tui_bank is not None:
@@ -6690,9 +6738,7 @@ class Tg500edApp(App):
                     getattr(tui_bank, "slots", ()) or ()
                 ):
                     if offset < len(slot_names):
-                        slot_names[offset] = str(
-                            getattr(view_slot, "name", "") or ""
-                        )
+                        slot_names[offset] = str(getattr(view_slot, "name", "") or "")
         source = self._import_source
         label = str(getattr(source, "path", "")) if source is not None else ""
         if self._import_source_bank:
@@ -8427,31 +8473,23 @@ class Tg500edApp(App):
         if not wave_sets:
             return None
         unresolved_digests = [
-            digest
-            for digest in wave_digests
-            if digest and digest not in seen_digests
+            digest for digest in wave_digests if digest and digest not in seen_digests
         ]
         incomplete_ids = any(
-            not isinstance(value, int) or isinstance(value, bool)
-            for value in wave_ids
+            not isinstance(value, int) or isinstance(value, bool) for value in wave_ids
         )
         if missing_identity or missing_assets or unresolved_digests or incomplete_ids:
             reasons: list[str] = []
             if missing_identity:
-                reasons.append(
-                    "a planned record has no resolved library identity"
-                )
+                reasons.append("a planned record has no resolved library identity")
             if missing_assets or unresolved_digests:
                 reasons.append(
-                    "a planned voice needs linked sample assets that "
-                    "were not resolved"
+                    "a planned voice needs linked sample assets that were not resolved"
                 )
             if incomplete_ids:
                 reasons.append("a planned record has no library id")
             self._set_status(
-                "library wave send refused: "
-                + "; ".join(reasons)
-                + "; nothing sent",
+                "library wave send refused: " + "; ".join(reasons) + "; nothing sent",
                 refused=True,
             )
             self._import_progress_status(progress, "library wave send refused")
@@ -8633,9 +8671,7 @@ class Tg500edApp(App):
 
             def read_record(self, fmt: str, mt: int, mn: int) -> dumps.Record:
                 if app._import_cancelled:
-                    raise RuntimeError(
-                        "import cancelled while reading the destination"
-                    )
+                    raise RuntimeError("import cancelled while reading the destination")
                 return device.read_record(fmt, mt, mn)  # type: ignore[attr-defined]
 
         destination_dir = new_safety_dir("pre-import-fresh-")
@@ -8644,7 +8680,9 @@ class Tg500edApp(App):
         )
         try:
             fresh_backup = backup.backup_complete_targets(
-                _Reader(), destination_dir, targets  # type: ignore[arg-type]
+                _Reader(),  # type: ignore[arg-type]
+                destination_dir,
+                targets,  # type: ignore[arg-type]
             )
         except backup.BackupChecksumError as exc:
             retained = getattr(getattr(exc, "backup", None), "directory", None)
@@ -8696,8 +8734,7 @@ class Tg500edApp(App):
                 record = dumps.parse_dump((base / entry.file).read_bytes())
             except Exception as exc:
                 return refuse(
-                    f"fresh destination read for {entry.label} is "
-                    f"unreadable: {exc}",
+                    f"fresh destination read for {entry.label} is unreadable: {exc}",
                     backup_dir=str(base),
                 )
             if (record.fmt, record.mt, record.mn) != (
@@ -8807,9 +8844,7 @@ class Tg500edApp(App):
         # sender (samples/keymaps/remap/manifest) instead of the plain
         # record loop; the mapping, review and fence above have already
         # passed, and the sender writes through the fresh backup above.
-        wave_result = self._library_wave_write(
-            plan, progress, safety_backup=safety
-        )
+        wave_result = self._library_wave_write(plan, progress, safety_backup=safety)
         if wave_result is not None:
             if wave_result:
                 self._refresh_browser_after_wave_write(plan, safety)
@@ -8849,6 +8884,7 @@ class Tg500edApp(App):
                 return backup.record_changed(safety.directory, started)
             except Exception as exc:  # record_changed itself never raises
                 return str(exc)
+
         for position, step in enumerate(plan.steps, start=1):
             bank_key = str(step.target.bank)
             slot = int(step.target.slot)
@@ -8986,9 +9022,7 @@ class Tg500edApp(App):
             f"imported {wrote} record(s); {counts}; {verification}; "
             f"browser refreshed · safety backup at {safety.directory}{suffix}"
         )
-        self._import_progress_status(
-            progress, f"imported {wrote} record(s); {counts}"
-        )
+        self._import_progress_status(progress, f"imported {wrote} record(s); {counts}")
         return True
 
     def _refresh_browser_after_wave_write(self, plan: Any, safety: Any) -> None:
@@ -9078,9 +9112,7 @@ class Tg500edApp(App):
             if (bank_key, number) in self._slot_wave_updates:
                 # Consume: a later refresh of this slot from a path that
                 # sets no update must not replay an old wave.
-                view.slots[index].wave = self._slot_wave_updates.pop(
-                    (bank_key, number)
-                )
+                view.slots[index].wave = self._slot_wave_updates.pop((bank_key, number))
             names_to_save[livenames.key(bank_key, index)] = name
             updated += 1
             if view not in imported_views:

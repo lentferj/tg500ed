@@ -10,7 +10,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from tg500ed import recorddetail
-from tg500ed.screens.library_dedupe import DedupeModal
+from tg500ed.screens.library_dedupe import compare_pair_lines
 from vinsynlib.similarity import Difference, SimilarPair
 from vinsynlib.ui import detail
 
@@ -32,7 +32,7 @@ def test_the_compare_text_is_the_shared_one_with_the_waveform_line() -> None:
         2.5,
         (Difference("common", "voice total level", "127", "105", 0.4),),
     )
-    lines = DedupeModal.compare_lines(pair)
+    lines = compare_pair_lines(pair)
     assert lines == detail.compare_lines(
         pair, preamble=("Both voices play the same waveform.",)
     )

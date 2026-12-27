@@ -17,13 +17,13 @@ from tg500 import dumps, syxdb
 from tg500ed.app import Tg500edApp
 from tg500ed.demo import DemoDevice
 from tg500ed.screens.library_dedupe import (
-    DedupeModal,
     dedupe,
     discard,
     duplicate_groups,
     keep_best,
     merge,
 )
+from vinsynlib.ui.dedupe import DedupeScreen
 
 
 def _voice(name: str) -> bytes:
@@ -107,7 +107,7 @@ async def test_dedupe_modal_lists_duplicate_groups() -> None:
                 app._open_dedupe(library=lib)
                 await pilot.pause()
                 screen = app.screen
-                assert isinstance(screen, DedupeModal)
+                assert isinstance(screen, DedupeScreen)
                 table = screen.query_one("#dedupe-table", DataTable)
                 assert table.row_count == 2  # best + one duplicate
                 # no native Textual Footer; shared Legend instead
@@ -128,7 +128,7 @@ async def test_dedupe_key_opens_modal(monkeypatch: pytest.MonkeyPatch) -> None:
             try:
                 await pilot.press("D")
                 await pilot.pause()
-                assert isinstance(app.screen, DedupeModal)
+                assert isinstance(app.screen, DedupeScreen)
             finally:
                 # Windows refuses to remove the temp directory while SQLite
                 # still holds lib.db open; Linux only hid the leak.
@@ -165,11 +165,10 @@ async def test_dedupe_keeps_the_favourited_duplicate_as_survivor() -> None:
                 app._open_dedupe(library=lib)
                 await pilot.pause()
                 screen = app.screen
-                assert isinstance(screen, DedupeModal)
-                best_row = next(row for row in screen._rows if row.is_best)
-                assert best_row.record.favourite is True
+                assert isinstance(screen, DedupeScreen)
+                assert screen._rows[0].record.favourite is True
                 table = screen.query_one("#dedupe-table", DataTable)
-                assert "♥" in str(table.get_row_at(0))
+                assert "Alpha" in str(table.get_row_at(0))
             finally:
                 lib.close()
 
