@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar
@@ -332,6 +333,23 @@ class Tg500LibraryScreen(LibraryScreen):
         if action == "clear_library":
             return True
         return super().check_action(action, parameters)
+
+    def action_dedupe(self) -> None:
+        """Keep shared dedupe lifecycle, but let side keys beat table scrolling."""
+        super().action_dedupe()
+        modal = self._dedupe_modal
+        if modal is None:
+            return
+        # vinsynlib 0.8 constructs the modal itself, without a screen factory.
+        # Textual has no public screen.bind: adjust only this modal's binding
+        # map, preserving every shared action, guard and dismissal callback.
+        bindings = modal._bindings.key_to_bindings
+        for key in ("left", "right", "tab"):
+            if key in bindings:
+                bindings[key] = [
+                    replace(binding, priority=True) for binding in bindings[key]
+                ]
+        modal.refresh_bindings()
 
     def action_send(self) -> None:
         """``i``: hand the visible selection to the reviewed import flow.

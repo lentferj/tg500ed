@@ -10,7 +10,8 @@ from textual.widgets import DataTable
 from tg500 import dumps, syxdb
 from tg500ed.app import Tg500edApp
 from tg500ed.demo import DemoDevice
-from tg500ed.screens.library_dedupe import SideKeysDedupeScreen
+from vinsynlib.ui.dedupe import DedupeScreen
+from vinsynlib.ui.detail import RecordDetailScreen
 
 
 def _voice(name: str, level: int) -> bytes:
@@ -23,8 +24,9 @@ def _voice(name: str, level: int) -> bytes:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("width", [120, 40])
+@pytest.mark.parametrize("entry", ["browser", "library"])
 async def test_arrows_switch_side_when_the_table_can_scroll(
-    tmp_path: Path, width: int
+    tmp_path: Path, width: int, entry: str
 ) -> None:
     library_path = tmp_path / "similar.db"
     with syxdb.SyxLibrary(str(library_path)) as library:
@@ -32,11 +34,15 @@ async def test_arrows_switch_side_when_the_table_can_scroll(
         library.insert_record(_voice("Beta", 105), kind="voice")
     app = Tg500edApp(demo=True, library_path=str(library_path))
     async with app.run_test(size=(width, 40)) as pilot:
+        if entry == "library":
+            await pilot.press("L")
+            await pilot.pause()
+        parent = app.screen
         await pilot.press("D", "s")
         await app.workers.wait_for_complete()
         await pilot.pause()
         screen = app.screen
-        assert isinstance(screen, SideKeysDedupeScreen)
+        assert isinstance(screen, DedupeScreen)
         assert screen._side == "a"
         await pilot.press("right")
         await pilot.pause()
@@ -46,3 +52,18 @@ async def test_arrows_switch_side_when_the_table_can_scroll(
         await pilot.press("left")
         await pilot.pause()
         assert screen._side == "a"
+        await pilot.press("tab")
+        await pilot.pause()
+        assert screen._side == "b"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, RecordDetailScreen)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen is screen
+        await pilot.press("escape", "escape")
+        await pilot.pause()
+        assert app.screen is parent
+        if entry == "library":
+            assert parent.library.count() == 2
+            assert len(parent.current_rows()) == 2
