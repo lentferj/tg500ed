@@ -42,8 +42,10 @@ open path -- nothing here migrates anything, and no legacy SQL remains.
 from __future__ import annotations
 
 import contextlib
+import os
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from tg500 import dumps
 from tg500.codec import Tg500Codec
@@ -241,6 +243,16 @@ class SyxLibrary:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
+
+    def backup_to(
+        self,
+        destination: str | os.PathLike[str],
+        *,
+        companions: Sequence[str | os.PathLike[str]] = (),
+        force: bool = False,
+    ) -> list[tuple[Path, Path]]:
+        """Copy the store and named companions through the shared backup."""
+        return self._store.backup_to(destination, companions=companions, force=force)
 
     @contextlib.contextmanager
     def transaction(self) -> Iterator[None]:
@@ -452,7 +464,5 @@ class SyxLibrary:
         for group in groups.values():
             ordered = sorted(group, key=lambda row: row.id)
             for rank, row in enumerate(ordered, start=1):
-                names[row.id] = (
-                    f"{row.name} #{rank}" if len(ordered) > 1 else row.name
-                )
+                names[row.id] = f"{row.name} #{rank}" if len(ordered) > 1 else row.name
         return names
