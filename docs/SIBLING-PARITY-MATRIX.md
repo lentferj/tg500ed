@@ -170,12 +170,24 @@ dumps are protected by a setup switch.
 | Browser | `app.py` | `tg500ed/app.py` | real |
 | Editors | `multi.py`, `fx.py`, `editor.py`, `screens.py`, `paramsui.py` | `screens/voice_*.py`, `effects.py`, `performance.py`, `multi.py`, `drum.py`, `setup.py` + `EditorScreen` | reachable, **gated editing** |
 | Import | `import_bank/single/flow/plan.py` | `importer` + `ImportPreviewScreen` + `_import_write` | real, gated, undoable |
-| Library | `syxdbui/syxdblib/syxdb.py` | `vinsynlib.ui.library` + `vinsynlib.staging`/`ingest`/`similarity` (0.7.1) + `tg500.syxdb` | real |
+| Library | `syxdbui/syxdblib/syxdb.py` | `vinsynlib.ui.library` + `vinsynlib.ui.dedupe` + `vinsynlib.staging`/`ingest`/`similarity` (historical 0.7.1 extraction; current floor 0.8.0) + `tg500.syxdb` | real |
 | Backup/restore | `preset_backup.py`, `backup.py`, `restorebank.py` | `tg500/backup.py` + backup modal + `_do_restore` | real |
 | Undo | `vinsynlib/undo.py` | `tg500/undo.py` + `u`/`U` | real |
 | Favourites | `favorites.py` | `vinsynlib.favorites` | real |
 | Remote | `remote.py` | `screens/remote.py` + `ctrl+o` | real |
 | Catalog/live names | `catalog.py`, `livenames.py` | `tg500/catalog.py`, `livenames.py` | present; no disagreement marker |
+
+Scoped 0.8.0 adoption note (current dependency floor `vinsynlib[ui]>=0.8.0`):
+the shared 0.7.1 extraction remains historical fact, and the 0.8.0 floor adopts
+shared `vinsynlib.ui.library` / `vinsynlib.ui.dedupe` features for browse/kind
+filtering, hidden view/hide/restore, detail, window-local help, backup and
+exact/similar dedupe in both windows (library and dedupe). Help stays
+window-local and library keys remain distinct from browser keys. TG500
+interpretation, assets, MIDI and write safety stay local. The local `C` clear
+and `I` folder/archive import UI chains are intentionally retained as C01 and
+F01 follow-ups; shared clear/staging/ingest backends do not mean those UI
+chains were replaced. This note does not claim C01/F01 completion, publication,
+fresh-environment resolution, hardware validation, or a new green full gate.
 
 ## 4. Residual gaps (ranked)
 

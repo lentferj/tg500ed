@@ -3,12 +3,15 @@
 #
 # This file is part of tg500ed.
 
-"""vinsynlib 0.7.0: the dependency floor and the shared digest-scheme stamp.
+"""The vinsynlib floor and the shared digest-scheme stamp.
 
-The FX-tier re-index used to be the wrapper's own; the shared store now runs
-it from the codec's ``digest_scheme``.  Existing libraries carry the stamp
+The dependency floor is now vinsynlib 0.8.0 (see ``test_v08_a06.py`` for the
+entry-guard conformance).  The FX-tier re-index came with the 0.7 adoption and
+used to be the wrapper's own; the shared store now runs it from the codec's
+``digest_scheme``.  Existing libraries carry the stamp
 ``tg500_digest_scheme = fx-tier-1``, so the codec must name exactly that, or
-every library would re-index on its next open.
+every library would re-index on its next open.  The 0.7 storage adoption
+remains a historical fact, not a new schema migration.
 """
 
 from __future__ import annotations
@@ -59,22 +62,22 @@ def _count_reindex(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return calls
 
 
-def test_the_dependency_floor_is_vinsynlib_071_with_the_ui_extra() -> None:
+def test_the_dependency_floor_is_vinsynlib_080_with_the_ui_extra() -> None:
     data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     dependencies = data["project"]["dependencies"]
-    assert "vinsynlib[ui]>=0.7.1" in dependencies
+    assert "vinsynlib[ui]>=0.8.0" in dependencies
     assert "textual>=0.80" in dependencies
     assert not [d for d in dependencies if d.startswith("vinsynlib>=")]
 
 
-def test_the_start_up_guard_asks_for_071(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert entry.MINIMUM == (0, 7, 1)
-    assert entry.SOURCE == "vinsynlib[ui]>=0.7.1"
-    monkeypatch.setattr(vinsynlib, "__version__", "0.7.0")
+def test_the_start_up_guard_asks_for_080(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert entry.MINIMUM == (0, 8, 0)
+    assert entry.SOURCE == "vinsynlib[ui]>=0.8.0"
+    monkeypatch.setattr(vinsynlib, "__version__", "0.7.1")
     problem = entry._diagnose("tg500ed")
     assert problem is not None
-    assert "needs vinsynlib 0.7.1 or newer, and 0.7.0 is installed" in problem
-    monkeypatch.setattr(vinsynlib, "__version__", "0.7.1")
+    assert "needs vinsynlib 0.8.0 or newer, and 0.7.1 is installed" in problem
+    monkeypatch.setattr(vinsynlib, "__version__", "0.8.0")
     assert entry._diagnose("tg500ed") is None
 
 

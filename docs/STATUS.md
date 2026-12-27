@@ -9,14 +9,23 @@ effort, read-only and unverified.
 
 ## Where the project stands
 
-- vinsynlib 0.7.1 adopted (dependency floor `vinsynlib[ui]>=0.7.1`): archive
-  and folder staging, library ingest, the hidden-row index, backup and clear,
-  similar-sound ranking and the UI kit (busy popup, status palette, legend cap,
-  file picker, help, detail and import progress windows) are the shared
-  modules; tg500ed keeps only the TG500-specific halves.
+- vinsynlib adoption (current dependency floor `vinsynlib[ui]>=0.8.0`): the
+  0.7.1 extraction remains historical fact (archive/folder staging, library
+  ingest, the hidden-row index, backup and clear backends, similar-sound
+  ranking and the shared UI kit were moved then). The 0.8.0 adoption keeps that
+  floor current and uses the shared library-screen features for browse/kind
+  filtering, hidden view/hide/restore, detail, window-local help, backup and
+  exact/similar dedupe in both windows (the library window and the dedupe
+  window). TG500 interpretation, assets, MIDI and write safety remain local.
+  The local `C` clear and `I` folder/archive import UI chains are intentionally
+  retained as C01 and F01 follow-ups; shared clear/staging/ingest backends do
+  not mean those UI chains were replaced, and this does not claim C01/F01
+  completion, publication, fresh-environment resolution, hardware validation,
+  or a new green full gate.
 - Software cards T26b through T44 are complete, plus the autonomous TUI parity
-  run (A1–A26c), the gated-editing wave and the convenience wave. `make check`
-  is green at 1505 passed, 1 skipped; coverage 83% overall.
+  run (A1–A26c), the gated-editing wave and the convenience wave. Historical
+  gate snapshot (not a current full-gate claim): `make check` was green at 1505
+  passed, 1 skipped; coverage 83% overall.
 - Hardware cards H01–H09 completed on the bench. H04 measured the full effect
   map: 91 types, 712 logical parameters, no empty slots. H07 exercised a
   PC-table write, one init record of each kind, and all 12 panel switches;

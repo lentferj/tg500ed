@@ -19,8 +19,8 @@ from __future__ import annotations
 
 import sys
 
-MINIMUM = (0, 7, 1)
-SOURCE = "vinsynlib[ui]>=0.7.1"
+MINIMUM = (0, 8, 0)
+SOURCE = "vinsynlib[ui]>=0.8.0"
 
 
 def _release_parts(version: str, width: int) -> tuple[int, ...] | None:
