@@ -4765,6 +4765,7 @@ class Tg500edApp(App):
         from tg500ed import libraryassets
         from tg500ed.screens.help import DEDUPE_HELP_SECTIONS
         from tg500ed.screens.library_dedupe import (
+            SideKeysDedupeScreen,
             compare_pair_lines,
             make_asset_guard,
             make_similar_provider,
@@ -4774,7 +4775,6 @@ class Tg500edApp(App):
             Tg500LibraryPreviewer,
         )
         from tg500ed.syxdblib import autoplay_reader
-        from vinsynlib.ui.dedupe import DedupeScreen
 
         owns_library = library is None
         if owns_library:
@@ -4828,15 +4828,15 @@ class Tg500edApp(App):
             if config_path is not None:
                 kwargs["ui_state"] = (config.settings(), config_path)
 
-            class OwnedDedupeScreen(DedupeScreen):
+            class OwnedDedupeScreen(SideKeysDedupeScreen):
                 def on_unmount(self) -> None:
                     try:
                         super().on_unmount()
                     finally:
                         close_library()
 
-            screen_cls: type[DedupeScreen] = (
-                OwnedDedupeScreen if owns_library else DedupeScreen
+            screen_cls: type[SideKeysDedupeScreen] = (
+                OwnedDedupeScreen if owns_library else SideKeysDedupeScreen
             )
             screen = screen_cls(library, **kwargs)
             self.push_screen(screen)

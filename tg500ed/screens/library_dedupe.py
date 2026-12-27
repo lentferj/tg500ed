@@ -16,6 +16,7 @@ from typing import Any, ClassVar
 from textual.binding import Binding
 
 from tg500 import similarity, waveassets
+from vinsynlib.ui.dedupe import DedupeScreen as SharedDedupeScreen
 from vinsynlib.ui.detail import compare_lines
 
 
@@ -460,6 +461,28 @@ def make_asset_guard(
 
         return allow_unlinked
     return _file_asset_guard(Path(expected))
+
+
+class SideKeysDedupeScreen(SharedDedupeScreen):
+    """The shared dedupe screen with its side keys given priority.
+
+    The shared screen binds left, right and tab to choosing the first or
+    second voice, but not as priority bindings. The focused table binds
+    left and right to horizontal scrolling, so on a table wide enough to
+    scroll the table took the keys and the side never changed. The old
+    local modal had these three as priority bindings; this restores that.
+    """
+
+    BINDINGS: ClassVar[list[Any]] = [
+        *(
+            binding
+            for binding in SharedDedupeScreen.BINDINGS
+            if getattr(binding, "key", None) not in ("left", "right", "tab")
+        ),
+        Binding("left", "side_left", "Side left", show=False, priority=True),
+        Binding("right", "side_right", "Side right", show=False, priority=True),
+        Binding("tab", "side_toggle", "Toggle side", show=False, priority=True),
+    ]
 
 
 # aliases
