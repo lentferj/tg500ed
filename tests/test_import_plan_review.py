@@ -30,9 +30,7 @@ def _voice(name: str, marker: int = 0) -> bytes:
     return bytes(data)
 
 
-def _step(
-    *, slot: int, name: str, data: bytes, root: bool = True
-) -> importplan.Step:
+def _step(*, slot: int, name: str, data: bytes, root: bool = True) -> importplan.Step:
     return importplan.Step(
         kind=dumps.VOICE,
         target=importplan.Target("int1-voices", slot),
@@ -225,9 +223,7 @@ async def test_review_steps_win_over_destination_and_can_refuse() -> None:
         _step(slot=0, name="Alpha", data=b"new-bytes"),
         _step(slot=1, name="Bravo", data=b"new-bytes"),
     )
-    screen = ImportPlanScreen(
-        plan, destination=destination, review_steps=[refused]
-    )
+    screen = ImportPlanScreen(plan, destination=destination, review_steps=[refused])
     app: App[Any] = App()
     async with app.run_test() as pilot:
         await pilot.pause()

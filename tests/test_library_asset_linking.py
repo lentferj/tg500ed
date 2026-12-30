@@ -157,9 +157,7 @@ def _counting_capture(
     attempts: list[str] = []
     original = libraryassets.capture_and_link
 
-    def counting(
-        store: Any, library: Any, path: str, **kwargs: Any
-    ) -> int:
+    def counting(store: Any, library: Any, path: str, **kwargs: Any) -> int:
         attempts.append(str(path))
         return original(store, library, path, **kwargs)
 

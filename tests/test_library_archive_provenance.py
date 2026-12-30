@@ -207,9 +207,7 @@ def test_capture_with_provenance_override_stores_exact_provenance(
         tmp_path / "pack.zip", ("Disk1/set.G01",)
     )
     with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:
-        captured = store.capture_source(
-            source, period_ns=22675, provenance=provenance
-        )
+        captured = store.capture_source(source, period_ns=22675, provenance=provenance)
         assert captured is not None
         assert captured.source_path == provenance
 
@@ -420,9 +418,7 @@ def test_reconcile_recaptures_archive_provenance(tmp_path: Path) -> None:
 
 def test_wave_source_paths_archive_member_suffixes(tmp_path: Path) -> None:
     def provenance(member: str) -> str:
-        return staging.encode_archive_provenance(
-            tmp_path / "pack.zip", (member,)
-        )
+        return staging.encode_archive_provenance(tmp_path / "pack.zip", (member,))
 
     rows = [
         SimpleNamespace(source_path=provenance("Disk1/set.G01")),
@@ -444,9 +440,7 @@ def test_wave_source_paths_archive_member_suffixes(tmp_path: Path) -> None:
 
 def test_old_root_link_is_replaced(tmp_path: Path) -> None:
     old_source = _source(tmp_path / "old" / "set.G01")
-    new_source = _source(
-        tmp_path / "new" / "set.G01", image=_image(name=b"Other   ")
-    )
+    new_source = _source(tmp_path / "new" / "set.G01", image=_image(name=b"Other   "))
     row = SimpleNamespace(
         id=1,
         source_path=str(old_source),
@@ -489,9 +483,7 @@ def test_malformed_archive_records_failure_without_raising(tmp_path: Path) -> No
     provenances = [
         "archive-v1:not-json",
         staging.encode_archive_provenance(corrupt, ("Disk1/set.G01",)),
-        staging.encode_archive_provenance(
-            tmp_path / "missing.zip", ("Disk1/set.G01",)
-        ),
+        staging.encode_archive_provenance(tmp_path / "missing.zip", ("Disk1/set.G01",)),
     ]
     with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:
         for provenance in provenances:

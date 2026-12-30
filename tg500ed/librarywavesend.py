@@ -376,9 +376,7 @@ def _selected_wave_assets(
     source_by_digest = {
         str(getattr(wave_set, "set_digest", "")): wave_set for wave_set in sets
     }
-    source_digests = _row_source_digests(
-        rows, sets, row_set_digests, store, ids
-    )
+    source_digests = _row_source_digests(rows, sets, row_set_digests, store, ids)
     selected: dict[str, Any] = {}
     remap_digests: list[str] = []
     legacy_bases: dict[str, tuple[str, int]] = {}
@@ -468,8 +466,7 @@ def _waveform_subset(
     )
     if waveform is None:
         raise wavedevice.WaveDeviceError(
-            f"linked set {source_digest[:8]} has no waveform "
-            f"{reference.number:02d}"
+            f"linked set {source_digest[:8]} has no waveform {reference.number:02d}"
         )
     waveform_samples = set(getattr(waveform, "samples", ()))
     samples = tuple(
@@ -484,9 +481,10 @@ def _waveform_subset(
             f"waveform {reference.number:02d} is missing linked sample "
             f"data for {', '.join(map(str, missing))}"
         )
-    subset_digest = "wave-" + hashlib.sha256(
-        f"{source_digest}\0{reference.number}".encode()
-    ).hexdigest()
+    subset_digest = (
+        "wave-"
+        + hashlib.sha256(f"{source_digest}\0{reference.number}".encode()).hexdigest()
+    )
     keymaps = getattr(wave_set, "keymaps", {}) or {}
     subset_values = {
         "set_digest": subset_digest,

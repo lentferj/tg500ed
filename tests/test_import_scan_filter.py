@@ -98,9 +98,7 @@ def test_directory_scan_skips_text_file_silently(tmp_path: Path) -> None:
         summary = import_path(
             src,
             library,
-            progress=lambda done, total, display: calls.append(
-                (done, total, display)
-            ),
+            progress=lambda done, total, display: calls.append((done, total, display)),
         )
         rows = library.list_records()
     # The .txt files were never staged: not scanned, not failed, no issue,
@@ -253,36 +251,24 @@ def test_stage_with_extensions_filters_directory_scan(tmp_path: Path) -> None:
     src = tmp_path / "src"
     _write(src / "notes.txt", TEXT_RECORD)
     _write(src / "voice.syx", _syx_bytes("Alpha", 0x11))
-    with staging.stage_import_source(
-        src, extensions=SUPPORTED
-    ) as staged:
+    with staging.stage_import_source(src, extensions=SUPPORTED) as staged:
         assert staged.issues == ()
         assert [item.display_path for item in staged.files] == ["voice.syx"]
 
 
 def test_stage_with_extensions_filters_archive_members(tmp_path: Path) -> None:
     archive = tmp_path / "pack.tar"
-    archive.write_bytes(
-        _tar_bytes({"notes.txt": TEXT_RECORD, "voice.syx": b"voice"})
-    )
-    with staging.stage_import_source(
-        archive, extensions=list(SUPPORTED)
-    ) as staged:
+    archive.write_bytes(_tar_bytes({"notes.txt": TEXT_RECORD, "voice.syx": b"voice"}))
+    with staging.stage_import_source(archive, extensions=list(SUPPORTED)) as staged:
         assert staged.issues == ()
-        assert [item.display_path for item in staged.files] == [
-            "pack.tar!voice.syx"
-        ]
+        assert [item.display_path for item in staged.files] == ["pack.tar!voice.syx"]
 
 
 def test_stage_explicit_single_file_bypasses_extensions(
     tmp_path: Path,
 ) -> None:
     source = _write(tmp_path / "voice.txt", _raw_bytes("Rawtxt", 0x77))
-    with staging.stage_import_source(
-        source, extensions=SUPPORTED
-    ) as staged:
+    with staging.stage_import_source(source, extensions=SUPPORTED) as staged:
         assert staged.issues == ()
         assert [item.display_path for item in staged.files] == ["voice.txt"]
-        assert staged.files[0].local_path.read_bytes() == _raw_bytes(
-            "Rawtxt", 0x77
-        )
+        assert staged.files[0].local_path.read_bytes() == _raw_bytes("Rawtxt", 0x77)

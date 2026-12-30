@@ -691,9 +691,7 @@ def test_send_selection_contiguous_allocation_remaps_and_panel(
     assert isinstance(keymaps, dict)
     assert sorted(keymaps) == [0, 1]
     assert result.plan.set_assignments[0][2] == 1
-    assert all(
-        entry.source_waves == (2,) for entry in result.plan.samples
-    )
+    assert all(entry.source_waves == (2,) for entry in result.plan.samples)
     payloads = written["payloads"]
     assert isinstance(payloads, dict)
     assert payloads[0][121] == 0
@@ -1033,9 +1031,7 @@ class PreflightDevice:
         return dumps.parse_dump(messages.bulk_dump(0, fmt, mt, mn, bytes(data)))
 
 
-def _patch_safety_dirs(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> list[str]:
+def _patch_safety_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
     prefixes: list[str] = []
     counter = [0]
 
@@ -1099,15 +1095,12 @@ def _prepare_preflight(
         port="x",
         demo=False,
     )
-    monkeypatch.setattr(
-        "tg500ed.screens.library_send._gate_refusal", lambda _app: None
-    )
+    monkeypatch.setattr("tg500ed.screens.library_send._gate_refusal", lambda _app: None)
     prefixes = _patch_safety_dirs(monkeypatch, tmp_path)
     counts = _spy_backups(monkeypatch)
     sessions = _install_recording_session(monkeypatch)
     slots = [
-        SimpleNamespace(number=number, occupied=False, frames=0)
-        for number in range(4)
+        SimpleNamespace(number=number, occupied=False, frames=0) for number in range(4)
     ]
     monkeypatch.setattr("tg500.sampleplan.inventory", lambda *a, **k: slots)
     monkeypatch.setattr("tg500.wavedevice.target_sample_digests", lambda *a, **k: {})
@@ -1167,9 +1160,7 @@ def test_preflight_slot_outside_bank_refuses_before_any_sample_frame(
         Row(2, "voice", voice_payload(3, 2), slot=62),
     ]
 
-    with pytest.raises(
-        wavedevice.WaveDeviceError, match=r"refusing to write 063"
-    ):
+    with pytest.raises(wavedevice.WaveDeviceError, match=r"refusing to write 063"):
         librarywavesend.send_selection(app, FakeStore([make_set()]), rows)
 
     assert executed["called"] is False
@@ -1190,9 +1181,7 @@ def test_preflight_backup_timeout_refuses_and_sends_nothing(
         Row(2, "voice", voice_payload(3, 2), slot=1),
     ]
 
-    with pytest.raises(
-        wavedevice.WaveDeviceError, match="could not be read"
-    ):
+    with pytest.raises(wavedevice.WaveDeviceError, match="could not be read"):
         librarywavesend.send_selection(app, FakeStore([make_set()]), rows)
 
     assert executed["called"] is False

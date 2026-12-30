@@ -468,9 +468,7 @@ async def test_favourites_filter_rebuilds_only_the_source_rows() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_large_source_scrolls_without_moving_the_destination_cursor() -> (
-    None
-):
+async def test_a_large_source_scrolls_without_moving_the_destination_cursor() -> None:
     records = [_record(f"Rec {i}", i) for i in range(3000)]
     screen = _screen(records)
     app = Tg500edApp(device=DemoDevice(), demo=True)
@@ -561,9 +559,7 @@ async def test_each_review_state_word_and_style_appears() -> None:
         assert _cell(source, 5, 2) == "99"
         assert _cell(source, 5, 3) == "refused"
         assert _style_of(source, 5, 3) == "red"
-        assert "outside the destination bank" in screen._state_for(
-            5, records[5]
-        ).reason
+        assert "outside the destination bank" in screen._state_for(5, records[5]).reason
         # Destination numbers: bold when mapped, bold red on
         # overwrite, plain when unmapped.
         assert _style_of(slots, 0, 0) == "bold"

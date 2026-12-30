@@ -31,9 +31,7 @@ async def test_wave_write_updates_the_browser_names_and_keeps_the_status() -> No
         view = next(bank for bank in app.banks if bank.key == "int1-voices")
         assert view.slots[2].name != "FreshVce"
         app._set_status("imported 1 record(s) via library wave send; undo available")
-        app._refresh_browser_after_wave_write(
-            plan, SimpleNamespace(directory="safety")
-        )
+        app._refresh_browser_after_wave_write(plan, SimpleNamespace(directory="safety"))
         await pilot.pause()
         assert view.slots[2].name == "FreshVce"
         assert "via library wave send" in app._status_text

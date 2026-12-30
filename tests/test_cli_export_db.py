@@ -361,9 +361,7 @@ def test_db_dedupe_merges_duplicates(
     with syxdb.SyxLibrary(str(db)) as lib:
         existing = lib.get(1)
         assert existing is not None
-        lib.insert_record(
-            existing.record, kind=existing.kind, name=existing.name
-        )
+        lib.insert_record(existing.record, kind=existing.kind, name=existing.name)
         assert lib.count() == 2
     code = cli.main(["db-dedupe", "--db", str(db)])
     assert code == 0

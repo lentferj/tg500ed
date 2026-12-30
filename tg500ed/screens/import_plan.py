@@ -178,9 +178,7 @@ def _target_cell(step: Any, bank_kinds: Mapping[str, str] | None) -> str:
     return slotlabels.slot_id(str(bank), str(kind), number)
 
 
-def _role_cell(
-    step: Any, index: int, parents: Mapping[int, str] | None
-) -> str:
+def _role_cell(step: Any, index: int, parents: Mapping[int, str] | None) -> str:
     """``selected``, ``dependency of <parent>``, or plain ``dependency``."""
     if getattr(step, "root", False):
         return "selected"
@@ -360,9 +358,7 @@ class ImportPlanScreen(ModalScreen[Any | None]):
         """The dependency step index -> parent name mapping, if supplied."""
         return self._parents
 
-    def _build_review_steps(
-        self, steps: list[Any]
-    ) -> list[importreview.ReviewStep]:
+    def _build_review_steps(self, steps: list[Any]) -> list[importreview.ReviewStep]:
         """One review row per plan step; supplied rows win over recomputation."""
         given: dict[tuple[Any, Any], importreview.ReviewStep] = {}
         for review_step in self._given_review_steps or ():
@@ -375,9 +371,7 @@ class ImportPlanScreen(ModalScreen[Any | None]):
             if supplied is not None:
                 built.append(supplied)
                 continue
-            current_name, current = _destination_slot(
-                self._destination, bank, slot
-            )
+            current_name, current = _destination_slot(self._destination, bank, slot)
             built.append(
                 importreview.classify(
                     index=index,

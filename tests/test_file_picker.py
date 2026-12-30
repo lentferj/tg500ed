@@ -220,7 +220,8 @@ def test_start_folder_falls_back_to_home(folder: Path) -> None:
     reason="mode-000 needs POSIX permissions; root can read it anyway",
 )
 async def test_an_unreadable_start_directory_falls_back_to_home(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Permission denied at startup opens a readable home folder instead."""
     denied = tmp_path / "locked"
@@ -472,6 +473,7 @@ async def test_a_bracket_name_renders_literally_as_a_filter(tmp_path: Path) -> N
         screen = FilePickerScreen(start=str(tmp_path))
         await app.push_screen(screen)
         await pilot.pause()
+
         # The cells hold markup-escaped text; rendered as markup, the
         # plain text is the name itself, brackets and all.
         def rendered_names() -> list[str]:

@@ -165,9 +165,7 @@ def test_legacy_bases_reused_per_position_without_advancing_next_wave(
 ) -> None:
     """Both subsets reuse old_base+position; the cursor does not advance."""
     app = make_app(tmp_path)
-    state_path = _write_state(
-        app, {"next_waveform": 5, "set_bases": {"legacy-set": 3}}
-    )
+    state_path = _write_state(app, {"next_waveform": 5, "set_bases": {"legacy-set": 3}})
     _patch_inventory(monkeypatch)
     captured: dict[str, Any] = {}
 
@@ -278,9 +276,7 @@ def test_legacy_out_of_range_falls_back_safely(
 ) -> None:
     """A candidate outside 0..63 allocates normally instead of erroring."""
     app = make_app(tmp_path)
-    _write_state(
-        app, {"next_waveform": 10, "set_bases": {"legacy-set": old_base}}
-    )
+    _write_state(app, {"next_waveform": 10, "set_bases": {"legacy-set": old_base}})
     _patch_inventory(monkeypatch)
     rows = [Row(1, "voice", voice_payload(3, 7))]
     subsets, _digests, hints = _select(rows, make_two_wave_set(), ["legacy-set"])

@@ -370,6 +370,7 @@ class EditorScreen(ModalScreen[None]):
 
     def action_arm_write(self) -> None:
         """``w``: arm the app's shared gate (fresh full backup) in place."""
+
         def report() -> None:
             self._status(
                 "write gate armed" if self.armed else "write gate is still locked"
@@ -735,6 +736,7 @@ class ImportPreviewScreen(EditorScreen):
 
     def action_arm_write(self) -> None:
         """``w``: arm the app's shared gate without leaving the preview."""
+
         def report() -> None:
             self._say("write gate armed" if self.armed else "write gate locked")
 

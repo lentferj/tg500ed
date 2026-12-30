@@ -235,9 +235,7 @@ def test_restore_only_changed_slot_writes_only_that_slot(tmp_path: Path) -> None
 
     replay = altered_device(source)
     before = dict(replay.records)
-    report = backup.restore_all(
-        make_bridge(replay), source.directory, only=[changed]
-    )
+    report = backup.restore_all(make_bridge(replay), source.directory, only=[changed])
 
     assert report.ok is True
     assert report.restored == (targets[1].label,)

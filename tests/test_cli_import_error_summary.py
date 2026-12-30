@@ -51,16 +51,12 @@ def _record_payload(name: str, sound_byte: int) -> bytes:
 def _write_voice(path: Path, name: str, sound_byte: int) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(
-        messages.bulk_dump(
-            0, dumps.FMT_VOICE, 0, 0, _record_payload(name, sound_byte)
-        )
+        messages.bulk_dump(0, dumps.FMT_VOICE, 0, 0, _record_payload(name, sound_byte))
     )
     return path
 
 
-def _run(
-    capsys: pytest.CaptureFixture[str], *args: str
-) -> tuple[int, str, str]:
+def _run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
     code = cli.main(list(args))
     captured = capsys.readouterr()
     return code, captured.out, captured.err
@@ -158,9 +154,7 @@ def test_unopenable_library_returns_2_before_any_ingest(
     monkeypatch.setattr(libraryingest, "import_path", forbidden_import)
 
     # A directory cannot be opened as the library database.
-    code, _out, err = _run(
-        capsys, "db-import", str(source), "--db", str(tmp_path)
-    )
+    code, _out, err = _run(capsys, "db-import", str(source), "--db", str(tmp_path))
 
     assert code == 2
     assert err.strip() != ""
@@ -175,9 +169,7 @@ def test_clear_records_normal_db(tmp_path: Path) -> None:
     with syxdb.SyxLibrary(str(db)) as library:
         library.insert_record(_record_payload("Alpha", 1), kind=syxdb.VOICE)
         library.insert_record(_record_payload("Beta", 2), kind=syxdb.VOICE)
-        hidden = library.insert_record(
-            _record_payload("Gamma", 3), kind=syxdb.VOICE
-        )
+        hidden = library.insert_record(_record_payload("Gamma", 3), kind=syxdb.VOICE)
         library.set_active(hidden, False)
 
         assert library.clear_records() == 3

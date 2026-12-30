@@ -379,11 +379,7 @@ def snapshot(
     ]
     explicit_by_key = {bank.key: bank for bank in eligible}
     explicit_by_key.update(
-        {
-            bank.key: bank
-            for bank in profile.banks
-            if _is_explicit_drum_bank(bank)
-        }
+        {bank.key: bank for bank in profile.banks if _is_explicit_drum_bank(bank)}
     )
     if banks is None:
         to_read = eligible

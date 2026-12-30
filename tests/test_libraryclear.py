@@ -84,8 +84,7 @@ def _seed_assets(sidecar: Path, record_id: int) -> None:
             (b"\x00\x01\x00\x02",),
         )
         connection.execute(
-            "INSERT INTO sample_keymap (digest, payload)"
-            " VALUES ('keymap-digest', ?)",
+            "INSERT INTO sample_keymap (digest, payload) VALUES ('keymap-digest', ?)",
             (b"\x00",),
         )
         connection.execute(
@@ -142,8 +141,7 @@ def _device_snapshot(path: Path) -> tuple[bytes, int]:
 def _insert(library: syxdb.SyxLibrary, *names: str) -> list[int]:
     """Insert one voice record per name and return their ids."""
     return [
-        library.insert_record(_library_record(name), kind=syxdb.VOICE)
-        for name in names
+        library.insert_record(_library_record(name), kind=syxdb.VOICE) for name in names
     ]
 
 

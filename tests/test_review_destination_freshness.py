@@ -143,9 +143,7 @@ async def test_identical_at_review_then_changed_is_not_skipped(
         app._plan_destination = destination
         app._import_destination = destination
         same = _device_payload(mem, 3)
-        plan = importplan.ImportPlan(
-            steps=(_step(3, same, "Orig003"),)
-        )
+        plan = importplan.ImportPlan(steps=(_step(3, same, "Orig003"),))
         app.action_arm_write()
         mem.sent.clear()
         _set_device_voice(mem, 3, "Orig003", marker=0x2A)
@@ -167,9 +165,7 @@ async def test_unchanged_identical_is_verified_skip_with_zero_dumps(
         app._plan_destination = destination
         app._import_destination = destination
         same = _device_payload(mem, 3)
-        plan = importplan.ImportPlan(
-            steps=(_step(3, same, "Orig003"),)
-        )
+        plan = importplan.ImportPlan(steps=(_step(3, same, "Orig003"),))
         app.action_arm_write()
         mem.sent.clear()
         assert app._import_plan_write(plan) is True
@@ -192,9 +188,7 @@ async def test_no_reviewed_snapshot_uses_fresh_for_identical(
         app._plan_destination = None
         app._import_destination = None
         same = _device_payload(mem, 3)
-        plan = importplan.ImportPlan(
-            steps=(_step(3, same, "Orig003"),)
-        )
+        plan = importplan.ImportPlan(steps=(_step(3, same, "Orig003"),))
         app.action_arm_write()
         mem.sent.clear()
         assert app._import_plan_write(plan) is True
@@ -258,9 +252,7 @@ async def test_sparse_same_name_different_body_drift_refuses(
         await pilot.pause()
         # Reviewed and live share the name Orig003; only the body marker
         # differs (and the proposal differs from both).
-        destination = _sparse_destination(
-            3, _voice_payload("Orig003", marker=0x11)
-        )
+        destination = _sparse_destination(3, _voice_payload("Orig003", marker=0x11))
         app._plan_destination = destination
         app._import_destination = destination
         plan = importplan.ImportPlan(
@@ -475,9 +467,7 @@ async def test_linked_wave_drift_refuses_before_wave_sender(
 
     def fake_send_planned(self_sender: Any, selection: Any, **kwargs: Any) -> Any:
         calls.append(selection)
-        return SimpleNamespace(
-            panel=(), plan=SimpleNamespace(base=0), sent_samples=1
-        )
+        return SimpleNamespace(panel=(), plan=SimpleNamespace(base=0), sent_samples=1)
 
     monkeypatch.setattr(Tg500LibrarySender, "send_planned", fake_send_planned)
     async with app.run_test() as pilot:
@@ -502,9 +492,7 @@ async def test_linked_wave_unchanged_reaches_wave_sender(
 
     def fake_send_planned(self_sender: Any, selection: Any, **kwargs: Any) -> Any:
         calls.append(selection)
-        return SimpleNamespace(
-            panel=(), plan=SimpleNamespace(base=0), sent_samples=1
-        )
+        return SimpleNamespace(panel=(), plan=SimpleNamespace(base=0), sent_samples=1)
 
     monkeypatch.setattr(Tg500LibrarySender, "send_planned", fake_send_planned)
     async with app.run_test() as pilot:

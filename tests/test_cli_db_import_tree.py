@@ -58,9 +58,7 @@ def _write_voice(path: Path, name: str, sound_byte: int) -> Path:
     return _write(path, _syx_bytes(name, sound_byte))
 
 
-def _run(
-    capsys: pytest.CaptureFixture[str], *args: str
-) -> tuple[int, str, str]:
+def _run(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
     code = cli.main(list(args))
     captured = capsys.readouterr()
     return code, captured.out, captured.err

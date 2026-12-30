@@ -961,9 +961,7 @@ async def test_import_plan_write_skips_identical_step_and_reports_counts(
             await pilot.pause()
             await asyncio.sleep(0.01)
         # The identical step sent no dump and added no undo entry.
-        assert [(w.fmt, w.mt, w.mn) for w in _writes(mem)] == [
-            (dumps.FMT_VOICE, 0, 4)
-        ]
+        assert [(w.fmt, w.mt, w.mn) for w in _writes(mem)] == [(dumps.FMT_VOICE, 0, 4)]
         assert app.session is not None
         assert len(app.session.log) == 1
         status = str(app.query_one("#status", Static).render())
@@ -1018,9 +1016,7 @@ async def test_import_plan_write_failure_mid_sweep_reports_counts_and_backup(
                 break
             await pilot.pause()
             await asyncio.sleep(0.01)
-        assert [(w.fmt, w.mt, w.mn) for w in _writes(mem)] == [
-            (dumps.FMT_VOICE, 0, 0)
-        ]
+        assert [(w.fmt, w.mt, w.mn) for w in _writes(mem)] == [(dumps.FMT_VOICE, 0, 0)]
         assert app.session is not None
         assert len(app.session.log) == 1
         status = str(app.query_one("#status", Static).render())

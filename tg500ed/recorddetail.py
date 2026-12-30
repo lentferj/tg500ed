@@ -97,12 +97,9 @@ def _value(binding: model.Binding, data: bytes) -> str:
         return "?"
 
 
-def _binding_lines(
-    bindings: Any, data: bytes, *, indent: str = _INDENT
-) -> list[str]:
+def _binding_lines(bindings: Any, data: bytes, *, indent: str = _INDENT) -> list[str]:
     return [
-        f"{indent}{binding.param.name}: {_value(binding, data)}"
-        for binding in bindings
+        f"{indent}{binding.param.name}: {_value(binding, data)}" for binding in bindings
     ]
 
 
@@ -210,9 +207,7 @@ def lines_from_image(image: Any, wave_number: int) -> list[str]:
             rate = "pitch ?"
         shadowed = bool(getattr(sample, "shadowed", False))
         keys = (
-            "none"
-            if shadowed
-            else f"{_note(sample.low_key)}-{_note(sample.high_key)}"
+            "none" if shadowed else f"{_note(sample.low_key)}-{_note(sample.high_key)}"
         )
         note = (
             "  SHADOWED (another sample has the same original key; no key "
@@ -242,9 +237,7 @@ def _wave_section(
         return [*lines, f"{indent}{_INDENT}wave reference is not readable"]
     lines.append(f"{indent}{_INDENT}uses {_wave_title(wave)}")
     if wave.bank != sampleplan.VOICE_WAVE_USER_BANK:
-        lines.append(
-            f"{indent}{_INDENT}built-in wave: no user samples are needed"
-        )
+        lines.append(f"{indent}{_INDENT}built-in wave: no user samples are needed")
         return lines
     if describe_wave is None:
         lines.append(f"{indent}{_INDENT}no sample source is available here")
@@ -386,4 +379,3 @@ def _safe_name(data: bytes) -> str:
         return dumps.decode_name(data[dumps.NAME_SLICE]).strip()
     except (ValueError, IndexError):
         return "?"
-

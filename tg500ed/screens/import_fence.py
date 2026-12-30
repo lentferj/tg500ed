@@ -83,9 +83,7 @@ class FenceEntry:
         object.__setattr__(self, "label", "" if self.label is None else str(self.label))
         object.__setattr__(self, "old", "" if self.old is None else str(self.old))
         object.__setattr__(self, "new", "" if self.new is None else str(self.new))
-        object.__setattr__(
-            self, "role", "" if self.role is None else str(self.role)
-        )
+        object.__setattr__(self, "role", "" if self.role is None else str(self.role))
         object.__setattr__(self, "named", bool(self.named))
 
     @property
@@ -232,8 +230,10 @@ class ImportFenceScreen(ModalScreen[bool]):
         raw_lines: tuple[Any, ...] = ()
         if lines is not None:
             raw_lines = tuple(lines)
-        if entries is None and raw_lines and all(
-            isinstance(item, FenceEntry) for item in raw_lines
+        if (
+            entries is None
+            and raw_lines
+            and all(isinstance(item, FenceEntry) for item in raw_lines)
         ):
             entries = tuple(raw_lines)  # type: ignore[assignment]
             raw_lines = ()
@@ -249,9 +249,7 @@ class ImportFenceScreen(ModalScreen[bool]):
         self._title = str(title)
         self._summary = str(summary)
         self._identical_entries: tuple[FenceEntry, ...] = tuple(identical or ())
-        self._notes: tuple[str, ...] = tuple(
-            str(note) for note in (notes or ())
-        )
+        self._notes: tuple[str, ...] = tuple(str(note) for note in (notes or ()))
         self._backup_hint = "" if backup_hint is None else str(backup_hint)
         self._armed = False
         if entries is not None:
@@ -337,9 +335,7 @@ class ImportFenceScreen(ModalScreen[bool]):
         with Vertical(id="import-fence"):
             yield Static(self._title, id="import-fence-title", markup=False)
             if self._summary:
-                yield Static(
-                    self._summary, id="import-fence-summary", markup=False
-                )
+                yield Static(self._summary, id="import-fence-summary", markup=False)
             with VerticalScroll(id="import-fence-scroll"):
                 if self._entries is not None:
                     yield from self._compose_entries()

@@ -541,9 +541,7 @@ async def test_stray_key_and_second_a_disarm_entries() -> None:
     spy = _SpyDevice()
     app = _Host(spy)
     results: list[bool | None] = []
-    screen = ImportFenceScreen(
-        entries=[FenceEntry("I2-05", old="Old", new="New")]
-    )
+    screen = ImportFenceScreen(entries=[FenceEntry("I2-05", old="Old", new="New")])
 
     async with app.run_test(size=(100, 32)) as pilot:
         await app.push_screen(screen, results.append)
@@ -663,11 +661,7 @@ async def test_entry_markup_names_render_literally() -> None:
     app = _Host(spy)
     results: list[bool | None] = []
     screen = ImportFenceScreen(
-        entries=[
-            FenceEntry(
-                "I2-05", old="[b]Old[/b]", new="[b]x[/b]", named=True
-            )
-        ]
+        entries=[FenceEntry("I2-05", old="[b]Old[/b]", new="[b]x[/b]", named=True)]
     )
 
     async with app.run_test(size=(100, 32)) as pilot:

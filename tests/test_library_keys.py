@@ -222,9 +222,7 @@ async def test_library_performance_import_pulls_its_voice_dependency(
         assert (dumps.VOICE, "int1-voices", 0) in steps
         assert (dumps.PERFORMANCE, "int1-performances", 0) in steps
         voice_step = next(step for step in plan.steps if step.kind == dumps.VOICE)
-        perf_step = next(
-            step for step in plan.steps if step.kind == dumps.PERFORMANCE
-        )
+        perf_step = next(step for step in plan.steps if step.kind == dumps.PERFORMANCE)
         refs = bundle.performance_references(perf_step.data, "tg500")
         assert (refs[0].bank, refs[0].number) == (
             voice_step.target.bank,
@@ -269,9 +267,7 @@ async def test_library_wave_send_reaches_send_selection_after_fence(
             panel_warning="",
         )
 
-    monkeypatch.setattr(
-        "tg500ed.librarywavesend.send_selection", fake_send_selection
-    )
+    monkeypatch.setattr("tg500ed.librarywavesend.send_selection", fake_send_selection)
 
     async with app.run_test() as pilot:
         await pilot.pause()

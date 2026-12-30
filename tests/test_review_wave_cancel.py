@@ -136,9 +136,7 @@ class SyntheticTransport:
 
     @property
     def uploaded_headers(self) -> int:
-        return sum(
-            1 for frame in self.sent if _is_sds(frame, sds.SDS_DUMP_HEADER)
-        )
+        return sum(1 for frame in self.sent if _is_sds(frame, sds.SDS_DUMP_HEADER))
 
     def send(self, frame: bytes) -> None:
         frame = bytes(frame)

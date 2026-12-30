@@ -550,9 +550,7 @@ def read_manifest(directory: Path | str) -> Manifest:  # noqa: C901 - one schema
 # --- changed-slot record ------------------------------------------------------
 
 
-def record_changed(
-    directory: Path | str, slots: Sequence[tuple[str, int]]
-) -> str:
+def record_changed(directory: Path | str, slots: Sequence[tuple[str, int]]) -> str:
     """Record the slots an import started writing, beside its backup.
 
     Writes ``changed.json`` inside ``directory`` (which must already
@@ -717,8 +715,7 @@ def _selected_entries(
     if missing:
         names = ", ".join(f"{bank} {slot}" for bank, slot in missing)
         raise RestoreError(
-            f"changed slot {names} is not in the backup manifest; "
-            "nothing was written"
+            f"changed slot {names} is not in the backup manifest; nothing was written"
         )
     return tuple(
         entry for entry in manifest.records if (entry.bank, entry.mn) in wanted

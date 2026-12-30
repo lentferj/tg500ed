@@ -669,9 +669,7 @@ class WaveAssetStore:
         except sampleplan.SamplePlanError:
             return None
         except wvall.WvallError as exc:
-            raise WaveAssetError(
-                f"cannot plan samples from {path}: {exc}"
-            ) from exc
+            raise WaveAssetError(f"cannot plan samples from {path}: {exc}") from exc
         if not plan.samples:
             # No voice in the file references user-RAM samples.
             return None
@@ -693,9 +691,7 @@ class WaveAssetStore:
             # Conversion/keymap helpers may still surface a WVALL failure
             # (for example a pitch code the record cannot encode); capture
             # reports it as an asset error, never as a raw WvallError.
-            raise WaveAssetError(
-                f"cannot capture samples from {path}: {exc}"
-            ) from exc
+            raise WaveAssetError(f"cannot capture samples from {path}: {exc}") from exc
         keymaps: dict[int, StoredKeymap] = {}
         for number, payload in keymap_payloads.items():
             keymaps[number] = StoredKeymap(
@@ -943,8 +939,7 @@ class WaveAssetStore:
                 )
             else:
                 cursor = self._connection.execute(
-                    "DELETE FROM record_wave_set "
-                    "WHERE record_id = ? AND role = ?",
+                    "DELETE FROM record_wave_set WHERE record_id = ? AND role = ?",
                     (record_id, role),
                 )
         return int(cursor.rowcount)

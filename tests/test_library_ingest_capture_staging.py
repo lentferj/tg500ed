@@ -86,9 +86,7 @@ def _record(
     return bytes(raw)
 
 
-def _image(
-    *, name: bytes = b"Test 1  ", second_frames: int = 4
-) -> bytes:
+def _image(*, name: bytes = b"Test 1  ", second_frames: int = 4) -> bytes:
     """A small SY85WVALL image with one waveform holding two samples."""
     data = bytearray(wvall.PCM_OFFSET)
     data[:9] = b"SY85WVALL"
@@ -431,9 +429,7 @@ def test_unusable_local_path_with_missing_archive_records_failure(
 
 def test_plain_path_ignores_local_path(tmp_path: Path) -> None:
     plain = _source(tmp_path / "plain" / "set.G01")
-    decoy = _source(
-        tmp_path / "decoy" / "set.G01", image=_image(name=b"Other   ")
-    )
+    decoy = _source(tmp_path / "decoy" / "set.G01", image=_image(name=b"Other   "))
     row = _row(1, str(plain), dumps.VOICE, _voice_payload())
     with waveassets.WaveAssetStore(tmp_path / "assets.sqlite") as store:
         linked = libraryassets.capture_and_link(

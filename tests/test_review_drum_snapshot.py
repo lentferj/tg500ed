@@ -83,9 +83,7 @@ def _profile_with(key: str, **changes: Any) -> banks.Profile:
     changed = replace(banks.bank(banks.TG500, key), **changes)
     return replace(
         banks.TG500,
-        banks=tuple(
-            changed if bank.key == key else bank for bank in banks.TG500.banks
-        ),
+        banks=tuple(changed if bank.key == key else bank for bank in banks.TG500.banks),
     )
 
 
@@ -300,9 +298,7 @@ def test_drum_root_plans_single_into_read_slot_63() -> None:
     assert step.source_bank == "int1-drum"
     assert step.source_number == 63
     assert step.source_name == "New Kit"
-    assert plan.warnings == (
-        "Int1 drum 63 holds 'Old Kit'; it will be overwritten",
-    )
+    assert plan.warnings == ("Int1 drum 63 holds 'Old Kit'; it will be overwritten",)
 
     # The sequential cursor also lands on the profile's first slot, 63.
     sequential = importplan.Planner(image, destination).plan_single(

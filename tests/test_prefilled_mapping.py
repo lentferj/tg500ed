@@ -142,17 +142,13 @@ async def test_append_mode_opens_mapping_with_free_slot_assignments(
         await pilot.pause()
         bank = banks.bank(banks.TG500, _TARGET)
         destination = importplan.snapshot(bridge, banks.TG500, banks=[_TARGET])
-        proposal = importplan.propose_append(
-            app._import_records(), bank, destination
-        )
+        proposal = importplan.propose_append(app._import_records(), bank, destination)
         screen = await _drive_to_mapping(app, pilot, 1)  # Append
 
         assert proposal.pairs == ((0, 2), (1, 5))
         assert screen._assignments == dict(proposal.pairs)
         # Gamma did not fit: only two slots were free.
-        assert app._status_text == (
-            "proposed 2 of 3; 1 did not fit; 0 empty skipped"
-        )
+        assert app._status_text == ("proposed 2 of 3; 1 did not fit; 0 empty skipped")
         source_table = screen.query_one("#source-table", DataTable)
         assert str(source_table.get_row_at(0)[2]) == "I1-02"
         assert str(source_table.get_row_at(1)[2]) == "I1-05"
@@ -175,9 +171,7 @@ async def test_whole_accepted_mapping_writes_what_plan_bank_writes(
         direct = importplan.Planner(
             app._import_source, destination, target_profile=banks.TG500
         ).plan_bank("", _TARGET)
-        expected = [
-            (step.source_name, step.target.slot) for step in direct.steps
-        ]
+        expected = [(step.source_name, step.target.slot) for step in direct.steps]
 
         screen = await _drive_to_mapping(app, pilot, 0)
         assert screen._assignments == {0: 0, 1: 1}
@@ -204,9 +198,7 @@ async def test_append_accepted_mapping_writes_what_plan_append_writes(
         direct = importplan.Planner(
             app._import_source, destination, target_profile=banks.TG500
         ).plan_append("", _TARGET)
-        expected = [
-            (step.source_name, step.target.slot) for step in direct.steps
-        ]
+        expected = [(step.source_name, step.target.slot) for step in direct.steps]
         assert expected == [("Alpha", 2), ("Beta", 5)]
 
         screen = await _drive_to_mapping(app, pilot, 1)
@@ -235,9 +227,7 @@ async def test_empty_records_are_counted_in_the_proposal_status(
         # exactly as plan_bank does).
         assert [r.name for r in screen._records] == ["Alpha", "Beta"]
         assert screen._assignments == {0: 0, 1: 2}
-        assert app._status_text == (
-            "proposed 2 of 3; 0 did not fit; 1 empty skipped"
-        )
+        assert app._status_text == ("proposed 2 of 3; 0 did not fit; 1 empty skipped")
 
 
 @pytest.mark.asyncio

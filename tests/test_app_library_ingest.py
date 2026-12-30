@@ -142,9 +142,7 @@ def _status(screen: Any) -> str:
 
 
 def _progress_text(screen: Any) -> str:
-    return str(
-        screen.query_one("#ingest-progress-status", Static).render()
-    )
+    return str(screen.query_one("#ingest-progress-status", Static).render())
 
 
 async def _wait_until(
@@ -240,17 +238,17 @@ async def test_directory_via_picker_ctrl_d_imports_all_with_progress(
             assert await _wait_until(pilot, started.is_set)
             assert await _wait_until(
                 pilot,
-                lambda: isinstance(app.screen, LibraryIngestProgressScreen)
-                and app.screen.done == 1,
+                lambda: (
+                    isinstance(app.screen, LibraryIngestProgressScreen)
+                    and app.screen.done == 1
+                ),
             )
             progress_screen = app.screen
             assert progress_screen.total == 3
             assert "a.syx" in progress_screen.current
         finally:
             release.set()
-        assert await _wait_finished(
-            pilot, app, screen, records=3, needle="imported 3"
-        )
+        assert await _wait_finished(pilot, app, screen, records=3, needle="imported 3")
         rows = screen._library.list_records()
         assert {row.name for row in rows} == {"Alpha", "Beta", "Gamma"}
         # Plain files keep their plain absolute provenance, never a
@@ -290,9 +288,7 @@ async def test_zip_via_picker_imports_archive_records(tmp_path: Path) -> None:
         await pilot.press("enter")
         await pilot.pause()
         await _choose_policy(pilot, app)
-        assert await _wait_finished(
-            pilot, app, screen, records=1, needle="imported 1"
-        )
+        assert await _wait_finished(pilot, app, screen, records=1, needle="imported 1")
         rows = screen._library.list_records()
         assert [row.name for row in rows] == ["Zipvoice"]
         assert rows[0].source_path.startswith("archive-v1:")
@@ -322,9 +318,7 @@ async def test_duplicate_policy_path_bypass_then_discard(tmp_path: Path) -> None
         screen.start_ingest(str(source))
         await pilot.pause()
         await _choose_policy(pilot, app, downs=3)  # skip same-sound dupes
-        assert await _wait_finished(
-            pilot, app, screen, records=2, needle="skipped 1"
-        )
+        assert await _wait_finished(pilot, app, screen, records=2, needle="skipped 1")
         assert screen._chain_live is False
 
 
@@ -378,8 +372,10 @@ async def test_cancellation_during_slow_worker(
             assert await _wait_until(pilot, started.is_set)
             assert await _wait_until(
                 pilot,
-                lambda: isinstance(app.screen, LibraryIngestProgressScreen)
-                and app.screen.done == 1,
+                lambda: (
+                    isinstance(app.screen, LibraryIngestProgressScreen)
+                    and app.screen.done == 1
+                ),
             )
             await pilot.press("escape")
             await pilot.pause()
@@ -390,9 +386,7 @@ async def test_cancellation_during_slow_worker(
             assert screen._ingest_cancel.is_set()
         finally:
             release.set()
-        assert await _wait_finished(
-            pilot, app, screen, records=1, needle="cancelled"
-        )
+        assert await _wait_finished(pilot, app, screen, records=1, needle="cancelled")
         # The row inserted before the stop stays; the table was rebuilt
         # to show exactly the consistent state.
         assert "imported 1" in _status(screen)
@@ -420,9 +414,7 @@ async def test_failure_shows_refused_and_releases_busy(
         screen.start_ingest(str(source))
         await pilot.pause()
         await _choose_policy(pilot, app)
-        assert await _wait_finished(
-            pilot, app, screen, records=0, needle="boom ingest"
-        )
+        assert await _wait_finished(pilot, app, screen, records=0, needle="boom ingest")
         status = _status(screen)
         assert "import refused" in status
         assert "boom ingest" in status
@@ -496,9 +488,7 @@ async def test_persistent_wave_ingest_captures_samples_on_worker(
         screen.start_ingest(str(source))
         await pilot.pause()
         await _choose_policy(pilot, app)
-        assert await _wait_finished(
-            pilot, app, screen, records=1, needle="imported 1"
-        )
+        assert await _wait_finished(pilot, app, screen, records=1, needle="imported 1")
 
         summary = screen._last_ingest_summary
         assert summary is not None
@@ -540,9 +530,7 @@ async def test_memory_wave_ingest_reconciles_on_ui_thread(tmp_path: Path) -> Non
         screen.start_ingest(str(source))
         await pilot.pause()
         await _choose_policy(pilot, app)
-        assert await _wait_finished(
-            pilot, app, screen, records=1, needle="imported 1"
-        )
+        assert await _wait_finished(pilot, app, screen, records=1, needle="imported 1")
 
         summary = screen._last_ingest_summary
         assert summary is not None

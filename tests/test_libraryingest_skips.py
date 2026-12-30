@@ -77,9 +77,7 @@ def test_samples_dirs_and_sample_basenames_quietly_skipped(
         summary = import_path(
             src,
             library,
-            progress=lambda done, total, display: calls.append(
-                (done, total, display)
-            ),
+            progress=lambda done, total, display: calls.append((done, total, display)),
         )
         rows = library.list_records()
     assert summary.scanned == 6

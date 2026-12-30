@@ -158,9 +158,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         self._first = int(first)
         self._count = int(count)
         self._slot_names = list(slot_names or [])
-        self._slot_payloads = (
-            list(slot_payloads) if slot_payloads is not None else None
-        )
+        self._slot_payloads = list(slot_payloads) if slot_payloads is not None else None
         self._source_label = str(source_label)
         self._gate = gate
         self._on_preview = on_preview
@@ -396,9 +394,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             yield Static("", id="single-import-status", markup=False)
             # Its own line: cursor notices overwrite the status line on every
             # row change, which used to wipe the search text being typed.
-            yield Static(
-                "", id="single-import-search", classes="hidden", markup=False
-            )
+            yield Static("", id="single-import-search", classes="hidden", markup=False)
             yield Legend(
                 (
                     "tab switch pane",
@@ -547,9 +543,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         # Minimum clamps can overshoot; trim the widest surplus,
         # preferring the flexible column on a tie.
         while sum(fitted.values()) > budget:
-            candidates = [
-                key for key, width in fitted.items() if width > minimums[key]
-            ]
+            candidates = [key for key, width in fitted.items() if width > minimums[key]]
             if not candidates:
                 break
             key = max(
@@ -621,9 +615,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
             and self._search_query.casefold() in _record_name(record).casefold()
         ]
         if self._sort_mode == "name":
-            indices.sort(
-                key=lambda i: (_record_name(self._records[i]).casefold(), i)
-            )
+            indices.sort(key=lambda i: (_record_name(self._records[i]).casefold(), i))
         elif self._sort_mode == "target":
             far = self._first + self._count
             indices.sort(key=lambda i: (self._assignments.get(i, far), i))
@@ -634,9 +626,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         """``Name #n`` for every record whose name occurs more than once."""
         groups: dict[str, list[int]] = {}
         for index, record in enumerate(records):
-            groups.setdefault(_record_name(record).strip().casefold(), []).append(
-                index
-            )
+            groups.setdefault(_record_name(record).strip().casefold(), []).append(index)
         names: dict[int, str] = {}
         for members in groups.values():
             if len(members) < 2:
@@ -1167,9 +1157,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
         except Exception as exc:
             self._say(f"pre-listen failed: {exc}")
             return
-        self._say(
-            str(result) if result else f"pre-listened {_record_name(record)}"
-        )
+        self._say(str(result) if result else f"pre-listened {_record_name(record)}")
 
     def action_toggle_gate(self) -> None:
         self._check_protect()
@@ -1302,9 +1290,7 @@ class ImportSingleScreen(ModalScreen[list[tuple[Any, int]] | None]):
 
     # --- events ---------------------------------------------------------
 
-    def on_data_table_row_highlighted(
-        self, event: DataTable.RowHighlighted
-    ) -> None:
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         # Moving either pane's cursor invalidates digits buffered
         # for ``enter``; the move itself assigns nothing.
         self._entry = ""

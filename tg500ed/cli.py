@@ -1235,9 +1235,7 @@ def _cmd_restore(device: Bridge, args: argparse.Namespace) -> None:
         count = len(manifest.records)
     else:
         wanted = set(only)
-        count = sum(
-            (entry.bank, entry.mn) in wanted for entry in manifest.records
-        )
+        count = sum((entry.bank, entry.mn) in wanted for entry in manifest.records)
     safety_dir = (
         Path(args.safety) if args.safety else _default_backup_dir("pre-restore-")
     )
@@ -3532,8 +3530,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
 
     sp = sub.add_parser(
         "db-import",
-        help="import records into a sysex library from a file, "
-        "directory or archive",
+        help="import records into a sysex library from a file, directory or archive",
     )
     sp.add_argument(
         "file",

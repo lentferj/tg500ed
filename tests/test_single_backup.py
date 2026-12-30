@@ -82,9 +82,7 @@ def _safety_dirs(tmp_path: Path) -> set[Path]:
 
 def _new_dirs(tmp_path: Path, before: set[Path], prefix: str) -> list[Path]:
     return sorted(
-        path
-        for path in _safety_dirs(tmp_path) - before
-        if path.name.startswith(prefix)
+        path for path in _safety_dirs(tmp_path) - before if path.name.startswith(prefix)
     )
 
 

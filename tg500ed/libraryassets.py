@@ -206,9 +206,8 @@ def _normalised_path(value: Any) -> str:
     text = str(value).strip()
     if not text:
         return ""
-    if (
-        staging.decode_archive_provenance(text) is not None
-        or text.startswith(_ARCHIVE_PREFIX)
+    if staging.decode_archive_provenance(text) is not None or text.startswith(
+        _ARCHIVE_PREFIX
     ):
         return text
     path = Path(text).expanduser()
@@ -378,9 +377,7 @@ def _capture_for_link(  # noqa: PLR0913 -- the capture options
                 provenance=text,
                 **extra,
             )
-    return store.capture_source(
-        text, period_ns=period_ns, sds_dir=sds_dir, **extra
-    )
+    return store.capture_source(text, period_ns=period_ns, sds_dir=sds_dir, **extra)
 
 
 def _unlink_root_link(store: Any, record: Any) -> bool:
@@ -697,9 +694,7 @@ def _snapshot_library(library: Path, copy: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _copy_companions(
-    library_path: str, target: Path
-) -> list[tuple[Path, Path]]:
+def _copy_companions(library_path: str, target: Path) -> list[tuple[Path, Path]]:
     copied: list[tuple[Path, Path]] = []
     companions = (
         Path(asset_path_for(library_path)),

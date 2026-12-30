@@ -53,9 +53,7 @@ def _write_syx(path: Path, payloads: list[bytes]) -> Path:
     return path
 
 
-def _import(
-    db: Path, source: Path, capsys: pytest.CaptureFixture[str]
-) -> str:
+def _import(db: Path, source: Path, capsys: pytest.CaptureFixture[str]) -> str:
     assert cli.main(["db-import", str(source), "--db", str(db), "--no-samples"]) == 0
     return capsys.readouterr().out
 
@@ -141,9 +139,7 @@ def test_a_record_differing_only_in_effects_is_skipped(
     first = _write_syx(tmp_path / "a.syx", [_voice("Vespa", sound_byte=6)])
     assert "imported 1 record(s)" in _import(db, first, capsys)
 
-    variant = _write_syx(
-        tmp_path / "b.syx", [_fx_variant("Vespa", sound_byte=6)]
-    )
+    variant = _write_syx(tmp_path / "b.syx", [_fx_variant("Vespa", sound_byte=6)])
     out = _import(db, variant, capsys)
     assert "imported 0 record(s)" in out
     assert "skipped 1 duplicate(s)" in out
@@ -156,9 +152,7 @@ def test_keep_fx_variants_imports_the_effects_only_record(
     db = tmp_path / "lib.db"
     first = _write_syx(tmp_path / "a.syx", [_voice("Vespa", sound_byte=6)])
     _import(db, first, capsys)
-    variant = _write_syx(
-        tmp_path / "b.syx", [_fx_variant("Vespa", sound_byte=6)]
-    )
+    variant = _write_syx(tmp_path / "b.syx", [_fx_variant("Vespa", sound_byte=6)])
     code = cli.main(
         [
             "db-import",

@@ -136,12 +136,8 @@ async def test_library_screen_send_target_escape_returns_to_library(
         await pilot.pause()
         screen = app.screen
         assert isinstance(screen, LibraryScreen)
-        screen._library.insert_record(
-            _payload("Alpha"), kind="voice", name="Alpha"
-        )
-        screen._library.insert_record(
-            _payload("Beta"), kind="voice", name="Beta"
-        )
+        screen._library.insert_record(_payload("Alpha"), kind="voice", name="Alpha")
+        screen._library.insert_record(_payload("Beta"), kind="voice", name="Beta")
         screen._refill_keeping_place()
         await pilot.pause()
         table = screen.query_one("#library-table", DataTable)

@@ -182,16 +182,12 @@ def _capture_linked(
         kwargs["local_path"] = import_file.local_path
     try:
         try:
-            result = capture(
-                store, library, import_file.provenance, **kwargs
-            )
+            result = capture(store, library, import_file.provenance, **kwargs)
         except TypeError as exc:
             if "local_path" not in kwargs or "local_path" not in str(exc):
                 raise
             kwargs.pop("local_path")
-            result = capture(
-                store, library, import_file.provenance, **kwargs
-            )
+            result = capture(store, library, import_file.provenance, **kwargs)
         linked = int(result) if result is not None else 0
     except Exception as exc:
         reason = (

@@ -181,9 +181,7 @@ def test_clear_records_removes_active_and_inactive_and_reports_count(
     path = tmp_path / "library.db"
     with syxdb.SyxLibrary(str(path)) as library:
         first = library.insert_record(_library_record(name="Alpha"), kind=syxdb.VOICE)
-        second = library.insert_record(
-            _library_record(name="Beta"), kind=syxdb.VOICE
-        )
+        second = library.insert_record(_library_record(name="Beta"), kind=syxdb.VOICE)
         hidden = library.insert_record(_library_record(name="Gamma"), kind=syxdb.VOICE)
         library.set_active(hidden, False)
         assert library.count(inactive=True) == 3
@@ -239,8 +237,7 @@ def test_clear_records_keeps_schema_and_library_meta_and_reopens(
             "SELECT value FROM library_meta WHERE key = 'sentinel'"
         ).fetchone()
         columns = {
-            str(row[1])
-            for row in connection.execute("PRAGMA table_info(records)")
+            str(row[1]) for row in connection.execute("PRAGMA table_info(records)")
         }
     finally:
         connection.close()

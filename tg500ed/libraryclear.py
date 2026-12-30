@@ -82,9 +82,7 @@ class ClearReport:
 
 def _resolve_library_path(library: Any, library_path: Any) -> str:
     """The effective library path: the argument, else ``library.path``."""
-    raw = library_path if library_path is not None else getattr(
-        library, "path", None
-    )
+    raw = library_path if library_path is not None else getattr(library, "path", None)
     if raw is None or not str(raw).strip():
         return ":memory:"
     return str(raw)
@@ -107,9 +105,7 @@ def _backup_destination(backup_dir: str | Path | None) -> Path:
     except LibraryClearError:
         raise
     except Exception as exc:
-        raise LibraryClearError(
-            f"cannot create a backup directory: {exc}"
-        ) from exc
+        raise LibraryClearError(f"cannot create a backup directory: {exc}") from exc
 
 
 def _normalise_counts(raw: Any) -> dict[str, int]:
@@ -121,9 +117,7 @@ def _normalise_counts(raw: Any) -> dict[str, int]:
     try:
         return {str(key): int(value) for key, value in raw.items()}
     except (TypeError, ValueError) as exc:
-        raise LibraryClearError(
-            "clear_assets did not return asset counts"
-        ) from exc
+        raise LibraryClearError("clear_assets did not return asset counts") from exc
 
 
 def _sqlite_asset_stats(path: Path) -> dict[str, int]:
@@ -136,9 +130,7 @@ def _sqlite_asset_stats(path: Path) -> dict[str, int]:
     try:
         rows = connection.execute("PRAGMA integrity_check").fetchall()
         if len(rows) != 1 or str(rows[0][0]) != "ok":
-            raise LibraryClearError(
-                f"integrity check failed for {path}: {rows!r}"
-            )
+            raise LibraryClearError(f"integrity check failed for {path}: {rows!r}")
         stats: dict[str, int] = {}
         for key, query in _ASSET_QUERIES:
             row = connection.execute(query).fetchone()
@@ -149,9 +141,7 @@ def _sqlite_asset_stats(path: Path) -> dict[str, int]:
     except LibraryClearError:
         raise
     except (sqlite3.Error, TypeError, ValueError) as exc:
-        raise LibraryClearError(
-            f"cannot read asset stats from {path}: {exc}"
-        ) from exc
+        raise LibraryClearError(f"cannot read asset stats from {path}: {exc}") from exc
     finally:
         connection.close()
 
@@ -249,11 +239,7 @@ def clear_library(
         shared_report = _syxdb.clear_library(
             shared, backup_dir=":memory:", sidecars=sidecars
         )
-        assets = (
-            dict(shared_report.sidecars[0])
-            if asset_sidecar is not None
-            else {}
-        )
+        assets = dict(shared_report.sidecars[0]) if asset_sidecar is not None else {}
         return ClearReport(
             backup_dir=None,
             records=shared_report.records,

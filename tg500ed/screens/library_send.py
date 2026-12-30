@@ -921,9 +921,7 @@ def _write_rows(  # noqa: C901, PLR0912, PLR0913, PLR0915
             for detail in details
         ] or [kind]
         result["banks"] = [
-            str(detail.get("bank_key", "") or "")
-            if isinstance(detail, dict)
-            else ""
+            str(detail.get("bank_key", "") or "") if isinstance(detail, dict) else ""
             for detail in details
         ]
         result["bank_keys"] = list(result["banks"])
@@ -1207,9 +1205,7 @@ def _call_library_wave_send_selection(  # noqa: PLR0913 - one call per seam
         kwargs["sets"] = sets
         if _accepts_keyword(fn, "ids"):
             kwargs["ids"] = ids
-        if row_set_digests is not None and _accepts_keyword(
-            fn, "row_set_digests"
-        ):
+        if row_set_digests is not None and _accepts_keyword(fn, "row_set_digests"):
             kwargs["row_set_digests"] = row_set_digests
     else:
         # The legacy narrow seam always received ``ids=``.
@@ -1351,9 +1347,7 @@ class Tg500LibrarySender:
                         start_wave_send, "on_status"
                     ):
                         wave_kwargs["on_status"] = on_status
-                if callable(start_wave_send) and start_wave_send(
-                    rows, **wave_kwargs
-                ):
+                if callable(start_wave_send) and start_wave_send(rows, **wave_kwargs):
                     # The app's worker owns its own store; close the probe.
                     if store is not None:
                         try:
