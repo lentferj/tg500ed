@@ -49,27 +49,44 @@ skipped: no issue, and not counted as failed.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import inspect
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
 
-from tg500 import g01, importer
+from tg500 import dumps, g01, importer, similarity, syxdb
 from tg500ed import libraryassets
 from vinsynlib import ingest, staging
 from vinsynlib.ingest import IngestIssue, ParsedRecord, ParsedUnit
 from vinsynlib.syxdb import DuplicatePolicy
 
 __all__ = [
+    "DEFAULT_SIMILAR_THRESHOLD",
     "PARSE_ERRORS",
+    "SIMILAR_HIDE",
+    "SIMILAR_SKIP",
     "IngestIssue",
     "IngestSummary",
     "import_path",
     "parse_files",
 ]
+
+#: ``similar`` option of :func:`import_path`: leave out an incoming voice
+#: that scores at or above the threshold against a kept one.
+SIMILAR_SKIP = "skip"
+#: ``similar`` option of :func:`import_path`: import such a voice hidden.
+SIMILAR_HIDE = "hide"
+_SIMILAR_MODES = (SIMILAR_SKIP, SIMILAR_HIDE)
+#: The default minimum score (out of 100) that makes a voice "similar".
+DEFAULT_SIMILAR_THRESHOLD = 80.0
+
+_SIMILAR_SKIPPED = "similar_skipped"
+_SIMILAR_HIDDEN = "similar_hidden"
+_SIMILAR_UNVERIFIED = "similar_unverified"
 
 #: Suffixes staged from directory and archive scans.  An explicitly
 #: chosen single plain file is imported whatever its suffix; these only
@@ -119,6 +136,21 @@ class IngestSummary(ingest.IngestSummary):
         """The number of sample links written by sample capture."""
         return int(self.extra.get("linked", 0))
 
+    @property
+    def similar_skipped(self) -> int:
+        """Voices left out as similar to a kept one (also in ``skipped``)."""
+        return int(self.extra.get(_SIMILAR_SKIPPED, 0))
+
+    @property
+    def similar_hidden(self) -> int:
+        """Voices imported hidden as similar to a kept one (in ``imported``)."""
+        return int(self.extra.get(_SIMILAR_HIDDEN, 0))
+
+    @property
+    def similar_unverified(self) -> int:
+        """User-wave voices the similarity check could not verify."""
+        return int(self.extra.get(_SIMILAR_UNVERIFIED, 0))
+
 
 def _as_summary(summary: ingest.IngestSummary) -> IngestSummary:
     """Copy every field of a shared summary into this module's subclass."""
@@ -128,6 +160,106 @@ def _as_summary(summary: ingest.IngestSummary) -> IngestSummary:
             for item in dataclasses.fields(summary)
         }
     )
+
+
+@dataclasses.dataclass(frozen=True)
+class _IncomingVoice:
+    """An incoming voice, shaped like a library row for the similarity index."""
+
+    kind: str
+    record: bytes
+    sound_digest: str
+
+
+def _zero_similar_counts() -> dict[str, int]:
+    return {_SIMILAR_SKIPPED: 0, _SIMILAR_HIDDEN: 0, _SIMILAR_UNVERIFIED: 0}
+
+
+class _SimilarGate:
+    """The library as :func:`vinsynlib.ingest.commit_units` sees it.
+
+    Every call passes through to ``library`` except ``insert_record`` and
+    ``transaction``.  ``commit_units`` only inserts a record that survived
+    the hidden-sound check and the duplicate policy, so this is the last
+    gate: an incoming voice scoring at least ``threshold`` against an
+    active library voice (or one this run already imported visibly) is
+    dropped under ``skip`` or inserted and hidden under ``hide``.  A voice
+    on a user-RAM wave has no linked samples yet, so its waveform cannot
+    be verified: it is imported as usual and counted as unverified.
+
+    Counts are per unit: ``transaction`` starts them afresh, a rolled-back
+    unit forgets them (and its index additions), and ``take_counts``
+    hands them over once the unit has committed.
+    """
+
+    def __init__(self, library: Any, mode: str, threshold: float) -> None:
+        self._library = library
+        self._mode = mode
+        self._threshold = threshold
+        self._index = similarity.SimilarIndex(library.list_records(kind=dumps.VOICE))
+        self._added: list[_IncomingVoice] = []
+        self._counts = _zero_similar_counts()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._library, name)
+
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[None]:
+        self._added = []
+        self._counts = _zero_similar_counts()
+        try:
+            with self._library.transaction():
+                yield
+        except BaseException:
+            for row in self._added:
+                self._index.discard(row)
+            self._added = []
+            self._counts = _zero_similar_counts()
+            raise
+
+    def insert_record(self, record: Any, *, kind: str, **kwargs: Any) -> int:
+        if kind != dumps.VOICE:
+            return int(self._library.insert_record(record, kind=kind, **kwargs))
+        data = bytes(record)
+        probe = _IncomingVoice(
+            kind=kind,
+            record=data,
+            sound_digest=syxdb.library_sound_digest(data, kind),
+        )
+        if self._index.key(probe) is None:
+            self._counts[_SIMILAR_UNVERIFIED] += 1
+            return int(self._library.insert_record(record, kind=kind, **kwargs))
+        hit = self._index.best_match(probe, min_score=self._threshold)
+        if hit is None:
+            record_id = int(self._library.insert_record(record, kind=kind, **kwargs))
+            self._index.add(probe)
+            self._added.append(probe)
+            return record_id
+        if self._mode == SIMILAR_SKIP:
+            self._counts[_SIMILAR_SKIPPED] += 1
+            return 0
+        record_id = int(self._library.insert_record(record, kind=kind, **kwargs))
+        self._library.hide(record_id)
+        self._counts[_SIMILAR_HIDDEN] += 1
+        return record_id
+
+    def take_counts(self) -> dict[str, int]:
+        """The committed unit's counts; the next unit starts from zero."""
+        counts = self._counts
+        self._counts = _zero_similar_counts()
+        self._added = []
+        return counts
+
+
+def _similar_gate(library: Any, mode: str | None, threshold: float) -> Any:
+    """Validate the similarity option; a gate around ``library`` when set."""
+    if mode is None:
+        return None
+    if mode not in _SIMILAR_MODES:
+        raise ValueError(f"unknown similar-sound mode: {mode!r}")
+    if not 0.0 <= threshold <= 100.0:
+        raise ValueError("the similarity threshold is a score from 0 to 100")
+    return _SimilarGate(library, mode, float(threshold))
 
 
 def _capture_function() -> Any:
@@ -365,6 +497,8 @@ def import_path(  # noqa: PLR0913 -- the ingest options are the contract
     sds_dir: str | Path | None = None,
     progress: Callable[[int, int, str], None] | None = None,
     cancel: Callable[[], bool] | None = None,
+    similar: str | None = None,
+    similar_threshold: float = DEFAULT_SIMILAR_THRESHOLD,
     reading_progress: Callable[[int, int, str], None] | None = None,
 ) -> IngestSummary:
     """Import ``path`` into ``library`` and report what happened.
@@ -398,8 +532,21 @@ def import_path(  # noqa: PLR0913 -- the ingest options are the contract
     <message>`` with the file's display path, counts in ``files_failed``
     and ``units_rolled_back``, skips capture for that file, and ends the
     import.
+
+    ``similar`` adds a check after the duplicate policy, with the rules of
+    the library's similar-sounds scan (:class:`tg500.similarity.SimilarIndex`):
+    a voice scoring at least ``similar_threshold`` (out of 100, default 80)
+    against an active library voice, or one this run already imported
+    visibly, is left out under :data:`SIMILAR_SKIP` (counted in ``skipped``
+    and ``similar_skipped``) or imported hidden under :data:`SIMILAR_HIDE`
+    (counted in ``imported`` and ``similar_hidden``).  Existing rows are
+    never changed.  A voice on a user-RAM wave cannot be verified before
+    its samples are linked, so it is imported as usual and counted in
+    ``similar_unverified``.  An unknown mode or a threshold outside 0-100
+    is a :class:`ValueError`.
     """
     effective_policy = DuplicatePolicy.DISCARD_SOUND if policy is None else policy
+    gate = _similar_gate(library, similar, similar_threshold)
     with staging.stage_import_source(
         path,
         recursive=recursive,
@@ -420,14 +567,20 @@ def import_path(  # noqa: PLR0913 -- the ingest options are the contract
         def after_unit(
             unit: ParsedUnit, imported: int
         ) -> tuple[dict[str, int], list[IngestIssue]]:
-            if imported == 0 or store is None or not capture_samples:
-                return {}, []
+            counts: dict[str, int] = {}
+            if gate is not None:
+                counts = gate.take_counts()
+                # ``commit_units`` counted a voice the gate left out as
+                # imported; only the inserted ones have samples to link.
+                imported -= counts[_SIMILAR_SKIPPED]
+            if imported <= 0 or store is None or not capture_samples:
+                return counts, []
             provenance = unit.provenance[0] if unit.provenance else None
             import_file = (
                 by_provenance.get(provenance) if provenance is not None else None
             )
             if import_file is None:
-                return {}, []
+                return counts, []
             linked, issues = _capture_linked(
                 store,
                 library,
@@ -435,10 +588,10 @@ def import_path(  # noqa: PLR0913 -- the ingest options are the contract
                 period_ns=period_ns,
                 sds_dir=sds_dir,
             )
-            return {"linked": linked}, issues
+            return {**counts, "linked": linked}, issues
 
         committed = ingest.commit_units(
-            library,
+            library if gate is None else gate,
             batch.units,
             policy=effective_policy,
             hidden="auto",
@@ -447,4 +600,11 @@ def import_path(  # noqa: PLR0913 -- the ingest options are the contract
             progress=progress,
             cancel=cancel,
         )
+        if gate is not None:
+            left_out = int(committed.extra.get(_SIMILAR_SKIPPED, 0))
+            committed = dataclasses.replace(
+                committed,
+                imported=committed.imported - left_out,
+                skipped=committed.skipped + left_out,
+            )
         return _as_summary(ingest.combine(batch, committed))

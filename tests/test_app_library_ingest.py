@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from textual.widgets import Static
+from textual.widgets import Input, Static
 
 from tg500 import dumps, importer, messages, sds, wvall
 from tg500ed import libraryassets, libraryingest
@@ -25,6 +25,7 @@ from tg500ed.screens.file_picker import FilePickerScreen
 from tg500ed.screens.library_ingest_progress import LibraryIngestProgressScreen
 from vinsynlib.ui.library import LibraryScreen
 from vinsynlib.ui.modals import ChoiceScreen
+from vinsynlib.ui.prompt import PromptScreen
 
 
 def _make_app(tmp_path: Path) -> Tg500edApp:
@@ -188,9 +189,25 @@ async def _wait_finished(
     return await _wait_until(pilot, done)
 
 
-async def _choose_policy(pilot: Any, app: Tg500edApp, downs: int = 0) -> None:
-    assert await _wait_until(pilot, lambda: isinstance(app.screen, ChoiceScreen))
+def _choice_titled(app: Tg500edApp, title: str) -> bool:
+    screen = app.screen
+    return isinstance(screen, ChoiceScreen) and screen._title == title
+
+
+async def _choose_policy(
+    pilot: Any, app: Tg500edApp, downs: int = 0, similar_downs: int | None = 0
+) -> None:
+    """Answer the duplicate policy, then (unless ``None``) similar sounds."""
+    assert await _wait_until(pilot, lambda: _choice_titled(app, "Duplicate policy"))
     for _ in range(downs):
+        await pilot.press("down")
+        await pilot.pause()
+    await pilot.press("enter")
+    await pilot.pause()
+    if similar_downs is None:
+        return
+    assert await _wait_until(pilot, lambda: _choice_titled(app, "Similar sounds"))
+    for _ in range(similar_downs):
         await pilot.press("down")
         await pilot.pause()
     await pilot.press("enter")
@@ -551,3 +568,133 @@ async def test_memory_wave_ingest_reconciles_on_ui_thread(tmp_path: Path) -> Non
         assert stats["sets"] >= 1
         assert stats["links"] >= 1
         assert screen._chain_live is False
+
+
+def _write_preset_voice(path: Path, name: str, total_level: int = 127) -> Path:
+    data = bytearray(DemoDevice().voice)
+    data[dumps.NAME_SLICE] = dumps.encode_name(name)
+    data[119] = 0
+    data[120], data[121] = 0, 10
+    data[117] = total_level
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(messages.bulk_dump(0, dumps.FMT_VOICE, 0, 0, bytes(data)))
+    return path
+
+
+async def _answer_prompt(pilot: Any, app: Tg500edApp, text: str | None) -> None:
+    """Replace the prompt's text with ``text`` and submit; ``None`` keeps it."""
+    assert await _wait_until(pilot, lambda: isinstance(app.screen, PromptScreen))
+    if text is not None:
+        app.screen.query_one(Input).value = text
+        await pilot.pause()
+    await pilot.press("enter")
+    await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_similar_sounds_skip_uses_the_default_threshold(tmp_path: Path) -> None:
+    base = _write_preset_voice(tmp_path / "base.syx", "Base")
+    near = _write_preset_voice(tmp_path / "near.syx", "Near", total_level=105)
+
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _open_library(pilot, app)
+        screen.start_ingest(str(base))
+        await pilot.pause()
+        await _choose_policy(pilot, app)
+        assert await _wait_finished(pilot, app, screen, records=1)
+
+        screen.start_ingest(str(near))
+        await pilot.pause()
+        await _choose_policy(pilot, app, similar_downs=1)
+        assert await _wait_until(pilot, lambda: isinstance(app.screen, PromptScreen))
+        assert app.screen.query_one(Input).value == "80"
+        await _answer_prompt(pilot, app, None)
+        assert await _wait_finished(
+            pilot, app, screen, records=1, needle="skipped 1 (1 similar)"
+        )
+        assert [row.name for row in screen._library.list_records(inactive=True)] == [
+            "Base"
+        ]
+        assert screen._last_ingest_summary.similar_skipped == 1
+
+
+@pytest.mark.asyncio
+async def test_similar_sounds_hide_with_a_typed_threshold_is_remembered(
+    tmp_path: Path,
+) -> None:
+    base = _write_preset_voice(tmp_path / "base.syx", "Base")
+    near = _write_preset_voice(tmp_path / "near.syx", "Near", total_level=105)
+
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _open_library(pilot, app)
+        screen.start_ingest(str(base))
+        await pilot.pause()
+        await _choose_policy(pilot, app)
+        assert await _wait_finished(pilot, app, screen, records=1)
+
+        screen.start_ingest(str(near))
+        await pilot.pause()
+        await _choose_policy(pilot, app, similar_downs=2)
+        await _answer_prompt(pilot, app, "abc")
+        assert "similarity threshold must be a number" in _status(screen)
+        await _answer_prompt(pilot, app, "95 %")
+        assert await _wait_until(
+            pilot,
+            lambda: (
+                app.screen == screen
+                and not screen._chain_live
+                and "similar imported hidden" in _status(screen)
+            ),
+        )
+        assert [row.name for row in screen._library.list_records()] == ["Base"]
+        assert [row.name for row in screen._library.list_records(hidden_only=True)] == [
+            "Near"
+        ]
+
+        # The next import opens on the same answers.
+        screen.start_ingest(str(near))
+        await pilot.pause()
+        await _choose_policy(pilot, app, similar_downs=None)
+        assert await _wait_until(pilot, lambda: _choice_titled(app, "Similar sounds"))
+        choice = app.screen
+        assert isinstance(choice, ChoiceScreen)
+        assert choice._current == 2
+        await pilot.press("enter")
+        await pilot.pause()
+        assert await _wait_until(pilot, lambda: isinstance(app.screen, PromptScreen))
+        assert app.screen.query_one(Input).value == "95"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen == screen
+        assert "import cancelled" in _status(screen)
+        assert screen._chain_live is False
+
+
+@pytest.mark.asyncio
+async def test_escape_on_similar_sounds_cancels_before_starting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _write_preset_voice(tmp_path / "base.syx", "Base")
+    calls: list[Any] = []
+    monkeypatch.setattr(
+        libraryingest, "import_path", lambda *a, **k: calls.append((a, k))
+    )
+
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _open_library(pilot, app)
+        screen.start_ingest(str(source))
+        await pilot.pause()
+        await _choose_policy(pilot, app, similar_downs=None)
+        assert await _wait_until(pilot, lambda: _choice_titled(app, "Similar sounds"))
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen == screen
+        assert "import cancelled" in _status(screen)
+        assert screen._chain_live is False
+        assert calls == []

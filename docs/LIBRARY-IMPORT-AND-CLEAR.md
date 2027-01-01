@@ -182,6 +182,32 @@ slot whose sound is hidden. Policy *Insert without checking* ignores hidden
 rows, as it ignores every other match. Restoring a row makes its sound an ordinary
 duplicate again.
 
+### Similar sounds on import
+
+After the duplicate policy, the library's `I` import asks a second question,
+**Similar sounds**:
+
+| Answer | A voice similar to a library voice |
+|---|---|
+| no similarity check (default) | imports as usual |
+| skip sounds similar to library sounds | is not imported; counted in `skipped` as `similar` |
+| import similar sounds hidden | is imported as a hidden row; counted as `similar imported hidden` |
+
+Either checking answer then asks for the minimum score, `80` by default. The
+score is the one the library's Similar sounds view (`D`, then `s`) shows:
+`100 - distance` over the voice parameters, a ranking out of 100 rather than a
+probability. The same rules apply: only voices on the same waveform are
+compared, a silent voice never matches an audible one, and a pair the exact
+duplicate check already recognises is left to the duplicate policy.
+
+Incoming voices are compared with the *active* library voices and with the
+voices this import has already added visibly, so near-copies inside one
+source are caught too. Existing rows are never changed. A voice on a user-RAM
+waveform has no linked samples until it is imported, so its waveform cannot
+be verified: it imports as usual, and the summary counts it as `not checked
+for similarity`. Both answers are remembered for the next import from the
+same library window.
+
 The import planner is unaffected: when it decides which *device* slot
 already holds a sound, an edited effect still counts as a different sound,
 so a changed record is never written over a slot just because only its

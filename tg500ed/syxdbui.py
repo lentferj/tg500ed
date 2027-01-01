@@ -58,6 +58,7 @@ from tg500ed.syxdblib import (
 from tg500ed.ui.legend import BrowserLegend
 from vinsynlib.ui.confirm import ConfirmScreen
 from vinsynlib.ui.library import LibraryScreen, _literal
+from vinsynlib.ui.modals import ChoiceScreen
 from vinsynlib.ui.prompt import PromptScreen
 
 _DEFAULT_MAKE_SIMILAR_PROVIDER = make_similar_provider
@@ -83,6 +84,42 @@ def _ingest_function() -> Any:
     if current is not None and current is not _ORIGINAL_IMPORT_PATH:
         return current
     return libraryingest.import_path
+
+
+def _parse_similar_threshold(text: str) -> float | None:
+    """A typed similarity threshold (``80``, ``72.5``, ``80 %``), or ``None``."""
+    cleaned = text.strip().removesuffix("%").strip()
+    try:
+        value = float(cleaned)
+    except ValueError:
+        return None
+    if not 0.0 <= value <= 100.0:  # also false for NaN
+        return None
+    return value
+
+
+def _with_skip_reasons(core: str, skipped: int, count: Callable[[str], int]) -> str:
+    """Add why records were skipped, and the similar-sounds counts, to ``core``.
+
+    ``count(name)`` reads one count of the ingest summary.
+    """
+    reasons = []
+    if count("hidden_skipped"):
+        reasons.append(f"{count('hidden_skipped')} already hidden")
+    if count("similar_skipped"):
+        reasons.append(f"{count('similar_skipped')} similar")
+    if reasons:
+        core = core.replace(
+            f"skipped {skipped}", f"skipped {skipped} ({', '.join(reasons)})", 1
+        )
+    if count("similar_hidden"):
+        core += f", {count('similar_hidden')} similar imported hidden"
+    if count("similar_unverified"):
+        core += (
+            f", {count('similar_unverified')} user-wave voice(s) not checked "
+            "for similarity"
+        )
+    return core
 
 
 __all__ = [
@@ -632,9 +669,92 @@ class Tg500LibraryScreen(LibraryScreen):
         chosen_path = str(path)
 
         def chosen(policy: Any) -> None:
-            self._begin_ingest(chosen_path, policy)
+            def similar_chosen(mode: str | None, threshold: float) -> None:
+                self._begin_ingest(
+                    chosen_path, policy, similar=mode, similar_threshold=threshold
+                )
+
+            self._choose_similar(similar_chosen)
 
         self._choose_policy(chosen)
+
+    #: The similar-sounds question after the duplicate policy, and the
+    #: ``similar`` option of :func:`tg500ed.libraryingest.import_path` each
+    #: answer selects.
+    _SIMILAR_CHOICES: ClassVar[tuple[str, ...]] = (
+        "no similarity check",
+        "skip sounds similar to library sounds",
+        "import similar sounds hidden",
+    )
+    _SIMILAR_MODES: ClassVar[tuple[str | None, ...]] = (
+        None,
+        libraryingest.SIMILAR_SKIP,
+        libraryingest.SIMILAR_HIDE,
+    )
+
+    def _choose_similar(self, chosen: Callable[[str | None, float], None]) -> None:
+        """Ask whether voices similar to library voices are skipped or hidden.
+
+        A mode other than "no similarity check" then asks for the minimum
+        score (out of 100, the Similar sounds scale).  Both answers are
+        remembered for the next import from this screen; ``esc`` on either
+        question cancels the import before anything starts.
+        """
+
+        def answered(index: int | None) -> None:
+            if index is None or not 0 <= index < len(self._SIMILAR_MODES):
+                self._say("import cancelled")
+                return
+            self._similar_choice = index
+            mode = self._SIMILAR_MODES[index]
+            if mode is None:
+                chosen(None, libraryingest.DEFAULT_SIMILAR_THRESHOLD)
+                return
+            self._ask_similar_threshold(mode, chosen)
+
+        self.app.push_screen(
+            ChoiceScreen(
+                "Similar sounds",
+                list(self._SIMILAR_CHOICES),
+                current=getattr(self, "_similar_choice", 0),
+            ),
+            answered,
+        )
+
+    def _ask_similar_threshold(
+        self,
+        mode: str,
+        chosen: Callable[[str | None, float], None],
+        current: str | None = None,
+    ) -> None:
+        """Prompt for the similarity threshold; ask again until it is valid."""
+        if current is None:
+            remembered = getattr(
+                self,
+                "_similar_threshold",
+                libraryingest.DEFAULT_SIMILAR_THRESHOLD,
+            )
+            current = f"{remembered:g}"
+
+        def typed(text: str | None) -> None:
+            if text is None:
+                self._say("import cancelled")
+                return
+            threshold = _parse_similar_threshold(text)
+            if threshold is None:
+                self._say(
+                    "similarity threshold must be a number from 0 to 100",
+                    refused=True,
+                )
+                self._ask_similar_threshold(mode, chosen, text)
+                return
+            self._similar_threshold = threshold
+            chosen(mode, threshold)
+
+        self.app.push_screen(
+            PromptScreen("Minimum similarity score, 0-100 (default 80)", current),
+            typed,
+        )
 
     def _request_ingest_stop(self) -> None:
         """Stop request from the progress screen (``esc``/``q``)."""
@@ -642,7 +762,14 @@ class Tg500LibraryScreen(LibraryScreen):
         if cancel is not None:
             cancel.set()
 
-    def _begin_ingest(self, path: str, policy: Any) -> None:
+    def _begin_ingest(
+        self,
+        path: str,
+        policy: Any,
+        *,
+        similar: str | None = None,
+        similar_threshold: float = libraryingest.DEFAULT_SIMILAR_THRESHOLD,
+    ) -> None:
         """Take the busy token, show progress and launch the worker."""
         if self._refuse_if_busy():
             return
@@ -667,6 +794,8 @@ class Tg500LibraryScreen(LibraryScreen):
                     token,
                     progress_screen,
                     cancel,
+                    similar=similar,
+                    similar_threshold=similar_threshold,
                 ),
                 name="library-ingest",
                 thread=True,
@@ -719,17 +848,27 @@ class Tg500LibraryScreen(LibraryScreen):
 
         return report
 
-    def _run_ingest_worker(
+    def _run_ingest_worker(  # noqa: PLR0913 -- the run's state and options
         self,
         path: str,
         policy: Any,
         token: object,
         progress_screen: LibraryIngestProgressScreen,
         cancel: threading.Event,
+        *,
+        similar: str | None = None,
+        similar_threshold: float = libraryingest.DEFAULT_SIMILAR_THRESHOLD,
     ) -> None:
         """Run the ingest service off the UI thread; post back to it."""
         reading = self._ingest_reporter(progress_screen, "reading")
         progress = self._ingest_reporter(progress_screen, "importing")
+        # The similarity option is only passed when chosen, so a patched
+        # ingest function that predates it keeps working.
+        similar_options: dict[str, Any] = (
+            {}
+            if similar is None
+            else {"similar": similar, "similar_threshold": similar_threshold}
+        )
 
         def run_ingest(store: Any) -> Any:
             return _ingest_function()(
@@ -740,6 +879,7 @@ class Tg500LibraryScreen(LibraryScreen):
                 progress=progress,
                 cancel=cancel.is_set,
                 reading_progress=reading,
+                **similar_options,
             )
 
         try:
@@ -808,13 +948,7 @@ class Tg500LibraryScreen(LibraryScreen):
             f"imported {imported}, skipped {skipped}, "
             f"scanned {scanned}, failed {failed}"
         )
-        already_hidden = count("hidden_skipped")
-        if already_hidden:
-            core = core.replace(
-                f"skipped {skipped}",
-                f"skipped {skipped} ({already_hidden} already hidden)",
-                1,
-            )
+        core = _with_skip_reasons(core, skipped, count)
         if linked:
             core += f", linked {linked}"
         if bool(getattr(summary, "cancelled", False)):

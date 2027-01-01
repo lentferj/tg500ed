@@ -183,8 +183,11 @@ LIBRARY_HELP_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             (
                 "I",
                 "import a file, a folder (ctrl+d in the picker) or an archive "
-                "(zip, gz, xz, tar). You choose the duplicate policy first; "
-                "the import runs in the background and esc stops it. "
+                "(zip, gz, xz, tar). You choose the duplicate policy first, "
+                "then whether voices similar to library voices are skipped or "
+                "imported hidden, and the minimum similarity score (default "
+                "80, as in similar sounds); existing records never change. "
+                "The import runs in the background and esc stops it. "
                 "A sound that matches a hidden record is skipped and counted "
                 "as already hidden",
             ),
