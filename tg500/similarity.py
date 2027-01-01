@@ -68,6 +68,8 @@ __all__ = [
     "DEFAULT_LIMIT",
     "DEFAULT_MIN_SCORE",
     "Difference",
+    "SimilarHit",
+    "SimilarIndex",
     "SimilarPair",
     "SimilarityReport",
     "compare_voices",
@@ -261,6 +263,91 @@ def compare_voices(a: bytes, b: bytes) -> tuple[float, tuple[Difference, ...]]:
     decided the two share a waveform.
     """
     return _engine.compare(a, b, _voice_spec(None))
+
+
+@dataclass(frozen=True)
+class SimilarHit:
+    """The closest indexed voice to a probe, and its score out of 100."""
+
+    row: object
+    score: float
+
+
+class SimilarIndex:
+    """Voices to check single incoming records against, one bucket per wave.
+
+    :func:`find_similar` ranks every pair of a set of rows; an import needs
+    the other question -- is *this* record close to anything already kept?
+    The rules are the same: only voices sharing a waveform are compared, a
+    silent voice never matches an audible one, a pair with the same
+    ``sound_digest`` is left to the exact duplicate check, a pair differing
+    in more bytes than the scan allows is not scored, and the score is
+    ``100 - distance`` clamped at zero.  Rows are read through ``kind``,
+    ``record`` and ``sound_digest``.
+    """
+
+    def __init__(
+        self,
+        rows: Iterable[object] = (),
+        *,
+        resolve_user_wave: WaveResolver | None = None,
+    ) -> None:
+        self._spec = _voice_spec(resolve_user_wave)
+        self._buckets: dict[Hashable, list[tuple[object, bytes]]] = {}
+        for row in rows:
+            self.add(row)
+
+    def key(self, row: object) -> Hashable | None:
+        """The row's waveform bucket; ``None`` for a non-voice or unverified."""
+        if getattr(row, "kind", None) != dumps.VOICE:
+            return None
+        if len(bytes(row.record)) != _VOICE_BYTES:  # type: ignore[attr-defined]
+            return None
+        return self._spec.bucket_key(row)
+
+    def add(self, row: object) -> bool:
+        """Index ``row``; ``False`` when it has no verifiable bucket."""
+        key = self.key(row)
+        if key is None:
+            return False
+        data = bytes(row.record)  # type: ignore[attr-defined]
+        self._buckets.setdefault(key, []).append((row, data))
+        return True
+
+    def discard(self, row: object) -> None:
+        """Forget ``row`` (compared by identity) if it was indexed."""
+        key = self.key(row)
+        members = self._buckets.get(key) if key is not None else None
+        if members:
+            members[:] = [item for item in members if item[0] is not row]
+
+    def best_match(self, row: object, *, min_score: float) -> SimilarHit | None:
+        """The highest-scoring indexed voice at or above ``min_score``."""
+        key = self.key(row)
+        if key is None:
+            return None
+        data = bytes(row.record)  # type: ignore[attr-defined]
+        digest = getattr(row, "sound_digest", "")
+        spec = self._spec
+        best: SimilarHit | None = None
+        for other, other_data in self._buckets.get(key, ()):
+            if digest and digest == getattr(other, "sound_digest", ""):
+                continue
+            if spec.incompatible(data, other_data):
+                continue
+            differing = sum(
+                1
+                for offset in range(_VOICE_BYTES)
+                if offset not in spec.ignored_offsets
+                and data[offset] != other_data[offset]
+            )
+            if differing > _MAX_DIFFERING_BYTES:
+                continue
+            distance, _differences = _engine.compare(data, other_data, spec)
+            score = max(0.0, 100.0 - distance)
+            if score >= min_score and (best is None or score > best.score):
+                best = SimilarHit(other, score)
+        return best
 
 
 def find_similar(  # noqa: PLR0913 -- the scan options are the call contract

@@ -115,6 +115,8 @@ def test_the_module_keeps_no_copy_of_the_engine() -> None:
         "DEFAULT_LIMIT",
         "DEFAULT_MIN_SCORE",
         "Difference",
+        "SimilarHit",
+        "SimilarIndex",
         "SimilarPair",
         "SimilarityReport",
         "compare_voices",
